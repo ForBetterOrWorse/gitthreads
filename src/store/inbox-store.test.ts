@@ -5,7 +5,7 @@ import type { AttentionCategory } from '../ipc/bindings/AttentionCategory';
 import type { Inbox } from '../ipc/bindings/Inbox';
 import type { InboxChangeSource } from '../ipc/bindings/InboxChangeSource';
 import type { Thread } from '../ipc/bindings/Thread';
-import { parseItemKey } from '../inbox/select-items';
+import { parseItemKey, resolveItem } from '../inbox/select-items';
 import { emitMockEvent, installTauriMocks } from '../test/tauri-mocks';
 import { useInboxStore, type TriageKind } from './inbox-store';
 import { usePreferencesStore } from './preferences-store';
@@ -73,7 +73,7 @@ function makeThread(id: string, overrides: Partial<Thread> = {}): Thread {
 describe('inbox store', () => {
   beforeEach(() => {
     useInboxStore.setState(useInboxStore.getInitialState(), true);
-    useViewStore.setState({ failure: null, screen: 'inbox' });
+    useViewStore.setState({ failure: null, screen: 'inbox', openId: null, selection: new Set() });
     usePreferencesStore.setState({ singleKeyShortcuts: false });
     useWindowFocusStore.setState({ focused: true });
     vi.restoreAllMocks();
@@ -278,7 +278,6 @@ describe('inbox store', () => {
     });
 
     it.each([
-      ['a thread the user already read on GitHub', [makeThread('a', { unread: false, activityAt: '2026-02-01T00:00:00Z' }), makeThread('b')]],
       ['a run that did not fail joining an unread row', [makeThread('a', { notificationIds: ['a', 'run'] }), makeThread('b')]],
       ['a new thread that arrives read', [...shown, makeThread('c', { unread: false })]],
       ['a thread only housekeeping touched, such as a label change', [makeThread('a', { updatedAt: '2026-02-01T00:00:00Z' }), makeThread('b')]],
@@ -294,6 +293,71 @@ describe('inbox store', () => {
       expect(useInboxStore.getState().newItemCount()).toBe(0);
       expect(useInboxStore.getState().hasNewUpdates('a')).toBe(false);
       expect(announce).not.toHaveBeenCalled();
+    });
+
+    describe('with held changes that only take something away', () => {
+      const newer = { activityAt: '2026-02-01T00:00:00Z', updatedAt: '2026-02-01T00:00:00Z' };
+
+      async function syncFrom(before: Thread[], incoming: Thread[]) {
+        await start(() => incoming);
+        useInboxStore.setState({ threads: before });
+        await emitSync();
+        await vi.waitFor(() => expect(useInboxStore.getState().incoming).toEqual(incoming));
+      }
+
+      it('should show a thread read on GitHub as read, without counting or announcing its newer activity', async () => {
+        const announce = vi.spyOn(announcer, 'announce').mockImplementation(() => {});
+
+        await syncFrom([makeThread('a', { updates: ['commented'], newSince: '2025-12-31T00:00:00Z' }), makeThread('b')], [makeThread('a', { unread: false, ...newer }), makeThread('b')]);
+
+        expect(useInboxStore.getState().threads).toEqual([makeThread('a', { unread: false }), makeThread('b')]);
+        expect(useInboxStore.getState().newItemCount()).toBe(0);
+        expect(useInboxStore.getState().hasNewUpdates('a')).toBe(false);
+        expect(announce).not.toHaveBeenCalled();
+      });
+
+      it('should remove a row that left the inbox and deselect it, while new activity on another row stays held', async () => {
+        useViewStore.setState({ selection: new Set(['a', 'b']) });
+
+        await syncFrom(shown, [makeThread('b', { title: 'renamed', ...newer })]);
+
+        expect(useInboxStore.getState().threads).toEqual([makeThread('b')]);
+        expect(useInboxStore.getState().newItemKeys()).toEqual(['b']);
+        expect(useViewStore.getState().selection).toEqual(new Set(['b']));
+      });
+
+      it('should show a bookmarked thread that left the inbox as Done', async () => {
+        const bookmarked = makeThread('a', { bookmarked: true });
+
+        await syncFrom([bookmarked], [{ ...bookmarked, isDone: true, unread: false }]);
+
+        expect(useInboxStore.getState().threads).toEqual([{ ...bookmarked, isDone: true, unread: false }]);
+      });
+
+      it('should remove an attention item that went away and show one that was read as read, while a new item stays held', async () => {
+        const before = makeThread('a', { attention: [attentionItem('mention'), attentionItem('assign')] });
+
+        await syncFrom([before], [{ ...before, attention: [attentionItem('assign', false), attentionItem('review-requested')] }]);
+
+        expect(useInboxStore.getState().threads).toEqual([{ ...before, attention: [attentionItem('assign', false)] }]);
+      });
+
+      it.each([
+        ['row that left the inbox', 'a', []],
+        ['bookmarked row that is Done', 'a', [makeThread('a', { bookmarked: true, isDone: true })]],
+        ['attention item that went away', 'a:mention', [makeThread('a', { bookmarked: true })]],
+      ])('should keep an open %s until the reader opens something else', async (_case, openId, incoming) => {
+        const before = [makeThread('a', { bookmarked: true, attention: [attentionItem('mention')] }), makeThread('b')];
+        useViewStore.setState({ openId });
+
+        await syncFrom(before, [...incoming, makeThread('b')]);
+        const { threads } = useInboxStore.getState();
+        expect(resolveItem(threads, openId)).not.toBeNull();
+        expect(threads[0].isDone).toBe(false);
+
+        useViewStore.getState().setOpenId('b');
+        expect(useInboxStore.getState().threads).toEqual([...incoming, makeThread('b')]);
+      });
     });
 
     it('should count an attention item whose events changed', async () => {

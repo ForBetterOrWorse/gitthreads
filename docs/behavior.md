@@ -304,9 +304,10 @@ The user can add a bot by name and give it its own switches, which fully replace
 
 ## New notifications and posts
 
-While the window is focused, a sync doesn't move what the user is reading. The app holds the changes a sync brings and shows a button with the count of unread list items that have new activity. Loading shows all held changes at once.
+While the window is focused, a sync doesn't move what the user is reading. The app holds the new activity a sync brings and shows a button with the count of unread list items that have some. Loading shows all held changes at once.
 
 - **Mark as read and Mark as done on a whole thread with held updates are blocked,** because GitHub would apply them to activity the user hasn't seen. Opening such a thread doesn't mark it read until the user loads the updates. A held failed run blocks them too.
+- **A change that only takes something away is never held:** a thread that left the inbox (Auto-done, or Done on github.com), a thread read on github.com, or a Need attention item that went away or was read. It gives the user nothing to read, so no button would offer to load it, and the Inbox count would differ from the dock badge. The open thread or item stays in the list until the user opens something else, so the conversation doesn't vanish under the reader.
 - **A check status and a draft change are never held,** because the row would show something that is no longer true. A row can enter or leave a list filtered by status or checks when one changes.
 - **A settled failure, and a merge or close that brings no new activity, update the row in place.** Neither gives the user anything to read, so no button would offer to load them, and the row would keep saying something that is no longer true. When the row also has new activity held, they wait and load with it.
 - **Updates skip the hold when they can't disturb the user:** while the window is unfocused or another screen shows, after a Refresh click or an import, and during the first sync after sign-in.

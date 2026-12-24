@@ -8,7 +8,7 @@ import type { TriageKind } from '../ipc/bindings/TriageKind';
 import type { AttentionCategory } from '../ipc/bindings/AttentionCategory';
 import { clearAttention, getInbox, markDone, markRead, markUnread, setAttentionRead, setBookmarked, subscribe, unsubscribe } from '../ipc/commands';
 import { isWholeThread } from '../inbox/home-of';
-import { isItemUnread, parseItemKey, selectItems, type ListItem } from '../inbox/select-items';
+import { isItemUnread, itemKey, parseItemKey, resolveItem, selectItems, type ListItem } from '../inbox/select-items';
 import { buildNavTree } from '../inbox/build-nav-tree';
 import { isNavShown } from '../inbox/sidebar-rows';
 import { describeLocalFailure, type Noun } from '../components/feedback/github-errors';
@@ -220,17 +220,47 @@ function applyOutcome(threads: Thread[], outcome: ActionOutcome, source: TriageK
 }
 
 /**
- * Keeps what a row says about its subject true without applying held activity. The check status is always taken, and the draft
- * status while the subject stays open. A failed run that settled, and a merge or close, are taken only when nothing newer is held
- * for the row: they bring nothing new to read, so no button would offer to load them. With newer activity they wait for it.
+ * The attention items a row keeps from a held sync: one that is gone from the held row leaves, and one that was read turns read. A new
+ * item or event stays held. The item the reader has open stays, so the pane does not empty.
  */
-function takeLiveStatuses(shown: Thread[], incoming: Thread[]): Thread[] {
-  const incomingByKey = new Map(incoming.map((thread) => [thread.rowKey, thread]));
+function keepHeldAttention(thread: Thread, held: Thread, openId: string | null): Thread['attention'] {
   let changed = false;
-  const next = shown.map((thread) => {
+  const attention = thread.attention.flatMap((item) => {
+    const heldItem = held.attention.find((candidate) => candidate.category === item.category);
+    if (heldItem === undefined && itemKey(thread, item.category) !== openId) {
+      changed = true;
+      return [];
+    }
+    if (item.unread && heldItem?.unread === false) {
+      changed = true;
+      return [{ ...item, unread: false }];
+    }
+    return [item];
+  });
+  return changed ? attention : thread.attention;
+}
+
+/**
+ * The shown rows with the held changes that bring nothing new to read. No button offers to load those, so held back they would leave
+ * the list wrong and its counts different from the dock badge, which is never held.
+ *
+ * - A row that left the inbox leaves the list, and one that was read turns read, whatever else is held for it. The open row stays
+ *   until the reader opens something else.
+ * - The check status is always taken, and the draft status while the subject stays open.
+ * - A failed run that settled, and a merge or close, are taken only when nothing newer is held for the row, and otherwise wait for it.
+ *
+ * `updatedAt` stays as shown, because a new one fetches the conversation again.
+ */
+function takeSilentChanges(shown: Thread[], incoming: Thread[], openId: string | null): Thread[] {
+  const incomingByKey = new Map(incoming.map((thread) => [thread.rowKey, thread]));
+  const openRowKey = openId === null ? null : parseItemKey(openId).rowKey;
+  let changed = false;
+  const next = shown.flatMap((thread) => {
     const held = incomingByKey.get(thread.rowKey);
+    const isOpen = thread.rowKey === openRowKey;
     if (held === undefined) {
-      return thread;
+      changed ||= !isOpen;
+      return isOpen ? [thread] : [];
     }
     const patch: ThreadPatch = {};
     if (held.checkStatus !== thread.checkStatus) {
@@ -239,21 +269,41 @@ function takeLiveStatuses(shown: Thread[], incoming: Thread[]): Thread[] {
     if (thread.subjectState === 'open' && held.subjectState === 'open' && held.isDraft !== thread.isDraft) {
       patch.isDraft = held.isDraft;
     }
+    // A bookmarked thread that is Done stays in the snapshot for the Bookmarked view.
+    if (held.isDone && !thread.isDone && !isOpen) {
+      patch.isDone = true;
+    }
+    if (thread.unread && !held.unread) {
+      Object.assign(patch, { unread: false, updates: held.updates, newSince: held.newSince } satisfies ThreadPatch);
+    }
+    const attention = keepHeldAttention(thread, held, openId);
+    if (attention !== thread.attention) {
+      patch.attention = attention;
+    }
     if (!hasNewerActivity(held, thread)) {
       if (held.subjectState !== thread.subjectState) {
         Object.assign(patch, { subjectState: held.subjectState, closeReason: held.closeReason, isDraft: held.isDraft, branchDeletable: held.branchDeletable } satisfies ThreadPatch);
       }
       if (thread.failedWorkflows.some((name) => !held.failedWorkflows.includes(name))) {
-        Object.assign(patch, { failedWorkflows: held.failedWorkflows, updates: held.updates, unread: thread.unread && held.unread, newSince: held.newSince } satisfies ThreadPatch);
+        Object.assign(patch, { failedWorkflows: held.failedWorkflows, updates: held.updates, newSince: held.newSince } satisfies ThreadPatch);
       }
     }
     if (Object.keys(patch).length === 0) {
-      return thread;
+      return [thread];
     }
     changed = true;
-    return { ...thread, ...patch };
+    return [{ ...thread, ...patch }];
   });
   return changed ? next : shown;
+}
+
+/** Takes the keys that no longer name a row or item out of the selection, so one that returns to the list does not come back selected. */
+function deselectRemoved(threads: Thread[]) {
+  const { selection, setSelection } = useViewStore.getState();
+  const remaining = [...selection].filter((key) => resolveItem(threads, key) !== null);
+  if (remaining.length < selection.size) {
+    setSelection(new Set(remaining));
+  }
 }
 
 /** The events an item-scoped command was given. */
@@ -352,8 +402,8 @@ function hasNewerActivity(thread: Thread, shown: Thread | undefined): boolean {
 
 /**
  * The new notifications of a held snapshot, as `<key>@<version>` by key, in Inbox order: Inbox list items of `incoming` that are
- * unread and absent from `shown` or have newer activity. A held change the user already read, such as a thread read on GitHub or
- * moved by the user's own comment, is shown with the rest when loaded but is not new.
+ * unread and absent from `shown` or have newer activity. A held change the user already read, such as a thread moved by the user's own
+ * comment, is shown with the rest when loaded but is not new.
  */
 function newItems(shown: Thread[], incoming: Thread[]): Map<string, string> {
   const shownItems = new Map(inboxItems(shown).map((item) => [item.key, item]));
@@ -393,11 +443,11 @@ function newItemsMessage(count: number, singleKeyShortcuts: boolean): string {
 }
 
 type InboxState = {
-  /** The snapshot the screen shows. Sync status lives in `sync-store`. */
+  /** The rows the screen shows: a snapshot, plus the changes of `incoming` that bring nothing new to read. Sync status lives in `sync-store`. */
   threads: Thread[];
   /** Whether the first `load` has settled, with or without threads. Until then the list has nothing real to show. */
   loaded: boolean;
-  /** The newest snapshot while the window is focused and a sync's changes are held back, else `null`. */
+  /** The newest snapshot while the window is focused and a sync's new activity is held back, else `null`. */
   incoming: Thread[] | null;
   /** Counts holds: goes up when `incoming` fills after being empty, and stays while later syncs replace it, so it names one stretch of held changes. */
   holdId: number;
@@ -558,7 +608,9 @@ export const useInboxStore = create<InboxState>()((set, get) => ({
         set({ threads: incoming, incoming: null, announcedNew: new Set() });
         return;
       }
-      set((state) => ({ threads: takeLiveStatuses(state.threads, incoming), incoming, holdId: state.incoming === null ? state.holdId + 1 : state.holdId }));
+      const { openId } = useViewStore.getState();
+      set((state) => ({ threads: takeSilentChanges(state.threads, incoming, openId), incoming, holdId: state.incoming === null ? state.holdId + 1 : state.holdId }));
+      deselectRemoved(get().threads);
       const found = [...heldNewItems(get().threads, incoming).versions.values()];
       if (found.some((version) => !get().announcedNew.has(version))) {
         set({ announcedNew: new Set(found) });
@@ -581,5 +633,21 @@ usePreferencesStore.subscribe((state, previous) => {
   const tree = buildNavTree(useInboxStore.getState().visibleThreads(), useSessionStore.getState().session?.account?.login);
   if (!isNavShown(nav, tree, state.sidebarRows)) {
     useViewStore.getState().setNav({ kind: 'inbox' });
+  }
+});
+
+// A held removal waits while its row or item is open, so it applies as soon as the reader leaves.
+useViewStore.subscribe((state, previous) => {
+  if (state.openId === previous.openId) {
+    return;
+  }
+  const { threads, incoming } = useInboxStore.getState();
+  if (incoming === null) {
+    return;
+  }
+  const next = takeSilentChanges(threads, incoming, state.openId);
+  if (next !== threads) {
+    useInboxStore.setState({ threads: next });
+    deselectRemoved(next);
   }
 });
