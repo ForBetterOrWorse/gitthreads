@@ -1,12 +1,16 @@
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::ops::Range;
 use std::sync::atomic::AtomicBool;
 
 use jiff::Timestamp;
 use secrecy::SecretString;
 use tokio::time::Instant;
 
-use super::activity_check::{CheckError, MIN_BUDGET, STATE_CHUNK, record_run_failure, with_db};
+use super::activity_check::{
+    CheckError, CheckFailures, MAX_SINGLE_FAILURES, MIN_BUDGET, STATE_CHUNK, record_run_failure,
+    split_size, splits_request, with_db,
+};
 use crate::conversation::ci_run::{
     RawRun, RawRunsResponse, RunCommit, is_from_viewer_pr, resolve_match, run_commit,
     runs_request_path,
@@ -20,6 +24,10 @@ use crate::github::graphql::{BranchPullRequest, BranchPullRequests, BranchRef, L
 use crate::github::limits::RequestError;
 use crate::github::{GitHubClient, record_failure};
 use crate::state::ClosableDb;
+
+/// Failed requests in a row that end a run, so an outage costs few requests and gives up on few
+/// threads. A request that is sent again in pieces doesn't count.
+const MAX_FAILED_REQUESTS: u32 = 3;
 
 /// The completed runs on one branch. `None` when the request failed for that branch alone, so
 /// opening one of its threads reads the runs itself.
@@ -39,8 +47,7 @@ async fn fetch_runs(
 /// Errors tied to one thread's branch: not found, forbidden, an unreadable body, a client error
 /// GitHub answers for that branch alone (such as 410, 422, or 451), or a GraphQL error that a
 /// second try cannot get past. 401, 403, and 404 never reach `Http`: they map to `Unauthorized`,
-/// `Forbidden`, and `NotFound`. A server error ends the run and the thread is retried on the next
-/// tick.
+/// `Forbidden`, and `NotFound`. A server error is not one of these: the thread stays queued.
 fn is_branch_scoped(error: &RequestError) -> bool {
     match error {
         RequestError::NotFound | RequestError::Forbidden(_) => true,
@@ -122,195 +129,385 @@ fn budget_is_low(client: &GitHubClient) -> bool {
         .is_some_and(|remaining| remaining < MIN_BUDGET)
 }
 
-/// Stores that the branches of `threads` have no pull request, in one transaction. Returns whether
-/// any of them may list differently.
-fn store_without_pull_request(
-    db: &ClosableDb,
-    stopped: &AtomicBool,
-    threads: &[&CiLinkThread],
-) -> Result<bool, CheckError> {
-    with_db(db, stopped, |conn| {
-        let tx = conn.transaction()?;
-        let mut changed = false;
-        for thread in threads {
-            changed |= threads::store_ci_link(
-                &tx,
-                &thread.id,
-                thread.title.outcome,
-                None,
-                false,
-                None,
-                &thread.updated_at,
-            )?;
+/// The state of one run.
+struct Linker<'a> {
+    client: &'a GitHubClient,
+    token: &'a SecretString,
+    db: &'a ClosableDb,
+    stopped: &'a AtomicBool,
+    deadline: Instant,
+    failures: &'a mut CheckFailures,
+    changed: &'a mut bool,
+    /// Whether a request was answered or a failure was counted. Until then the deadline holds back
+    /// no piece of a split batch, so a run that starts late still gets somewhere.
+    progressed: bool,
+    failed_in_a_row: u32,
+    /// The latest failure that left a thread unanswered. The run returns it at its end.
+    unanswered: Option<RequestError>,
+}
+
+/// What a batch request answered for each branch. `None` for a branch the run ended before
+/// answering.
+type BranchAnswers = Vec<Option<Result<BranchPullRequests, RequestError>>>;
+
+impl Linker<'_> {
+    fn answered(&mut self) {
+        self.progressed = true;
+        self.failed_in_a_row = 0;
+    }
+
+    fn failed(&mut self) {
+        self.progressed = true;
+        self.failed_in_a_row += 1;
+    }
+
+    fn gave_up_on_the_run(&self) -> bool {
+        self.failed_in_a_row >= MAX_FAILED_REQUESTS
+    }
+
+    /// Counts what a request about one branch or commit got. `Err` when the failure ends the run.
+    fn note<T>(&mut self, response: &Result<T, RequestError>) -> Result<(), CheckError> {
+        match response {
+            Ok(_) => self.answered(),
+            Err(error) if splits_request(error) => self.failed(),
+            Err(error) => return Err(CheckError::Request(error.clone())),
         }
-        tx.commit()?;
-        Ok(changed)
-    })
+        Ok(())
+    }
+
+    /// Records that a request about the branch or commit of `threads` alone failed. A thread that
+    /// reaches `MAX_SINGLE_FAILURES` is stored as looked up, so it shows.
+    fn count_failure(
+        &mut self,
+        threads: &[&CiLinkThread],
+        error: &RequestError,
+    ) -> Result<(), CheckError> {
+        self.unanswered = Some(error.clone());
+        let given_up: Vec<&CiLinkThread> = threads
+            .iter()
+            .copied()
+            .filter(|thread| {
+                self.failures.record(&thread.id, &thread.updated_at) >= MAX_SINGLE_FAILURES
+            })
+            .collect();
+        self.store_without_pull_request(&given_up)
+    }
+
+    /// Stores that the branches of `threads` have no pull request, in one transaction.
+    fn store_without_pull_request(&mut self, threads: &[&CiLinkThread]) -> Result<(), CheckError> {
+        *self.changed |= with_db(self.db, self.stopped, |conn| {
+            let tx = conn.transaction()?;
+            let mut changed = false;
+            for thread in threads {
+                changed |= threads::store_ci_link(
+                    &tx,
+                    &thread.id,
+                    Some(thread.title.outcome),
+                    None,
+                    false,
+                    None,
+                    &thread.updated_at,
+                )?;
+            }
+            tx.commit()?;
+            Ok(changed)
+        })?;
+        for thread in threads {
+            self.failures.forget(&thread.id, &thread.updated_at);
+        }
+        Ok(())
+    }
+
+    /// Stores the threads whose title can't be read as looked up, with no request.
+    fn store_unreadable(&mut self, threads: &[(String, String)]) -> Result<(), CheckError> {
+        *self.changed |= with_db(self.db, self.stopped, |conn| {
+            let tx = conn.transaction()?;
+            let mut changed = false;
+            for (id, updated_at) in threads {
+                changed |= threads::store_ci_link(&tx, id, None, None, false, None, updated_at)?;
+            }
+            tx.commit()?;
+            Ok(changed)
+        })?;
+        Ok(())
+    }
+
+    /// Asks which pull requests use each branch. A batch that fails as a whole on GitHub's side is
+    /// sent again in smaller pieces, down to one branch. The second value is the error that ends
+    /// the run, returned beside the answers so the ones already read are still stored.
+    async fn ask_branches(
+        &mut self,
+        branches: &[BranchRef<'_>],
+    ) -> (BranchAnswers, Option<RequestError>) {
+        let mut answers: BranchAnswers = branches.iter().map(|_| None).collect();
+        let mut pending: Vec<Range<usize>> = std::iter::once(0..branches.len()).collect();
+        let mut split_error = None;
+        let mut first = true;
+        while let Some(piece) = pending.pop() {
+            let out_of_time = self.progressed && Instant::now() >= self.deadline;
+            if !first && (self.gave_up_on_the_run() || budget_is_low(self.client) || out_of_time) {
+                // A piece that was never asked about leaves the split's failure to report.
+                self.unanswered = self.unanswered.take().or(split_error);
+                break;
+            }
+            first = false;
+            let sent = self
+                .client
+                .branch_pull_requests_batch(self.token, &branches[piece.clone()])
+                .await;
+            let found = match sent {
+                Ok(found) => found,
+                Err(error) if is_branch_scoped(&error) => {
+                    piece.clone().map(|_| Err(error.clone())).collect()
+                }
+                Err(error) if splits_request(&error) => {
+                    piece.clone().map(|_| Err(error.clone())).collect()
+                }
+                Err(error) => return (answers, Some(error)),
+            };
+            let found: Vec<Result<BranchPullRequests, RequestError>> = found
+                .into_iter()
+                .map(|answer| match answer {
+                    Err(error) if is_branch_scoped(&error) => Ok(BranchPullRequests::default()),
+                    answer => answer,
+                })
+                .collect();
+            // With no branch answered, the request failed as a whole.
+            let all_failed = found.iter().all(Result::is_err);
+            if all_failed && piece.len() > 1 {
+                split_error = found.into_iter().find_map(Result::err);
+                let size = split_size(piece.len());
+                pending.extend(
+                    piece
+                        .clone()
+                        .step_by(size)
+                        .map(|start| start..piece.end.min(start + size))
+                        .rev(),
+                );
+                continue;
+            }
+            if all_failed {
+                self.failed();
+            } else {
+                self.answered();
+            }
+            for (index, answer) in piece.zip(found) {
+                answers[index] = Some(answer);
+            }
+        }
+        (answers, None)
+    }
+
+    async fn link(&mut self, login: &str, queue: &[CiLinkThread]) -> Result<(), CheckError> {
+        let mut runs_by_path: HashMap<ApiPath, Result<Option<Vec<RawRun>>, RequestError>> =
+            HashMap::new();
+        let mut by_commit: HashMap<
+            (BranchRef<'_>, String),
+            Result<Option<LinkedPullRequest>, RequestError>,
+        > = HashMap::new();
+        for (number, chunk) in queue.chunks(STATE_CHUNK).enumerate() {
+            if self.gave_up_on_the_run()
+                || budget_is_low(self.client)
+                || (number > 0 && Instant::now() >= self.deadline)
+            {
+                break;
+            }
+            let mut branches: Vec<BranchRef<'_>> = Vec::new();
+            let mut aliases: HashMap<BranchRef<'_>, usize> = HashMap::new();
+            for thread in chunk {
+                aliases.entry(branch_of(thread)).or_insert_with_key(|key| {
+                    branches.push(*key);
+                    branches.len() - 1
+                });
+            }
+            let (answers, fatal) = self.ask_branches(&branches).await;
+
+            let mut none_on_branch = Vec::new();
+            let mut waiting = Vec::new();
+            let mut unanswered = Vec::new();
+            for thread in chunk {
+                match &answers[aliases[&branch_of(thread)]] {
+                    Some(Ok(found)) if found.pull_requests.is_empty() && !found.full_page => {
+                        none_on_branch.push(thread);
+                    }
+                    Some(Ok(found)) => waiting.push((thread, found)),
+                    Some(Err(error)) => unanswered.push((thread, error)),
+                    None => {}
+                }
+            }
+            self.store_without_pull_request(&none_on_branch)?;
+            for (thread, error) in unanswered {
+                self.count_failure(&[thread], error)?;
+            }
+            if let Some(error) = fatal {
+                return Err(CheckError::Request(error));
+            }
+
+            for (index, (thread, found)) in waiting.into_iter().enumerate() {
+                if self.gave_up_on_the_run()
+                    || budget_is_low(self.client)
+                    || (index > 0 && Instant::now() >= self.deadline)
+                {
+                    break;
+                }
+                let branch = branch_of(thread);
+                let path = runs_request_path(branch.owner, branch.name, branch.branch);
+                // A failed request is kept too, so no other thread of the run sends it again.
+                let runs = match path {
+                    Ok(path) => {
+                        let fetched = match runs_by_path.entry(path) {
+                            Entry::Occupied(entry) => entry.into_mut(),
+                            Entry::Vacant(entry) => {
+                                let fetched =
+                                    fetch_runs(self.client, self.token, entry.key()).await;
+                                self.note(&fetched)?;
+                                entry.insert(fetched)
+                            }
+                        };
+                        match fetched {
+                            Ok(runs) => runs.as_ref(),
+                            Err(error) => {
+                                self.count_failure(&[thread], error)?;
+                                continue;
+                            }
+                        }
+                    }
+                    // Ending the run would leave this thread queued ahead of the others on every
+                    // sync.
+                    Err(error) => {
+                        record_failure(Api::Rest, "CiRuns", &error, None);
+                        None
+                    }
+                };
+                // An unreadable `updated_at` or run link leaves no match, so opening the thread
+                // reads the runs itself.
+                let read = runs.zip(thread.updated_at.parse::<Timestamp>().ok());
+                let ci_match = read.and_then(|(runs, notified_at)| {
+                    resolve_match(&thread.title, login, notified_at, runs).ok()
+                });
+                let commit = read.and_then(|(runs, notified_at)| {
+                    run_commit(&thread.title, login, notified_at, runs)
+                });
+                let pull_request = match &commit {
+                    None => None,
+                    Some(commit) => {
+                        match settled_pull_request(self.db, self.stopped, branch, commit, found)? {
+                            Some(settled) => settled,
+                            None => {
+                                let asked = match by_commit.entry((branch, commit.sha.to_owned())) {
+                                    Entry::Occupied(entry) => entry.into_mut(),
+                                    Entry::Vacant(entry) => {
+                                        let asked = fetch_pull_request(
+                                            self.client,
+                                            self.token,
+                                            branch,
+                                            commit,
+                                            &found.pull_requests,
+                                        )
+                                        .await;
+                                        self.note(&asked)?;
+                                        entry.insert(asked)
+                                    }
+                                };
+                                match asked {
+                                    Ok(pull_request) => pull_request.clone(),
+                                    Err(error) => {
+                                        self.count_failure(&[thread], error)?;
+                                        continue;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                };
+                let from_viewer_pr = match &pull_request {
+                    Some(pull_request) => pull_request.facts.is_author,
+                    None => read.is_some_and(|(runs, notified_at)| {
+                        is_from_viewer_pr(&thread.title, login, notified_at, runs)
+                    }),
+                };
+                *self.changed |= with_db(self.db, self.stopped, |conn| {
+                    threads::store_ci_link(
+                        conn,
+                        &thread.id,
+                        Some(thread.title.outcome),
+                        ci_match.as_ref(),
+                        from_viewer_pr,
+                        pull_request.as_ref(),
+                        &thread.updated_at,
+                    )
+                })?;
+                self.failures.forget(&thread.id, &thread.updated_at);
+            }
+        }
+        match self.unanswered.take() {
+            Some(error) => Err(CheckError::Request(error)),
+            None => Ok(()),
+        }
+    }
 }
 
 /// Looks up the pull request and workflow run of every CI thread whose `updated_at` was not looked
-/// up yet. One request asks which pull requests use the branches of up to `STATE_CHUNK` threads. A
-/// thread whose branch has none is done with that answer. Each other thread needs its branch's runs,
-/// and asks GitHub about the run's commit only when the runs, the answer, and the stored threads
-/// don't settle its pull request. Threads on the same branch share one runs request, and those on
-/// the same commit of it share one commit lookup.
+/// up yet. A thread doesn't show until its first lookup. One whose title can't be read is done at
+/// once. For the others, one request asks which pull requests use the branches of up to
+/// `STATE_CHUNK` threads. A thread whose branch has none is done with that answer. Each other thread
+/// needs its branch's runs, and asks GitHub about the run's commit only when the runs, the answer,
+/// and the stored threads don't settle its pull request. Threads on the same branch share one runs
+/// request, and those on the same commit of it share one commit lookup.
 ///
-/// The run ends early when the app is stopping, the GraphQL budget is below `MIN_BUDGET`, or
-/// `deadline` has passed. The deadline does not hold back the first batch, or the first thread of a
-/// batch that needs more than its answer, so a run that starts late still finishes some. `Offline`,
-/// `RateLimited`, `Unauthorized`, and a server error end the run and leave the unanswered threads
-/// queued; a failure tied to one branch (not found, forbidden, an unreadable body, a 4xx, a refused
-/// path) marks its threads looked up with no match. When the batch answer fails for one branch in a
-/// way a second try can get past, only that branch's threads stay queued, the run goes on, and it
-/// returns that error at its end. `changed` is set when a thread may list differently, even when
-/// the run ends in an error.
+/// The run ends early when the app is stopping, the GraphQL budget is below `MIN_BUDGET`,
+/// `deadline` has passed, or `MAX_FAILED_REQUESTS` requests in a row failed. The deadline does not
+/// hold back the first batch, or the first thread of a batch that needs more than its answer, so a
+/// run that starts late still finishes some. `Offline`, `RateLimited`, and `Unauthorized` end the
+/// run and leave the unanswered threads queued. A failure tied to one branch (not found, forbidden,
+/// an unreadable body, a 4xx, a refused path) marks its threads looked up with no match.
+///
+/// A server error or an untyped GraphQL error leaves its threads queued, the run goes on, and it
+/// returns that error at its end. Such a batch is first split. A thread whose own branch or commit
+/// request has failed that way `MAX_SINGLE_FAILURES` times is marked looked up with no pull request.
+///
+/// `changed` is set when a thread may list differently, even when the run ends in an error.
 pub async fn run_links(
     client: &GitHubClient,
     token: &SecretString,
     db: &ClosableDb,
     stopped: &AtomicBool,
     deadline: Instant,
+    failures: &mut CheckFailures,
     changed: &mut bool,
 ) -> Result<(), CheckError> {
-    let result = link_threads(client, token, db, stopped, deadline, changed).await;
+    let linker = Linker {
+        client,
+        token,
+        db,
+        stopped,
+        deadline,
+        failures,
+        changed,
+        progressed: false,
+        failed_in_a_row: 0,
+        unanswered: None,
+    };
+    let result = link_queued(linker).await;
     record_run_failure(CheckKind::CiRun, result.as_ref().err());
     result
 }
 
-async fn link_threads(
-    client: &GitHubClient,
-    token: &SecretString,
-    db: &ClosableDb,
-    stopped: &AtomicBool,
-    deadline: Instant,
-    changed: &mut bool,
-) -> Result<(), CheckError> {
-    let (login, queue) = with_db(db, stopped, |conn| {
+async fn link_queued(mut linker: Linker<'_>) -> Result<(), CheckError> {
+    let (login, queue) = with_db(linker.db, linker.stopped, |conn| {
         let login = account::get(conn)?.map(|row| row.account.login);
         let queue = match login {
             Some(_) => threads::ci_link_queue(conn)?,
-            None => Vec::new(),
+            None => Default::default(),
         };
         Ok((login, queue))
     })?;
     let Some(login) = login else {
         return Ok(());
     };
-    let mut runs_by_path: HashMap<ApiPath, Option<Vec<RawRun>>> = HashMap::new();
-    let mut by_commit: HashMap<(BranchRef<'_>, String), Option<LinkedPullRequest>> = HashMap::new();
-    // A failure of one branch of a batch that a second try can get past. Its threads stay queued.
-    let mut unanswered = None;
-    for (number, chunk) in queue.chunks(STATE_CHUNK).enumerate() {
-        if budget_is_low(client) || (number > 0 && Instant::now() >= deadline) {
-            break;
-        }
-        let mut branches: Vec<BranchRef<'_>> = Vec::new();
-        let mut aliases: HashMap<BranchRef<'_>, usize> = HashMap::new();
-        for thread in chunk {
-            aliases.entry(branch_of(thread)).or_insert_with_key(|key| {
-                branches.push(*key);
-                branches.len() - 1
-            });
-        }
-        let answers: Vec<Result<BranchPullRequests, RequestError>> = client
-            .branch_pull_requests_batch(token, &branches)
-            .await
-            .map_err(CheckError::Request)?
-            .into_iter()
-            .map(|answer| match answer {
-                Err(error) if is_branch_scoped(&error) => Ok(BranchPullRequests::default()),
-                answer => answer,
-            })
-            .collect();
-
-        let mut none_on_branch = Vec::new();
-        let mut waiting = Vec::new();
-        for thread in chunk {
-            match &answers[aliases[&branch_of(thread)]] {
-                Ok(found) if found.pull_requests.is_empty() && !found.full_page => {
-                    none_on_branch.push(thread);
-                }
-                Ok(found) => waiting.push((thread, found)),
-                Err(error) => unanswered = Some(error.clone()),
-            }
-        }
-        *changed |= store_without_pull_request(db, stopped, &none_on_branch)?;
-
-        for (index, (thread, found)) in waiting.into_iter().enumerate() {
-            if budget_is_low(client) || (index > 0 && Instant::now() >= deadline) {
-                break;
-            }
-            let branch = branch_of(thread);
-            let path = runs_request_path(branch.owner, branch.name, branch.branch);
-            let runs = match path {
-                Ok(path) => match runs_by_path.entry(path) {
-                    Entry::Occupied(entry) => entry.into_mut().as_ref(),
-                    Entry::Vacant(entry) => {
-                        let runs = fetch_runs(client, token, entry.key())
-                            .await
-                            .map_err(CheckError::Request)?;
-                        entry.insert(runs).as_ref()
-                    }
-                },
-                // Ending the run would leave this thread queued ahead of the others on every sync.
-                Err(error) => {
-                    record_failure(Api::Rest, "CiRuns", &error, None);
-                    None
-                }
-            };
-            // An unreadable `updated_at` or run link leaves no match, so opening the thread reads
-            // the runs itself.
-            let read = runs.zip(thread.updated_at.parse::<Timestamp>().ok());
-            let ci_match = read.and_then(|(runs, notified_at)| {
-                resolve_match(&thread.title, &login, notified_at, runs).ok()
-            });
-            let commit = read.and_then(|(runs, notified_at)| {
-                run_commit(&thread.title, &login, notified_at, runs)
-            });
-            let pull_request = match &commit {
-                None => None,
-                Some(commit) => match settled_pull_request(db, stopped, branch, commit, found)? {
-                    Some(settled) => settled,
-                    None => match by_commit.entry((branch, commit.sha.to_owned())) {
-                        Entry::Occupied(entry) => entry.get().clone(),
-                        Entry::Vacant(entry) => {
-                            let asked = fetch_pull_request(
-                                client,
-                                token,
-                                branch,
-                                commit,
-                                &found.pull_requests,
-                            )
-                            .await
-                            .map_err(CheckError::Request)?;
-                            entry.insert(asked).clone()
-                        }
-                    },
-                },
-            };
-            let from_viewer_pr = match &pull_request {
-                Some(pull_request) => pull_request.facts.is_author,
-                None => read.is_some_and(|(runs, notified_at)| {
-                    is_from_viewer_pr(&thread.title, &login, notified_at, runs)
-                }),
-            };
-            *changed |= with_db(db, stopped, |conn| {
-                threads::store_ci_link(
-                    conn,
-                    &thread.id,
-                    thread.title.outcome,
-                    ci_match.as_ref(),
-                    from_viewer_pr,
-                    pull_request.as_ref(),
-                    &thread.updated_at,
-                )
-            })?;
-        }
-    }
-    match unanswered {
-        Some(error) => Err(CheckError::Request(error)),
-        None => Ok(()),
-    }
+    // Before the first request, so a failing one can't leave these hidden.
+    linker.store_unreadable(&queue.unreadable)?;
+    linker.link(&login, &queue.threads).await
 }
 
 #[cfg(test)]
@@ -505,6 +702,7 @@ mod tests {
             db,
             &AtomicBool::new(false),
             deadline,
+            &mut CheckFailures::default(),
             &mut false,
         )
         .await
@@ -586,10 +784,15 @@ mod tests {
             let server = MockServer::start().await;
             mount_runs(&server, runs_of(run)).await;
             mount_fork_only(&server).await;
+            // As a later update does, which queues a thread that already shows.
             lock_db(&db)
                 .as_ref()
                 .unwrap()
-                .execute("UPDATE thread SET ci_pr_checked_for = NULL", [])
+                .execute(
+                    "UPDATE thread SET ci_pr_checked_for = '2026-11-15T00:00:00Z'
+                     WHERE ci_pr_checked_for IS NOT NULL",
+                    [],
+                )
                 .unwrap();
             let mut changed = false;
 
@@ -599,6 +802,7 @@ mod tests {
                 &db,
                 &AtomicBool::new(false),
                 Instant::now() + std::time::Duration::from_secs(60),
+                &mut CheckFailures::default(),
                 &mut changed,
             )
             .await
@@ -759,6 +963,7 @@ mod tests {
             &db,
             &AtomicBool::new(false),
             Instant::now() + std::time::Duration::from_secs(60),
+            &mut CheckFailures::default(),
             &mut false,
         )
         .await;
@@ -1138,5 +1343,292 @@ mod tests {
                 .unwrap();
             assert_eq!(stored, looked_up, "{name}");
         }
+    }
+
+    async fn run_counting(
+        server: &MockServer,
+        db: &ClosableDb,
+        failures: &mut CheckFailures,
+        deadline: Instant,
+    ) -> Result<(), CheckError> {
+        run_links(
+            &mock_client(&server.uri()),
+            &SecretString::from(TOKEN),
+            db,
+            &AtomicBool::new(false),
+            deadline,
+            failures,
+            &mut false,
+        )
+        .await
+    }
+
+    /// `count` threads, each on its own branch `b<n>`, newest first from `b0`.
+    fn db_with_branches(count: usize) -> (TempDir, ClosableDb) {
+        let (dir, db) = db_with(&[]);
+        for n in 0..count {
+            insert_thread(
+                lock_db(&db).as_ref().unwrap(),
+                &format!("b{n}"),
+                &title_on(&format!("b{n}")),
+                &format!("2026-11-16T05:{:02}:00Z", 59 - n),
+            );
+        }
+        (dir, db)
+    }
+
+    fn looked_up(db: &ClosableDb) -> Vec<String> {
+        let guard = lock_db(db);
+        let mut stmt = guard
+            .as_ref()
+            .unwrap()
+            .prepare("SELECT id FROM thread WHERE ci_pr_checked_for IS updated_at ORDER BY id")
+            .unwrap();
+        stmt.query_map([], |row| row.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    }
+
+    #[derive(Debug, Clone, Copy)]
+    enum BatchFailure {
+        ServerError,
+        UntypedError,
+        EveryAlias,
+        OneAlias,
+    }
+
+    /// Answers that no branch has a pull request, and fails any batch that asks about `bad`.
+    async fn mount_batch_failing_on(server: &MockServer, bad: &'static str, shape: BatchFailure) {
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .respond_with(move |request: &wiremock::Request| {
+                let body: Value = serde_json::from_slice(&request.body).unwrap();
+                let branches: Vec<&str> = (0..)
+                    .map_while(|index| body["variables"][format!("b{index}")].as_str())
+                    .collect();
+                let mut data: serde_json::Map<String, Value> = (0..branches.len())
+                    .map(|index| (format!("t{index}"), json!({"pullRequests": {"nodes": []}})))
+                    .collect();
+                let Some(at) = branches.iter().position(|branch| *branch == bad) else {
+                    return ResponseTemplate::new(200).set_body_json(json!({"data": data}));
+                };
+                let error = |path: usize| json!({"message": "boom", "path": [format!("t{path}")]});
+                let response = match shape {
+                    BatchFailure::ServerError => return ResponseTemplate::new(502),
+                    BatchFailure::UntypedError => {
+                        json!({"data": null, "errors": [{"message": "boom"}]})
+                    }
+                    BatchFailure::EveryAlias => json!({
+                        "data": null,
+                        "errors": (0..branches.len()).map(error).collect::<Vec<_>>(),
+                    }),
+                    BatchFailure::OneAlias => {
+                        data.insert(format!("t{at}"), Value::Null);
+                        json!({"data": data, "errors": [error(at)]})
+                    }
+                };
+                ResponseTemplate::new(200).set_body_json(response)
+            })
+            .mount(server)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn should_give_up_only_on_the_branch_that_keeps_failing_its_batch() {
+        for shape in [
+            BatchFailure::ServerError,
+            BatchFailure::UntypedError,
+            BatchFailure::EveryAlias,
+            BatchFailure::OneAlias,
+        ] {
+            let server = MockServer::start().await;
+            mount_batch_failing_on(&server, "b3", shape).await;
+            let (_dir, db) = db_with_branches(12);
+            let mut failures = CheckFailures::default();
+
+            for run in 1..=3 {
+                let deadline = deadline_of(false);
+                let result = run_counting(&server, &db, &mut failures, deadline).await;
+
+                assert!(result.is_err(), "{shape:?}: run {run}");
+                assert_eq!(
+                    looked_up(&db).len(),
+                    if run < 3 { 11 } else { 12 },
+                    "{shape:?}: run {run}"
+                );
+            }
+            assert_eq!(column(&db, "b3", "ci_pr_number"), None);
+            assert_eq!(column(&db, "b3", "ci_outcome").as_deref(), Some("failure"));
+        }
+    }
+
+    #[tokio::test]
+    async fn should_give_up_in_time_when_every_run_starts_late() {
+        let server = MockServer::start().await;
+        mount_batch_failing_on(&server, "b0", BatchFailure::ServerError).await;
+        let (_dir, db) = db_with_branches(12);
+        let mut failures = CheckFailures::default();
+
+        for _ in 0..3 {
+            let _ = run_counting(&server, &db, &mut failures, deadline_of(true)).await;
+        }
+
+        assert_eq!(looked_up(&db), ["b0"]);
+    }
+
+    #[tokio::test]
+    async fn should_show_the_runs_at_once_when_github_refuses_the_whole_batch() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .respond_with(ResponseTemplate::new(422))
+            .mount(&server)
+            .await;
+        let (_dir, db) = db_with_branches(2);
+
+        run(&server, &db).await.unwrap();
+
+        assert_eq!(looked_up(&db), ["b0", "b1"]);
+    }
+
+    /// Answers the runs of branch `b<n>` with `statuses[n]`.
+    async fn mount_runs_statuses(server: &MockServer, statuses: &'static [u16]) {
+        for (n, status) in statuses.iter().enumerate() {
+            Mock::given(method("GET"))
+                .and(path("/repos/o/r/actions/runs"))
+                .and(query_param("branch", format!("b{n}")))
+                .respond_with(
+                    ResponseTemplate::new(*status).set_body_json(json!({"workflow_runs": []})),
+                )
+                .mount(server)
+                .await;
+        }
+    }
+
+    #[tokio::test]
+    async fn should_end_the_run_after_three_failed_requests_in_a_row() {
+        let cases: [(&[u16], usize); 2] = [
+            (&[500, 500, 500, 500, 200], 3),
+            (&[500, 500, 200, 500, 500, 200], 6),
+        ];
+        for (statuses, requests) in cases {
+            let server = MockServer::start().await;
+            mount_fork_only(&server).await;
+            mount_runs_statuses(&server, statuses).await;
+            let (_dir, db) = db_with_branches(statuses.len());
+
+            let result = run(&server, &db).await;
+
+            assert!(result.is_err(), "{statuses:?}");
+            assert_eq!(sent(&server).await.1, requests, "{statuses:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn should_send_few_requests_while_every_batch_fails() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .respond_with(ResponseTemplate::new(502))
+            .mount(&server)
+            .await;
+        let (_dir, db) = db_with_branches(20);
+
+        let result = run(&server, &db).await;
+
+        assert!(result.is_err());
+        // 20, 10, 5, then three single branches.
+        assert_eq!(sent(&server).await, (6, 0, 0));
+        assert_eq!(looked_up(&db), [""; 0]);
+    }
+
+    #[tokio::test]
+    async fn should_send_a_failed_runs_request_once_for_its_threads_and_go_on() {
+        let server = MockServer::start().await;
+        mount_fork_only(&server).await;
+        mount_runs_statuses(&server, &[500, 200]).await;
+        let (_dir, db) = db_with(&[
+            ("bad1", &title_on("b0"), "2026-11-16T07:00:03Z"),
+            ("bad2", &title_on("b0"), "2026-11-16T07:00:02Z"),
+            ("bad3", &title_on("b0"), "2026-11-16T07:00:01Z"),
+            ("good", &title_on("b1"), UPDATED_AT),
+        ]);
+        let mut failures = CheckFailures::default();
+
+        let result = run_counting(&server, &db, &mut failures, deadline_of(false)).await;
+
+        assert!(result.is_err());
+        assert_eq!(sent(&server).await.1, 2);
+        assert_eq!(looked_up(&db), ["good"]);
+
+        for _ in 0..2 {
+            let _ = run_counting(&server, &db, &mut failures, deadline_of(false)).await;
+        }
+        assert_eq!(looked_up(&db), ["bad1", "bad2", "bad3", "good"]);
+    }
+
+    #[tokio::test]
+    async fn should_count_no_failure_while_offline_or_rate_limited() {
+        let limited = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "60"))
+            .mount(&limited)
+            .await;
+        let failing = MockServer::start().await;
+        mount_batch_failing_on(&failing, "b0", BatchFailure::ServerError).await;
+        let (_dir, db) = db_with_branches(1);
+        let mut failures = CheckFailures::default();
+
+        for _ in 0..3 {
+            let offline = run_links(
+                &mock_client("http://127.0.0.1:1"),
+                &SecretString::from(TOKEN),
+                &db,
+                &AtomicBool::new(false),
+                deadline_of(false),
+                &mut failures,
+                &mut false,
+            )
+            .await;
+            assert!(matches!(
+                offline,
+                Err(CheckError::Request(RequestError::Offline(_)))
+            ));
+            let limit = run_counting(&limited, &db, &mut failures, deadline_of(false)).await;
+            assert!(matches!(
+                limit,
+                Err(CheckError::Request(RequestError::RateLimited { .. }))
+            ));
+        }
+        // The third counted failure gives up, so none of the above counted.
+        for _ in 0..2 {
+            let _ = run_counting(&failing, &db, &mut failures, deadline_of(false)).await;
+        }
+
+        assert_eq!(looked_up(&db), [""; 0]);
+    }
+
+    #[tokio::test]
+    async fn should_show_a_run_with_an_unreadable_title_even_when_the_first_request_fails() {
+        let (_dir, db) = db_with(&[
+            ("odd", "Deployment review requested", UPDATED_AT),
+            ("readable", &title(), UPDATED_AT),
+        ]);
+
+        let result = run_links(
+            &mock_client("http://127.0.0.1:1"),
+            &SecretString::from(TOKEN),
+            &db,
+            &AtomicBool::new(false),
+            deadline_of(false),
+            &mut CheckFailures::default(),
+            &mut false,
+        )
+        .await;
+
+        assert!(result.is_err());
+        assert_eq!(looked_up(&db), ["odd"]);
     }
 }

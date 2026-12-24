@@ -129,7 +129,8 @@ mod tests {
             ("draft", "is_draft = 1", true, true),
             (
                 "ci_of_pull_request",
-                "subject_type = 'CheckSuite', subject_number = NULL, ci_pr_number = 90",
+                "subject_type = 'CheckSuite', subject_number = NULL, ci_pr_number = 90,
+                 ci_pr_checked_for = updated_at",
                 true,
                 true,
             ),

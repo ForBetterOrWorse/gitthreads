@@ -16,7 +16,8 @@ use tokio::sync::{Notify, mpsc, watch};
 use tokio::time::Instant;
 
 use super::activity_check::{
-    CHECK_VERSION, CheckError, CheckFailures, held_count, next_batch, queued_count, run_checks,
+    CHECK_VERSION, CheckError, CheckFailures, held_check_count, held_count, next_batch,
+    queued_count, run_checks,
 };
 use super::apply::{PageOutcome, SyncContext, apply_done_page, apply_page, finish_reconcile};
 use super::branch_check::{self, run_branch_check};
@@ -221,8 +222,8 @@ pub fn stored_status(conn: &Connection) -> SyncStatus {
     SyncStatus::idle(last_success_at, first_sync_left(conn).ok().flatten())
 }
 
-/// The threads the first sync since sign-in still has to check before they show, or `None` once it
-/// finished or without an account.
+/// The threads the first sync since sign-in still has to check or look up before they show, or
+/// `None` once it finished or without an account.
 fn first_sync_left(conn: &Connection) -> rusqlite::Result<Option<u32>> {
     match account::get(conn)? {
         Some(row) if !row.first_sync_done => Ok(Some(held_count(conn)?)),
@@ -519,6 +520,8 @@ struct Syncer {
     /// Consecutive ticks that failed for another reason; picks the next wait.
     other_failures: usize,
     check_failures: CheckFailures,
+    /// Failed pull request lookups of CI threads.
+    link_failures: CheckFailures,
     /// The step that ran last, named in the log when it fails.
     stage: &'static str,
     streak: FailureStreak,
@@ -564,6 +567,7 @@ impl Syncer {
             last_success_before_tick: stored.last_success_at.clone(),
             other_failures: 0,
             check_failures: CheckFailures::default(),
+            link_failures: CheckFailures::default(),
             stage: Work::Launch.stage(),
             streak: FailureStreak::default(),
             backlog: CheckBacklog::default(),
@@ -683,10 +687,10 @@ impl Syncer {
 
     /// Takes the baseline unless one is held. Every write that can change what `announce_attention`
     /// compares calls this first: listing pages and done pages (`apply`, `apply_done`, and the
-    /// reconcile that follows its own `apply`), the activity checks (`check_activity`), and the
-    /// branch checks (`check_branches`). Other writes of a tick (poll state, token expiry, team
-    /// handles, requeued checks, check statuses) leave every column an alert reads as it is. CI
-    /// links can change a CI thread's unread state and home list, and take no baseline of their own.
+    /// reconcile that follows its own `apply`), the activity checks (`check_activity`), the
+    /// branch checks (`check_branches`), and the CI links (`link_ci_threads`). Other writes of a
+    /// tick (poll state, token expiry, team handles, requeued checks, check statuses) leave every
+    /// column an alert reads as it is.
     fn capture_baseline(&mut self) -> Result<(), Failure> {
         if self.baseline.is_some() {
             return Ok(());
@@ -711,9 +715,10 @@ impl Syncer {
 
     /// Alerts for items that became Need attention since the baseline. A baseline whose ticks
     /// flushed no change is not compared, since nothing could have changed an alert. While threads
-    /// are queued for their activity check, a baseline stays: the unchanged one, or the rows and
-    /// events just compared, which stops a second alert, with the old `last_success_at`. The first
-    /// sync after sign-in raises none, including the tick that finishes it.
+    /// are queued for their activity check or CI lookup, a baseline stays: the unchanged one, or
+    /// the rows and events just compared, which stops a second alert, with the old
+    /// `last_success_at`. The first sync after sign-in raises none, including the tick that
+    /// finishes it.
     fn announce_attention(&mut self) {
         // A first-sync baseline is never kept: it would suppress every later alert.
         let Some(baseline) = self
@@ -727,7 +732,7 @@ impl Syncer {
             let Some(row) = account::get(conn)? else {
                 return Ok(None);
             };
-            let queued = queued_count(conn)? > 0;
+            let queued = queued_count(conn)? > 0 || threads::ci_waiting_count(conn)? > 0;
             if !baseline.changed {
                 return Ok(Some((queued.then_some(baseline), None)));
             }
@@ -876,7 +881,7 @@ impl Syncer {
             match run.stop.filter(|_| left > 0) {
                 Some(stop) => {
                     let held = if self.backlog.is_new() {
-                        self.with_db(|conn| held_count(conn))?
+                        self.with_db(|conn| held_check_count(conn))?
                     } else {
                         0
                     };
@@ -962,6 +967,9 @@ impl Syncer {
     /// Looks up the workflow run of new CI threads, within the same tick budget as the activity
     /// checks. A run of the user's pull request moves its thread to Your PRs.
     async fn link_ci_threads(&mut self, token: &SecretString) -> Result<(), Failure> {
+        if self.with_db(|conn| threads::ci_waiting_count(conn))? > 0 {
+            self.capture_baseline()?;
+        }
         let mut changed = false;
         let result = run_links(
             &self.shared.github,
@@ -969,6 +977,7 @@ impl Syncer {
             &self.shared.db,
             &self.stopped,
             self.tick_started + self.poll_wait(),
+            &mut self.link_failures,
             &mut changed,
         )
         .await;
@@ -994,8 +1003,8 @@ impl Syncer {
     /// Local only, so an offline launch still runs it. When the active account's derived thread data
     /// was built by an older `CHECK_VERSION`, every live thread is checked again. Stored update
     /// events, head commits, CI links, and conversations stay. When threads are hidden until that
-    /// check, as after a migration that adds the activity time, the inbox loads again like a first
-    /// sync: it fills in as checks finish, shows its progress, and raises no alerts.
+    /// check or a CI lookup, as after a migration that adds the activity time, the inbox loads
+    /// again like a first sync: it fills in as checks finish, shows its progress, and raises no alerts.
     fn rebuild_outdated_data(&self) -> Result<(), Failure> {
         self.with_db(|conn| {
             let Some(row) = account::get(conn)? else {
@@ -1288,9 +1297,9 @@ impl Syncer {
         }
     }
 
-    /// Ends the first sync after a successful tick once no thread waits for its first check. Until
-    /// then every tick counts as the first sync, so the inbox fills in as the checks finish instead
-    /// of being held, and no alerts are raised.
+    /// Ends the first sync after a successful tick once no thread waits for its first check or CI
+    /// lookup. Until then every tick counts as the first sync, so the inbox fills in as the checks
+    /// finish instead of being held, and no alerts are raised.
     fn finish_first_sync(&mut self) {
         self.refresh_first_sync_left();
         if self.first_sync_left == Some(0)
@@ -1333,8 +1342,8 @@ impl Syncer {
         let changes = std::mem::take(&mut self.changes);
         if !changes.is_empty() {
             // A baseline is held until its alerts are raised, and longer while threads are queued
-            // for their activity check. It is taken before the writes that matter to alerts, so it
-            // is present for every flush except one holding only check statuses.
+            // for their activity check or CI lookup. It is taken before the writes that matter to
+            // alerts, so it is present for every flush except one holding only check statuses.
             if let Some(baseline) = self.baseline.as_mut() {
                 baseline.changed = true;
             }
@@ -2914,7 +2923,8 @@ mod tests {
         }
 
         assert_eq!(requests_to(&server, "/user").await, 1);
-        assert_eq!(requests_to(&server, "/repos/o/r/actions/runs").await, 4);
+        // The third failure gives up on the run, so the fourth tick asks nothing.
+        assert_eq!(requests_to(&server, "/repos/o/r/actions/runs").await, 3);
         let last = harness.recorder.statuses().last().cloned().unwrap();
         assert_eq!(last.state, SyncState::Idle);
         assert!(last.last_updated_at.is_some());
@@ -5528,5 +5538,247 @@ mod tests {
 
         assert_eq!(harness.unread_item_count(), 2);
         assert_eq!(harness.recorder.badges(), vec![2]);
+    }
+
+    /// A harness after its first sync, with alerts on for Your PRs and organization repos, and a
+    /// successful poll before the CI notifications of these tests.
+    fn ci_alert_harness(server: &MockServer) -> Harness {
+        let harness = Harness::new(&server.uri());
+        harness.mark_first_sync_done();
+        harness.put_poll_state(&PollState {
+            etag: Some("\"e0\"".to_owned()),
+            last_success_at: Some("2026-11-16T05:00:00Z".to_owned()),
+            ..PollState::default()
+        });
+        let db = lock_db(&harness.shared.db);
+        let conn = db.as_ref().unwrap();
+        alert_rules::set(conn, AlertScope::Group, alert_rules::YOUR_PRS, true).unwrap();
+        alert_rules::set(conn, AlertScope::Group, alert_rules::ORGANIZATIONS, true).unwrap();
+        drop(db);
+        harness
+    }
+
+    /// Lists one CI notification titled for a run that ended in `outcome`.
+    async fn mount_ci_listing(server: &MockServer, outcome: &str) {
+        let mut ci = ci_notification("ci", "2026-11-16T06:00:00Z");
+        ci["subject"]["title"] = json!(format!(
+            "Notification test workflow run {outcome} for feat/login-form branch"
+        ));
+        Mock::given(method("GET"))
+            .and(path("/notifications"))
+            .and(query_param_is_missing("is_done"))
+            .and(header("if-none-match", "\"e1\""))
+            .respond_with(ResponseTemplate::new(304).insert_header("etag", "\"e1\""))
+            .mount(server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/notifications"))
+            .and(query_param_is_missing("is_done"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(Value::Array(vec![ci]))
+                    .insert_header("etag", "\"e1\""),
+            )
+            .mount(server)
+            .await;
+    }
+
+    /// The lookup fails once, then finds the user's pull request or none on the branch.
+    async fn mount_ci_lookup_failing_once(server: &MockServer, has_pull_request: bool) {
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .respond_with(ResponseTemplate::new(502))
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(server)
+            .await;
+        let nodes = if has_pull_request {
+            json!([{
+                "number": 1, "title": "Fix login", "isCrossRepository": false,
+                "headRefName": "feat/login-form", "headRefOid": "abc",
+                "viewerDidAuthor": true, "author": null, "authorAssociation": "MEMBER",
+                "state": "OPEN", "isDraft": false,
+                "baseRepository": {"viewerPermission": "READ"},
+            }])
+        } else {
+            json!([])
+        };
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_partial_json(
+                json!({"operationName": "BranchPullRequestsBatch"}),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": {"t0": {"pullRequests": {"nodes": nodes}}},
+            })))
+            .mount(server)
+            .await;
+        // The harness account is `mockuser`, who started the run.
+        Mock::given(method("GET"))
+            .and(path("/repos/o/r/actions/runs"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({"workflow_runs": [{
+                    "id": 1, "name": "Notification test", "head_branch": "feat/login-form",
+                    "conclusion": "failure", "updated_at": "2026-11-16T06:00:00Z",
+                    "run_attempt": 1, "run_number": 1,
+                    "triggering_actor": {"login": "mockuser"},
+                    "html_url": "https://github.com/o/r/actions/runs/1", "head_sha": "abc",
+                    "event": "pull_request",
+                }]})),
+            )
+            .mount(server)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn should_alert_once_for_a_run_whose_lookup_answers_in_a_later_sync() {
+        // (case, outcome in the title, outcome already shown, has a pull request, alert)
+        let cases = [
+            ("new, no pull request", "failed", None, false, true),
+            ("new, pull request", "failed", None, true, true),
+            ("new and quiet", "succeeded", None, false, false),
+            (
+                "shown as passed, now failed",
+                "failed",
+                Some("success"),
+                false,
+                true,
+            ),
+            (
+                "shown as failed, now passed",
+                "succeeded",
+                Some("failure"),
+                false,
+                false,
+            ),
+        ];
+        for (name, outcome, shown, has_pull_request, alerts) in cases {
+            let server = start_server().await;
+            mount_ci_listing(&server, outcome).await;
+            mount_ci_lookup_failing_once(&server, has_pull_request).await;
+            let harness = ci_alert_harness(&server);
+            if let Some(shown) = shown {
+                harness.seed_values(vec![ci_notification("ci", "2026-11-16T04:00:00Z")]);
+                harness.execute(&format!(
+                    "UPDATE thread SET ci_outcome = '{shown}', ci_pr_checked_for = updated_at"
+                ));
+            }
+            let mut syncer = harness.syncer();
+
+            tick(&mut syncer).await;
+            assert!(harness.recorder.alert_batches().is_empty(), "{name}");
+            tick(&mut syncer).await;
+            tick(&mut syncer).await;
+
+            let kinds: Vec<AlertKind> = harness
+                .recorder
+                .alert_batches()
+                .into_iter()
+                .flatten()
+                .map(|item| item.kind)
+                .collect();
+            let expected = match (alerts, has_pull_request) {
+                (false, _) => vec![],
+                (true, true) => vec![AlertKind::YourPullRequest],
+                (true, false) => vec![AlertKind::Repo("o/r".to_owned())],
+            };
+            assert_eq!(kinds, expected, "{name}");
+        }
+    }
+
+    /// The run is stored and waiting, and no listing write takes the baseline first.
+    #[tokio::test]
+    async fn should_alert_for_a_waiting_run_that_the_sync_does_not_list_again() {
+        let server = start_server().await;
+        mount_ci_listing(&server, "failed").await;
+        mount_ci_lookup_failing_once(&server, false).await;
+        let harness = ci_alert_harness(&server);
+        harness.put_poll_state(&PollState {
+            etag: Some("\"e1\"".to_owned()),
+            last_success_at: Some("2026-11-16T05:00:00Z".to_owned()),
+            ..PollState::default()
+        });
+        harness.seed_values(vec![ci_notification("ci", "2026-11-16T06:00:00Z")]);
+        let mut syncer = harness.syncer();
+
+        tick(&mut syncer).await;
+        tick(&mut syncer).await;
+
+        assert_eq!(harness.recorder.alert_batches().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn should_report_a_change_when_a_lookup_reveals_a_run_without_a_pull_request() {
+        for title in [
+            "Notification test workflow run failed for feat/login-form branch",
+            "Deployment review requested",
+        ] {
+            let server = start_server().await;
+            mount_single_page_inbox(&server, &[], "\"e1\"").await;
+            Mock::given(method("POST"))
+                .and(path("/graphql"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                    "data": {"t0": {"pullRequests": {"nodes": []}}},
+                })))
+                .mount(&server)
+                .await;
+            let harness = Harness::new(&server.uri());
+            harness.mark_first_sync_done();
+            harness.put_poll_state(&PollState {
+                etag: Some("\"e1\"".to_owned()),
+                ..PollState::default()
+            });
+            let mut ci = ci_notification("ci", "2026-11-16T06:00:00Z");
+            ci["subject"]["title"] = json!(title);
+            harness.seed_values(vec![ci]);
+            let mut syncer = harness.syncer();
+
+            tick(&mut syncer).await;
+
+            assert_eq!(
+                harness.recorder.inbox_change_sources(),
+                [InboxChangeSource::Sync],
+                "{title}"
+            );
+            assert_eq!(harness.recorder.badges(), [1], "{title}");
+        }
+    }
+
+    #[tokio::test]
+    async fn should_finish_the_first_sync_once_a_failing_run_shows_as_a_workflow_run() {
+        let server = start_server().await;
+        mount_single_page_inbox(&server, &[], "\"e1\"").await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .respond_with(ResponseTemplate::new(502))
+            .mount(&server)
+            .await;
+        let harness = Harness::new(&server.uri());
+        harness.put_poll_state(&PollState {
+            etag: Some("\"e1\"".to_owned()),
+            ..PollState::default()
+        });
+        harness.seed_values(vec![ci_notification("ci", "2026-11-16T06:00:00Z")]);
+        let listed =
+            || threads::list_for_ui(lock_db(&harness.shared.db).as_ref().unwrap()).unwrap();
+        let mut syncer = harness.syncer();
+
+        for _ in 0..2 {
+            tick(&mut syncer).await;
+
+            assert!(listed().is_empty());
+            assert!(!harness.first_sync_done());
+            assert_eq!(
+                harness.recorder.statuses().last().unwrap().first_sync_left,
+                Some(1)
+            );
+        }
+        tick(&mut syncer).await;
+
+        assert_eq!(
+            listed()[0].subject_type,
+            crate::dto::SubjectType::CheckSuite
+        );
+        assert!(harness.first_sync_done());
     }
 }

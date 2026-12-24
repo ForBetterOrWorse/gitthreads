@@ -232,8 +232,11 @@ pub(crate) const THREAD_UNREAD_SQL: &str = concat!(
 );
 
 /// Whether the thread row aliased `t` can show, as SQL. A row the activity check has not read yet
-/// has no `activity_at`, and waits until the check tells whether it holds a real update.
-const THREAD_CHECKED_SQL: &str = "t.activity_at IS NOT NULL";
+/// has no `activity_at`, and waits until the check tells whether it holds a real update. A live CI
+/// thread also waits for its first pull request lookup, which decides what it shows as. A later
+/// update keeps it showing. No lookup reads a Done row, so a Done one doesn't wait.
+const THREAD_CHECKED_SQL: &str = "(t.activity_at IS NOT NULL AND (t.subject_type <> 'CheckSuite'
+    OR t.is_done = 1 OR t.ci_pr_checked_for IS NOT NULL))";
 
 /// The type, title, and number the row aliased `t` shows, as SQL. A CI thread tied to a pull request
 /// shows as that pull request.
@@ -519,17 +522,36 @@ pub struct CiLinkThread {
     pub title: CiTitle,
 }
 
-/// CI threads not Done whose workflow run was not looked up at their current `updated_at`, newest
-/// first. A thread whose title is not a CI title is skipped.
-pub fn ci_link_queue(conn: &Connection) -> rusqlite::Result<Vec<CiLinkThread>> {
-    let mut stmt = conn.prepare(
+/// The CI threads not Done whose workflow run was not looked up at their current `updated_at`.
+#[derive(Debug, Default)]
+pub struct CiLinkQueue {
+    /// Newest first.
+    pub threads: Vec<CiLinkThread>,
+    /// The id and `updated_at` of each whose title is not a CI title, so nothing can be asked
+    /// about it.
+    pub unreadable: Vec<(String, String)>,
+}
+
+/// Which rows of `thread` wait for their lookup, with the CI subject type as `?1`.
+const CI_WAITING_SQL: &str =
+    "is_done = 0 AND subject_type = ?1 AND ci_pr_checked_for IS NOT updated_at";
+
+/// How many threads `ci_link_queue` holds.
+pub fn ci_waiting_count(conn: &Connection) -> rusqlite::Result<u32> {
+    conn.query_row(
+        &format!("SELECT COUNT(*) FROM thread WHERE {CI_WAITING_SQL}"),
+        params![SubjectType::CheckSuite.as_str()],
+        |row| row.get(0),
+    )
+}
+
+pub fn ci_link_queue(conn: &Connection) -> rusqlite::Result<CiLinkQueue> {
+    let mut stmt = conn.prepare(&format!(
         "SELECT id, repo_owner, repo_name, updated_at, subject_title
          FROM thread
-         WHERE is_done = 0
-           AND subject_type = ?1
-           AND ci_pr_checked_for IS NOT updated_at
-         ORDER BY updated_at DESC, id",
-    )?;
+         WHERE {CI_WAITING_SQL}
+         ORDER BY updated_at DESC, id"
+    ))?;
     let rows = stmt.query_map(params![SubjectType::CheckSuite.as_str()], |row| {
         Ok((
             row.get::<_, String>(0)?,
@@ -539,13 +561,14 @@ pub fn ci_link_queue(conn: &Connection) -> rusqlite::Result<Vec<CiLinkThread>> {
             row.get::<_, String>(4)?,
         ))
     })?;
-    let mut queue = Vec::new();
+    let mut queue = CiLinkQueue::default();
     for row in rows {
         let (id, repo_owner, repo_name, updated_at, title) = row?;
         let Some(title) = parse_title(&title) else {
+            queue.unreadable.push((id, updated_at));
             continue;
         };
-        queue.push(CiLinkThread {
+        queue.threads.push(CiLinkThread {
             id,
             repo_owner,
             repo_name,
@@ -592,20 +615,22 @@ pub fn ci_pull_request_numbers(
 
 /// Stores how the run of a CI thread's notification ended, the run it was about (`None` when the
 /// match was not read), the pull request the run belongs to, and the `updated_at` they were looked up
-/// at. `from_viewer_pr` decides the thread's home list. Returns whether the thread may list
-/// differently.
+/// at. The outcome is `None` when the title can't be read. `from_viewer_pr` decides the thread's
+/// home list. Returns whether the thread may list differently, which includes its first lookup,
+/// because that one makes it show.
 pub fn store_ci_link(
     conn: &Connection,
     id: &str,
-    outcome: CiRunOutcome,
+    outcome: Option<CiRunOutcome>,
     ci_match: Option<&CiMatch>,
     from_viewer_pr: bool,
     pull_request: Option<&LinkedPullRequest>,
     checked_for: &str,
 ) -> rusqlite::Result<bool> {
-    let outcome = outcome.github_value();
-    let (home_or_outcome_changed, old_number) = conn.query_row(
-        "SELECT ci_from_viewer_pr IS NOT ?2 OR ci_outcome IS NOT ?3, ci_pr_number
+    let outcome = outcome.map(CiRunOutcome::github_value);
+    let (shows_differently, old_number) = conn.query_row(
+        "SELECT ci_pr_checked_for IS NULL OR ci_from_viewer_pr IS NOT ?2 OR ci_outcome IS NOT ?3,
+            ci_pr_number
          FROM thread WHERE id = ?1",
         params![id, from_viewer_pr, outcome],
         |row| Ok((row.get::<_, bool>(0)?, row.get::<_, Option<i64>>(1)?)),
@@ -642,7 +667,7 @@ pub fn store_ci_link(
             outcome,
         ],
     )?;
-    Ok(home_or_outcome_changed || number.is_some() || old_number.is_some())
+    Ok(shows_differently || number.is_some() || old_number.is_some())
 }
 
 /// Stores the facts of the pull request a CI thread shows as, or clears them.
@@ -1106,7 +1131,9 @@ pub struct AlertRow {
 }
 
 /// Every thread that shows and is not Done or queued as Done, newest activity first, with what the
-/// alert triggers read.
+/// alert triggers read. A CI thread waiting for the lookup of its latest update is left out even
+/// while it shows, because its stored outcome is of the run before. It counts as new activity once
+/// the lookup answers.
 pub fn alert_rows(conn: &Connection) -> rusqlite::Result<Vec<AlertRow>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT t.id, t.subject_title, t.activity_at,
@@ -1116,6 +1143,7 @@ pub fn alert_rows(conn: &Connection) -> rusqlite::Result<Vec<AlertRow>> {
          FROM thread t
          LEFT JOIN action_queue q ON q.thread_id = t.id
          WHERE t.is_done = 0 AND q.want_done IS NULL AND {THREAD_CHECKED_SQL}
+           AND (t.subject_type <> 'CheckSuite' OR t.ci_pr_checked_for IS t.updated_at)
          ORDER BY t.activity_at DESC, t.id"
     ))?;
     stmt.query_map([], |row| {
@@ -2731,12 +2759,12 @@ mod tests {
     }
 
     fn link_ci_thread(conn: &Connection, pull_request: Option<&LinkedPullRequest>) -> bool {
-        link_ci_run(conn, CiRunOutcome::Failure, pull_request)
+        link_ci_run(conn, Some(CiRunOutcome::Failure), pull_request)
     }
 
     fn link_ci_run(
         conn: &Connection,
-        outcome: CiRunOutcome,
+        outcome: Option<CiRunOutcome>,
         pull_request: Option<&LinkedPullRequest>,
     ) -> bool {
         store_ci_link(
@@ -2851,7 +2879,7 @@ mod tests {
         };
         const PR: bool = true;
         const NO_PR: bool = false;
-        // Outcome (`None` before the run is looked up), pull request, setups, unread, and whether
+        // Outcome (`None` for a title that can't be read), pull request, setups, unread, and whether
         // the row lists the failed workflow as an update.
         type Case = (Option<CiRunOutcome>, bool, &'static [Setup], bool, bool);
         let cases: [Case; 20] = [
@@ -2881,10 +2909,8 @@ mod tests {
         {
             let (_dir, conn) = temp_db();
             insert_ci_thread(&conn);
-            if let Some(outcome) = outcome {
-                let pull_request = linked_pull_request(7, "Fix login");
-                link_ci_run(&conn, outcome, has_pull_request.then_some(&pull_request));
-            }
+            let pull_request = linked_pull_request(7, "Fix login");
+            link_ci_run(&conn, outcome, has_pull_request.then_some(&pull_request));
             for setup in setups {
                 setup(&conn);
             }
@@ -2945,10 +2971,10 @@ mod tests {
     fn should_report_a_ci_link_as_a_change_when_only_the_outcome_differs() {
         let (_dir, conn) = temp_db();
         insert_ci_thread(&conn);
-        link_ci_run(&conn, CiRunOutcome::Failure, None);
+        link_ci_run(&conn, Some(CiRunOutcome::Failure), None);
 
-        assert!(!link_ci_run(&conn, CiRunOutcome::Failure, None));
-        assert!(link_ci_run(&conn, CiRunOutcome::Success, None));
+        assert!(!link_ci_run(&conn, Some(CiRunOutcome::Failure), None));
+        assert!(link_ci_run(&conn, Some(CiRunOutcome::Success), None));
     }
 
     #[test]
@@ -3082,7 +3108,18 @@ mod tests {
                 subject_type: SubjectType::CheckSuite,
                 unread: true,
                 categories: &[],
-                setup: none,
+                setup: |conn| {
+                    store_ci_link(
+                        conn,
+                        "workflow-run",
+                        Some(CiRunOutcome::Failure),
+                        None,
+                        false,
+                        None,
+                        "2026-11-16T06:00:00Z",
+                    )
+                    .unwrap();
+                },
             },
             RuleCase {
                 id: "workflow-run-of-your-pr",
@@ -3094,7 +3131,7 @@ mod tests {
                     store_ci_link(
                         conn,
                         "workflow-run-of-your-pr",
-                        CiRunOutcome::Failure,
+                        Some(CiRunOutcome::Failure),
                         None,
                         true,
                         None,
@@ -3258,5 +3295,43 @@ mod tests {
             stored == written,
             "{UI_RULES_FIXTURE} is out of date. Run with GITTHREADS_UPDATE_UI_RULES_FIXTURE=1, then `pnpm test`, and fix whichever side disagrees."
         );
+    }
+
+    #[test]
+    fn should_keep_a_run_out_of_every_list_and_count_until_its_first_lookup() {
+        let (_dir, conn) = temp_db();
+        insert_ci_thread(&conn);
+        let shown = |conn: &Connection| {
+            (
+                list_for_ui(conn).unwrap().len(),
+                list_for_ui_ids(conn, &ids(&["ci"])).unwrap().len(),
+                unread_item_count(conn).unwrap(),
+                alert_rows(conn).unwrap().len(),
+            )
+        };
+
+        assert_eq!(shown(&conn), (0, 0, 0, 0));
+
+        link_ci_thread(&conn, None);
+        assert_eq!(shown(&conn), (1, 1, 1, 1));
+
+        // A later update keeps the row listed, and alerts wait for its lookup.
+        conn.execute(
+            "UPDATE thread SET updated_at = '2026-11-16T07:00:00Z',
+                activity_at = '2026-11-16T07:00:00Z'",
+            [],
+        )
+        .unwrap();
+        assert_eq!(shown(&conn), (1, 1, 1, 0));
+    }
+
+    #[test]
+    fn should_list_a_bookmarked_done_run_that_was_never_looked_up() {
+        let (_dir, conn) = temp_db();
+        insert_ci_thread(&conn);
+        set_bookmarked(&conn, &ids(&["ci"]), true).unwrap();
+        mark_done_local(&conn, &ids(&["ci"])).unwrap();
+
+        assert_eq!(list_for_ui(&conn).unwrap().len(), 1);
     }
 }
