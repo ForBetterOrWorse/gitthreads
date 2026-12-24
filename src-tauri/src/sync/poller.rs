@@ -685,8 +685,8 @@ impl Syncer {
     /// compares calls this first: listing pages and done pages (`apply`, `apply_done`, and the
     /// reconcile that follows its own `apply`), the activity checks (`check_activity`), and the
     /// branch checks (`check_branches`). Other writes of a tick (poll state, token expiry, team
-    /// handles, requeued checks, check statuses, CI links) leave every column an alert reads as it
-    /// is.
+    /// handles, requeued checks, check statuses) leave every column an alert reads as it is. CI
+    /// links can change a CI thread's unread state and home list, and take no baseline of their own.
     fn capture_baseline(&mut self) -> Result<(), Failure> {
         if self.baseline.is_some() {
             return Ok(());

@@ -17,6 +17,7 @@ export const UPDATE_LABELS: Record<UpdateKind, string> = {
   reopened: 'Reopened',
   'review-requested': 'Review requested',
   assigned: 'Assigned to you',
+  'workflow-failed': 'Workflow failed',
 };
 
 /** What a CI notification reports, on a row that shows its pull request. */

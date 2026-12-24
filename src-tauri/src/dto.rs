@@ -159,7 +159,8 @@ impl FromStr for AttentionCategory {
 }
 
 /// What kind of real update one event of a thread was. Housekeeping (labels, edits, cross-references,
-/// review requests for someone else) has no kind.
+/// review requests for someone else) has no kind. `WorkflowFailed` is no event's kind: it is derived
+/// for a CI thread when rows are read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export, export_to = "../../src/ipc/bindings/")]
@@ -175,10 +176,11 @@ pub enum UpdateKind {
     Reopened,
     ReviewRequested,
     Assigned,
+    WorkflowFailed,
 }
 
 impl UpdateKind {
-    pub const ALL: [UpdateKind; 11] = [
+    pub const ALL: [UpdateKind; 12] = [
         UpdateKind::Opened,
         UpdateKind::Commented,
         UpdateKind::Reviewed,
@@ -190,6 +192,7 @@ impl UpdateKind {
         UpdateKind::Reopened,
         UpdateKind::ReviewRequested,
         UpdateKind::Assigned,
+        UpdateKind::WorkflowFailed,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -205,6 +208,7 @@ impl UpdateKind {
             UpdateKind::Reopened => "reopened",
             UpdateKind::ReviewRequested => "review-requested",
             UpdateKind::Assigned => "assigned",
+            UpdateKind::WorkflowFailed => "workflow-failed",
         }
     }
 }

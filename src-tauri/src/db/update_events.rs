@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use rusqlite::{Connection, params, params_from_iter, types::Type};
 
 use crate::db::attention_events;
-use crate::db::threads::THREAD_UNREAD_SQL;
+use crate::db::threads::{LOUD_RUN_SQL, THREAD_UNREAD_SQL};
 use crate::dto::UpdateKind;
 
 /// A real update the activity check found.
@@ -39,29 +39,41 @@ pub fn insert_new(
     Ok(inserted)
 }
 
-/// The kinds of each unread thread's update events after its attention anchor, every kind once, the
-/// kind with the newest event first. A read thread, or one with a queued read, has none. `ids` limits
-/// it to those threads.
+/// The kinds of each unread thread's updates, every kind once, the kind with the newest first: its
+/// update events after its attention anchor, and `WorkflowFailed` at the thread's `activity_at` for
+/// a loud CI thread tied to a pull request. That one is derived here and never stored. A read thread,
+/// or one with a queued read, has none. `ids` limits it to those threads.
 pub fn for_ui(
     conn: &Connection,
     ids: Option<&[String]>,
 ) -> rusqlite::Result<HashMap<String, Vec<UpdateKind>>> {
     let id_filter = if ids.is_some() {
-        " AND u.thread_id IN (SELECT value FROM json_each(?1))"
+        " AND t.id IN (SELECT value FROM json_each(?1))"
     } else {
         ""
     };
     let ids_json = ids.map(attention_events::ids_json);
+    let unread = format!("{THREAD_UNREAD_SQL} AND q.want_read IS NULL");
+    let workflow_failed = UpdateKind::WorkflowFailed.as_str();
     let mut stmt = conn.prepare(&format!(
-        "SELECT u.thread_id, u.kind
-         FROM update_event u
-         JOIN thread t ON t.id = u.thread_id
-         LEFT JOIN action_queue q ON q.thread_id = t.id
-         WHERE {THREAD_UNREAD_SQL} AND q.want_read IS NULL
-           AND (COALESCE(t.unread_since, t.last_read_at) IS NULL
-                OR julianday(u.created_at) > julianday(COALESCE(t.unread_since, t.last_read_at))){id_filter}
-         GROUP BY u.thread_id, u.kind
-         ORDER BY u.thread_id, MAX(julianday(u.created_at)) DESC, u.kind"
+        "SELECT thread_id, kind
+         FROM (
+             SELECT u.thread_id, u.kind, u.created_at
+             FROM update_event u
+             JOIN thread t ON t.id = u.thread_id
+             LEFT JOIN action_queue q ON q.thread_id = t.id
+             WHERE {unread}
+               AND (COALESCE(t.unread_since, t.last_read_at) IS NULL
+                    OR julianday(u.created_at) > julianday(COALESCE(t.unread_since, t.last_read_at))){id_filter}
+             UNION ALL
+             SELECT t.id, '{workflow_failed}', t.activity_at
+             FROM thread t
+             LEFT JOIN action_queue q ON q.thread_id = t.id
+             WHERE t.subject_type = 'CheckSuite' AND t.ci_pr_number IS NOT NULL
+               AND {LOUD_RUN_SQL} AND {unread}{id_filter}
+         )
+         GROUP BY thread_id, kind
+         ORDER BY thread_id, MAX(julianday(created_at)) DESC, kind"
     ))?;
     let rows = stmt.query_map(params_from_iter(ids_json.iter()), |row| {
         let kind: String = row.get(1)?;

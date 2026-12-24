@@ -9,8 +9,8 @@ use crate::classify::attention::{is_checkable, needs_events};
 use crate::conversation::ci_run::{CiMatch, CiTitle, parse_title};
 use crate::db::{action_queue, attention_events, update_events};
 use crate::dto::{
-    AttentionCategory, AuthorAssociation, CloseReason, OwnerType, ParseEnumError, SubjectState,
-    SubjectType, Thread, ThreadCheckStatus,
+    AttentionCategory, AuthorAssociation, CiRunOutcome, CloseReason, OwnerType, ParseEnumError,
+    SubjectState, SubjectType, Thread, ThreadCheckStatus,
 };
 use crate::github::graphql::{BotAuthor, LinkedPullRequest, PullRequestStatus, ThreadAuthor};
 use crate::github::notification::Notification;
@@ -203,13 +203,33 @@ pub fn upsert_from_notification(
     })
 }
 
+/// Whether the run of the CI thread row aliased `t` is loud, as SQL: any outcome but success,
+/// cancelled, and skipped, which are quiet. An unknown outcome is loud.
+macro_rules! loud_run_sql {
+    () => {
+        "COALESCE(t.ci_outcome NOT IN ('success', 'cancelled', 'skipped'), 1)"
+    };
+}
+
+pub(crate) const LOUD_RUN_SQL: &str = loud_run_sql!();
+
 /// Whether the thread row aliased `t` is unread, as SQL: marked unread in the app, or unread on
 /// GitHub with a real update after the attention anchor (or never read). A notification GitHub raised
-/// for housekeeping alone, such as a label change, leaves a read thread read. Callers that apply the
-/// action queue add its queued read themselves.
-pub(crate) const THREAD_UNREAD_SQL: &str = "(t.local_unread = 1 OR (t.unread_remote = 1 AND (
+/// for housekeeping alone, such as a label change, leaves a read thread read. A CI thread is unread
+/// on GitHub's word only while its run is loud and not settled: the checks of its pull request have
+/// not passed since, and the pull request is not merged or closed. Callers that apply the action
+/// queue add its queued read themselves.
+pub(crate) const THREAD_UNREAD_SQL: &str = concat!(
+    "(t.local_unread = 1 OR (t.unread_remote = 1 AND (
         COALESCE(t.unread_since, t.last_read_at) IS NULL
-        OR julianday(t.activity_at) > julianday(COALESCE(t.unread_since, t.last_read_at)))))";
+        OR julianday(t.activity_at) > julianday(COALESCE(t.unread_since, t.last_read_at)))
+      AND (t.subject_type <> 'CheckSuite' OR (",
+    loud_run_sql!(),
+    "
+        AND t.ci_passed_since = 0
+        AND NOT (t.ci_pr_number IS NOT NULL
+            AND COALESCE(t.subject_state IN ('merged', 'closed'), 0))))))"
+);
 
 /// Whether the thread row aliased `t` can show, as SQL. A row the activity check has not read yet
 /// has no `activity_at`, and waits until the check tells whether it holds a real update.
@@ -539,20 +559,24 @@ pub fn ci_link_queue(conn: &Connection, limit: usize) -> rusqlite::Result<Vec<Ci
     Ok(queue)
 }
 
-/// Stores the run a CI thread's notification was about (`None` when the match was not read), the pull
-/// request the run belongs to, and the `updated_at` they were looked up at. `from_viewer_pr` decides
-/// the thread's home list. Returns whether the thread may list differently.
+/// Stores how the run of a CI thread's notification ended, the run it was about (`None` when the
+/// match was not read), the pull request the run belongs to, and the `updated_at` they were looked up
+/// at. `from_viewer_pr` decides the thread's home list. Returns whether the thread may list
+/// differently.
 pub fn store_ci_link(
     conn: &Connection,
     id: &str,
+    outcome: CiRunOutcome,
     ci_match: Option<&CiMatch>,
     from_viewer_pr: bool,
     pull_request: Option<&LinkedPullRequest>,
     checked_for: &str,
 ) -> rusqlite::Result<bool> {
-    let (home_changed, old_number) = conn.query_row(
-        "SELECT ci_from_viewer_pr IS NOT ?2, ci_pr_number FROM thread WHERE id = ?1",
-        params![id, from_viewer_pr],
+    let outcome = outcome.github_value();
+    let (home_or_outcome_changed, old_number) = conn.query_row(
+        "SELECT ci_from_viewer_pr IS NOT ?2 OR ci_outcome IS NOT ?3, ci_pr_number
+         FROM thread WHERE id = ?1",
+        params![id, from_viewer_pr, outcome],
         |row| Ok((row.get::<_, bool>(0)?, row.get::<_, Option<i64>>(1)?)),
     )?;
     let number = pull_request.map(|pull_request| pull_request.number);
@@ -570,7 +594,8 @@ pub fn store_ci_link(
     conn.execute(
         "UPDATE thread SET ci_pr_checked_for = ?2, ci_run_match = ?3, ci_run_id = ?4,
             ci_run_number = ?5, ci_run_html_url = ?6, ci_run_head_sha = ?7,
-            ci_run_commit_headline = ?8, ci_run_started_at = ?9, ci_from_viewer_pr = ?10
+            ci_run_commit_headline = ?8, ci_run_started_at = ?9, ci_from_viewer_pr = ?10,
+            ci_outcome = ?11
          WHERE id = ?1",
         params![
             id,
@@ -583,9 +608,10 @@ pub fn store_ci_link(
             run.map(|run| run.commit_headline.as_str()),
             run.and_then(|run| run.started_at.as_deref()),
             from_viewer_pr,
+            outcome,
         ],
     )?;
-    Ok(home_changed || number.is_some() || old_number.is_some())
+    Ok(home_or_outcome_changed || number.is_some() || old_number.is_some())
 }
 
 /// Stores the facts of the pull request a CI thread shows as, or clears them.
@@ -1118,7 +1144,7 @@ mod tests {
     use super::*;
     use crate::db::attention_events::NewAttentionEvent;
     use crate::db::test_support::temp_db;
-    use crate::dto::CiRunOutcome;
+    use crate::dto::UpdateKind;
     use crate::github::test_support::linked_pull_request;
 
     fn notification(id: &str, updated_at: &str, unread: bool) -> Notification {
@@ -1718,7 +1744,6 @@ mod tests {
     #[test]
     fn should_list_the_kinds_of_updates_after_the_anchor_newest_first_while_unread() {
         use crate::db::update_events::{self, NewUpdateEvent};
-        use crate::dto::UpdateKind;
         let (_dir, mut conn) = temp_db();
         let mut n = notification("1", "2026-11-16T09:00:00Z", true);
         n.last_read_at = Some("2026-11-16T06:00:00Z".to_owned());
@@ -2671,7 +2696,24 @@ mod tests {
     }
 
     fn link_ci_thread(conn: &Connection, pull_request: Option<&LinkedPullRequest>) -> bool {
-        store_ci_link(conn, "ci", None, true, pull_request, "2026-11-16T06:00:00Z").unwrap()
+        link_ci_run(conn, CiRunOutcome::Failure, pull_request)
+    }
+
+    fn link_ci_run(
+        conn: &Connection,
+        outcome: CiRunOutcome,
+        pull_request: Option<&LinkedPullRequest>,
+    ) -> bool {
+        store_ci_link(
+            conn,
+            "ci",
+            outcome,
+            None,
+            true,
+            pull_request,
+            "2026-11-16T06:00:00Z",
+        )
+        .unwrap()
     }
 
     fn listed_ci_thread(conn: &Connection) -> Thread {
@@ -2713,6 +2755,134 @@ mod tests {
         assert_eq!(thread.title, "Build workflow run failed for fix branch");
         assert_eq!((thread.number, thread.author_login), (None, None));
         assert_eq!(thread.subject_state, None);
+    }
+
+    #[test]
+    fn should_count_a_ci_thread_unread_only_for_a_loud_unsettled_run_or_a_mark() {
+        use CiRunOutcome::*;
+        type Setup = fn(&Connection);
+        const NONE: Setup = |_| {};
+        const MERGED: Setup = |conn| {
+            conn.execute("UPDATE thread SET subject_state = 'merged'", [])
+                .unwrap();
+        };
+        const CLOSED: Setup = |conn| {
+            conn.execute("UPDATE thread SET subject_state = 'closed'", [])
+                .unwrap();
+        };
+        const PASSED_SINCE: Setup = |conn| {
+            conn.execute("UPDATE thread SET ci_passed_since = 1", [])
+                .unwrap();
+        };
+        const MARKED: Setup = |conn| {
+            set_local_unread(conn, &ids(&["ci"]), true).unwrap();
+        };
+        const READ: Setup = |conn| {
+            mark_read_local(conn, &ids(&["ci"]), "2026-11-16T07:00:00Z").unwrap();
+        };
+        const QUEUED_READ: Setup = |conn| {
+            queue(conn, "ci", crate::db::action_queue::Wanted::Read);
+        };
+        const PR: bool = true;
+        const NO_PR: bool = false;
+        // Outcome (`None` before the run is looked up), pull request, setups, unread, and whether
+        // the row lists the failed workflow as an update.
+        type Case = (Option<CiRunOutcome>, bool, &'static [Setup], bool, bool);
+        let cases: [Case; 20] = [
+            (Some(Success), NO_PR, &[NONE], false, false),
+            (Some(Cancelled), NO_PR, &[NONE], false, false),
+            (Some(Skipped), NO_PR, &[NONE], false, false),
+            (Some(Success), PR, &[NONE], false, false),
+            (Some(Failure), NO_PR, &[NONE], true, false),
+            (Some(StartupFailure), NO_PR, &[NONE], true, false),
+            (None, NO_PR, &[NONE], true, false),
+            (Some(Failure), PR, &[NONE], true, true),
+            (Some(StartupFailure), PR, &[NONE], true, true),
+            (Some(Failure), PR, &[MERGED], false, false),
+            (Some(Failure), PR, &[CLOSED], false, false),
+            (Some(Failure), PR, &[PASSED_SINCE], false, false),
+            (Some(Success), PR, &[MARKED], true, false),
+            (Some(Cancelled), NO_PR, &[MARKED], true, false),
+            (Some(Skipped), NO_PR, &[MARKED], true, false),
+            (Some(Failure), PR, &[MERGED, MARKED], true, true),
+            (Some(Failure), PR, &[PASSED_SINCE, MARKED], true, true),
+            (Some(Failure), PR, &[READ], false, false),
+            (Some(Failure), PR, &[READ, MARKED], true, true),
+            (Some(Failure), PR, &[QUEUED_READ], false, false),
+        ];
+        for (index, (outcome, has_pull_request, setups, unread, listed)) in
+            cases.into_iter().enumerate()
+        {
+            let (_dir, conn) = temp_db();
+            insert_ci_thread(&conn);
+            if let Some(outcome) = outcome {
+                let pull_request = linked_pull_request(7, "Fix login");
+                link_ci_run(&conn, outcome, has_pull_request.then_some(&pull_request));
+            }
+            for setup in setups {
+                setup(&conn);
+            }
+
+            let thread = listed_ci_thread(&conn);
+            let updates: &[UpdateKind] = if listed {
+                &[UpdateKind::WorkflowFailed]
+            } else {
+                &[]
+            };
+            assert_eq!(thread.unread, unread, "case {index}: unread");
+            assert_eq!(thread.updates, updates, "case {index}: updates");
+            assert_eq!(
+                unread_item_count(&conn).unwrap(),
+                i64::from(unread),
+                "case {index}: count"
+            );
+            assert_eq!(
+                list_for_ui_ids(&conn, &ids(&["ci"])).unwrap()[0].updates,
+                updates,
+                "case {index}: updates by id"
+            );
+        }
+    }
+
+    #[test]
+    fn should_order_a_failed_workflow_among_the_stored_updates_by_time() {
+        use crate::db::update_events::{self, NewUpdateEvent};
+        let (_dir, conn) = temp_db();
+        insert_ci_thread(&conn);
+        link_ci_thread(&conn, Some(&linked_pull_request(7, "Fix login")));
+        let update = |id: &str, kind, created_at: &str| NewUpdateEvent {
+            event_id: id.to_owned(),
+            kind,
+            created_at: created_at.to_owned(),
+        };
+        update_events::insert_new(
+            &conn,
+            "ci",
+            &[
+                update("push", UpdateKind::Pushed, "2026-11-16T05:00:00Z"),
+                update("comment", UpdateKind::Commented, "2026-11-16T07:00:00Z"),
+            ],
+        )
+        .unwrap();
+
+        assert_eq!(
+            listed_ci_thread(&conn).updates,
+            [
+                UpdateKind::Commented,
+                UpdateKind::WorkflowFailed,
+                UpdateKind::Pushed
+            ]
+        );
+    }
+
+    #[test]
+    fn should_report_a_ci_link_as_a_change_when_only_the_outcome_differs() {
+        let (_dir, conn) = temp_db();
+        insert_ci_thread(&conn);
+        link_ci_run(&conn, CiRunOutcome::Failure, None);
+
+        assert!(!link_ci_run(&conn, CiRunOutcome::Failure, None));
+        assert!(link_ci_run(&conn, CiRunOutcome::Success, None));
     }
 
     #[test]
@@ -2858,6 +3028,7 @@ mod tests {
                     store_ci_link(
                         conn,
                         "workflow-run-of-your-pr",
+                        CiRunOutcome::Failure,
                         None,
                         true,
                         None,

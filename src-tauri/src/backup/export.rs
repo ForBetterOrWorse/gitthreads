@@ -190,6 +190,8 @@ mod tests {
         "check_status",
         "checked_for",
         "ci_from_viewer_pr",
+        "ci_outcome",
+        "ci_passed_since",
         "ci_pr_checked_for",
         "ci_pr_number",
         "ci_pr_title",

@@ -179,6 +179,7 @@ async fn link_threads(
             threads::store_ci_link(
                 conn,
                 &thread.id,
+                thread.title.outcome,
                 ci_match.as_ref(),
                 from_viewer_pr,
                 pull_request,
@@ -344,12 +345,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn should_report_a_change_only_when_a_thread_joins_or_leaves_your_prs() {
+    async fn should_report_a_change_for_a_new_outcome_or_a_move_into_or_out_of_your_prs() {
         let mut pull_request = run_json();
         pull_request["event"] = json!("pull_request");
         let (_dir, db) = db_with(&[("1", &title(), UPDATED_AT)]);
         let steps = [
-            ("push run", run_json(), "0", false),
+            ("push run", run_json(), "0", true),
             ("pull request run", pull_request.clone(), "1", true),
             ("same pull request run", pull_request, "1", false),
             ("push run again", run_json(), "0", true),

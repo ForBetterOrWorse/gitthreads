@@ -2,6 +2,7 @@
 
 /**
  * What kind of real update one event of a thread was. Housekeeping (labels, edits, cross-references,
- * review requests for someone else) has no kind.
+ * review requests for someone else) has no kind. `WorkflowFailed` is no event's kind: it is derived
+ * for a CI thread when rows are read.
  */
-export type UpdateKind = "opened" | "commented" | "reviewed" | "approved" | "changes-requested" | "pushed" | "merged" | "closed" | "reopened" | "review-requested" | "assigned";
+export type UpdateKind = "opened" | "commented" | "reviewed" | "approved" | "changes-requested" | "pushed" | "merged" | "closed" | "reopened" | "review-requested" | "assigned" | "workflow-failed";

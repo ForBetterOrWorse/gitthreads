@@ -25,7 +25,13 @@ ALTER TABLE thread ADD COLUMN ci_from_viewer_pr INTEGER NOT NULL DEFAULT 0;
 -- them, the thread lists and opens as that pull request, and the author, state, and check columns
 -- hold the pull request's facts. NULL when the run belongs to no pull request the app can name.
 ALTER TABLE thread ADD COLUMN ci_pr_title TEXT;
+-- How a CI thread's run ended, as the notification title says: the run's `conclusion` value in
+-- GitHub's API. NULL for other threads and for a title the app can't parse, which counts as a
+-- failure. Derived by the sync's link step.
+ALTER TABLE thread ADD COLUMN ci_outcome TEXT;
+-- 1 marks a failed run whose pull request's checks passed later.
+ALTER TABLE thread ADD COLUMN ci_passed_since INTEGER NOT NULL DEFAULT 0;
 -- The link step looks every CI thread up again. Until then no thread shows as a pull request,
--- because a stored number has no title or facts yet.
+-- because a stored number has no title or facts yet, and no thread has an outcome.
 UPDATE thread SET ci_pr_number = NULL, ci_pr_checked_for = NULL
 WHERE ci_pr_number IS NOT NULL OR ci_pr_checked_for IS NOT NULL;

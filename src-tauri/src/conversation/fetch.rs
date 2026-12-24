@@ -2688,6 +2688,7 @@ mod tests {
         threads::store_ci_link(
             lock_db(db).as_ref().unwrap(),
             "t1",
+            CiRunOutcome::Failure,
             ci_match,
             false,
             None,
@@ -2723,6 +2724,7 @@ mod tests {
         threads::store_ci_link(
             lock_db(&db).as_ref().unwrap(),
             "t1",
+            CiRunOutcome::Failure,
             Some(&stored_run()),
             true,
             Some(&linked_pull_request(7, "Fix")),
