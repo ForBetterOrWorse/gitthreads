@@ -177,13 +177,13 @@ Each account's database holds only that account's rows. Sign-out closes the data
 
 ### Reset the mock database
 
-Do this when a change makes cached data stale, such as a new field in a cached conversation. Quit the app first, then move the mock accounts folder and the mock pointer file from the data folder (see "Local data") to the trash, so they can be restored:
+Do this when a change makes cached data stale, such as a new field in a cached conversation. Quit the app first, then move the mock accounts folder and the mock pointer file from the data folder (see "Local data") to the trash, so they can be restored. The parentheses keep the `cd` inside the command, so the terminal stays in the folder you ran it from:
 
 ```bash
 # macOS
-cd "$HOME/Library/Application Support/com.forbetterorworse.gitthreads" && trash -v accounts-mock active-account-mock
+(cd "$HOME/Library/Application Support/com.forbetterorworse.gitthreads" && trash -v accounts-mock active-account-mock)
 # Linux (GNOME and most other desktops)
-cd "$HOME/.local/share/com.forbetterorworse.gitthreads" && gio trash accounts-mock active-account-mock
+(cd "$HOME/.local/share/com.forbetterorworse.gitthreads" && gio trash accounts-mock active-account-mock)
 ```
 
 On Windows, in PowerShell, this sends both to the Recycle Bin:
