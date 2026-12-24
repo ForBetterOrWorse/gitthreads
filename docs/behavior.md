@@ -14,6 +14,7 @@ GitThreads reads the same notification threads as GitHub's web inbox. The GitHub
 | Lists                                 | One list, with filters by reason and repository.                                                                       | Inbox, Need attention with a sub-list per category, Bookmarked, Your PRs, Your issues, and a list per repository.         |
 | Narrowing a list                      | Select by checks the matching rows for a bulk action. All and Unread narrow the list.                                  | Filter hides the rows that don't match, in every list.                                                                    |
 | Times a thread appears                | Once.                                                                                                                  | Once in Inbox and once in its home list, plus once in Need attention per category, and in Bookmarked when bookmarked.     |
+| Workflow runs of a pull request       | One thread per run.                                                                                                    | One row for the pull request, which its CI notifications join.                                                            |
 | Checks on a pull request              | On the pull request page.                                                                                              | In the conversation and, for some pull requests, on the list row. GitHub's public API does not identify conflicted files. |
 | Author's tie to the repository        | Labels owners, members, collaborators, contributors, and first-time contributors (2017 announcement, read 2026-12-22). | The same tags without the first-time contributor one.                                                                     |
 | Project changes in a conversation     | Always shown.                                                                                                          | Shown only while Read project changes is On (see "Read project changes").                                                 |
@@ -45,18 +46,20 @@ Approval requests, Security alerts, and mentions on commits and releases come fr
 
 ## Lists and counts
 
+A list holds rows. A row is one notification thread, or a pull request's own thread together with its CI notifications (see "CI notifications"). This doc says thread where the difference doesn't matter.
+
 The sidebar is Inbox and Bookmarked, then the Priority lists (Your PRs, Your issues, Need attention), then repositories grouped by owner into Your repositories, Organizations, and People. Bookmarked sits beside Inbox, as Saved does on GitHub, because it is a collection the user keeps, not work waiting on them. The sidebar is one tree, so it reads and moves like a desktop app's sidebar: the arrow keys move through every section, and Tab leaves it.
 
 Each thread has one home list, so the user can tell where it went:
 
 - A thread with an Approval request or a Security alert lives in Need attention.
 - A pull request or issue the user opened lives in Your PRs or Your issues.
-- A CI notification for one of the user's pull requests lives in Your PRs (see "CI notifications").
+- A workflow run of one of the user's pull requests lives in Your PRs (see "CI notifications").
 - Every other thread lives under its repository. A repository whose threads all live elsewhere is hidden.
 
 Need attention and Bookmarked also list threads that live elsewhere. Inbox lists every non-Done thread once, newest first, and is the view the app opens with. An Inbox entry is the whole thread, and Done there marks the thread Done. Inbox rows carry no category labels, because the categories have their own lists. The parent Need attention list keeps the labels, because there the label says why each row is in the list.
 
-Counts work like an email app's. A badge counts unread list items, where a list item is an attention item in Need attention and a thread everywhere else. A thread is unread, in every list, while the thread or one of its attention items is. Inbox counts each unread thread once, and its count is the dock badge's number.
+Counts work like an email app's. A badge counts unread list items, where a list item is an attention item in Need attention and a row everywhere else, so a pull request counts once. A thread is unread, in every list, while the thread or one of its attention items is. Inbox counts each unread thread once, and its count is the dock badge's number.
 
 Search filters the open list by title and by pull request or issue number. A number matches only when it is complete, because a short prefix would match hundreds of threads in a busy repository. Repository names don't match, because a short word such as "ui" would bring up every thread of a repository with it in its name. Search does not cover conversation text (`docs/adr/2026-11-30-conversation-content-search.md`).
 
@@ -110,9 +113,10 @@ Settings, Sidebar, lets the user choose which rows the sidebar shows. A row show
 
 A row shows what kind of real update the thread got since the user last read it, such as a comment, an approval, or a push, so the user can tell what changed without opening the thread.
 
+- **A failed workflow run is an update type too.** "Workflow failed" on a pull request's row stands for every unsettled failed run, so several runs don't read as several kinds of news.
 - **What happened, not why it matters.** A category says why a thread concerns the user (Requested your review). An update type says what happened (a push). One row can have both, so their labels use different wording.
 - **No ranking.** The newest kind leads, with a count of the others. The app does not judge whether an approval matters more than a comment.
-- **From the timeline, not GitHub's `reason`.** GitHub gives no push time, so a push carries its head commit's date, which can be earlier than the push itself.
+- **From the timeline, not GitHub's `reason`.** A failed run is the exception, because it comes from its CI notification. GitHub gives no push time, so a push carries its head commit's date, which can be earlier than the push itself.
 
 ### Author and check status
 
@@ -120,9 +124,9 @@ A row for an issue, pull request, or discussion shows who opened it, so the user
 
 - **A first-time contributor gets no author tag,** unlike on GitHub, because a missing tag already says the author has no tie to the repository.
 - **Check status covers the pull requests the user can act on:** open ones, drafts included, that are not Done and that the user opened or can write to. Write access means access to the repository the pull request merges into, not to the fork it comes from.
-- **A check status is metadata, not an update.** A change never marks the thread unread, moves it, adds an update type, counts in the dock badge, or alerts.
+- **A check status is metadata, not an update.** A change never marks the thread unread, moves it, adds an update type, or alerts. It can only quiet: passing checks settle a failed run, which lowers the count.
 - **The app asks on every poll while the window shows,** because a check finishes without moving the thread's update time (`docs/adr/2026-12-21-check-status-every-poll.md`).
-- **A CI notification that shows as a pull request follows the same rule,** and the same request keeps its state current, because the notification doesn't update when the pull request is merged or closed.
+- **The same request brings merges and closes,** because no notification updates when the user merges their own pull request. It covers every pull request with a check status, those known only from CI notifications included.
 - **The same request keeps the draft icon current** on the pull requests that have a check status. A draft change is metadata too, so it stays as quiet as a check status. No request is sent only for a draft icon (`docs/adr/2026-12-24-draft-flag-with-checks.md`).
 - **Known gap: a draft icon can be out of date** on an issue, and on a pull request without a check status, such as one the user can only read. It updates with the thread, so if GitHub doesn't move the thread's update time on a draft change, the row and the conversation header keep the old icon until the next update.
 
@@ -132,7 +136,7 @@ Need attention collects the events that pull the user into a thread. An item is 
 
 The model rests on four decisions:
 
-- **Only events since the user last read the thread count.** That time is the anchor. The conversation's "New since you last read" divider uses the same anchor, so the two always agree. A thread the user never read has no anchor, and every event counts.
+- **Only events since the user last read the thread count.** That time is the anchor. The conversation's "New since you last read" divider uses the same anchor, so the two agree. When only a failed run makes a pull request's row unread, the divider takes the newest time the user read any of the row's notifications. A thread the user never read has no anchor, and every event counts.
 - **An item stays until the user marks it done.** Reading it, a later update, or the event falling out of the window the app reads never removes it.
 - **An item of an event category has its own read state**, separate from its thread's, because the thread is also an entry in its home list. Approval requests and Security alerts are whole-thread items: the item is the thread, so it shares the thread's read state and Done.
 - **Mark as done on an item clears only that item.** It never marks the thread Done, because the thread can hold other items the user still owes, such as a review request next to a mention.
@@ -148,11 +152,12 @@ The item panel shows only the item's events, with the rest of the conversation c
 
 ## Your PRs and Your issues
 
-These lists hold every non-Done pull request and issue the user opened, in any state, so the user can clean up, for example delete a merged branch. The inbox follows notifications, so an authored pull request with no notification thread is in no list. Your PRs also holds the CI notifications of the user's pull requests, each as its own row.
+These lists hold every non-Done pull request and issue the user opened, in any state, so the user can clean up, for example delete a merged branch. The inbox follows notifications, so an authored pull request with no notification, neither its own nor a CI one, is in no list.
 
 - **Delete branch shows only when the branch can be deleted.** The user has write access to the repository the branch is in, no rule blocks deleting it, it has no new commits after the merge, and it isn't the default branch. A contributor's fork holds that contributor's branch, so a maintainer of the base repository gets no button, as on GitHub.
 - **A protected branch gets no button even when the user is one of the rule's exceptions,** because a protected branch is one its owner meant to keep.
 - **Delete merged branches** in Your PRs deletes the branch of every merged pull request the list shows, so a search or filter narrows it. Each branch gets the same fresh check against GitHub as Delete branch.
+- **A pull request known only from its CI notifications gets both.** When the app learns that one of the user's pull requests was merged, it asks about the branch at once.
 
 ## Conversations
 
@@ -180,6 +185,8 @@ A pull request conversation ends with the PR checks section: the current result 
 
 The section shows current state, not history. The data comes from the pull request itself, not from CI notifications, and the app fetches it on open and again when the open pull request updates, and never stores it (`docs/adr/2026-12-05-pr-checks.md`). The overall result is GitHub's own rollup for the commit, not a count of the rows, because GitHub can weigh a check, such as a cancelled required one, differently.
 
+The checks request also says when the pull request last changed, so a saved conversation that is behind loads again. That catches a change no notification announces.
+
 - **It sits at the bottom of the conversation, after the timeline.** The "New since you last read" divider marks everything below it as new. With the section last, a divider at a new comment covers the section too, so one divider serves both. GitHub is testing a layout with checks at the top (observed 2026-12-05). If it ships to everyone, reconsider this placement and how the divider marks the section.
 - **A second divider marks checks that changed.** It shows above the section only when the pull request is unread, no timeline item is new, and a check started or finished after the anchor. The pane never shows two dividers, and a divider always means "everything below is new". The wording says "changed" and not "failed", because the checks may have passed since.
 - **The newest commit in the timeline shows the live overall result.** The saved conversation keeps each commit's result, but a finished check doesn't move the thread's update time, so the saved mark could say checks are still running while the section below says they passed. Until the checks request answers, or after it fails, the commit shows its saved mark.
@@ -193,19 +200,36 @@ Known gaps:
 
 ## CI notifications
 
-A CI notification (GitHub's `CheckSuite` subject) for a pull request shows as that pull request, because the user knows their pull requests, not their workflow names. Its row has the pull request's title, author, state, and checks, and says how the run ended where other rows name their update. It opens the pull request, in the app and on GitHub. Each notification keeps its own row, next to the pull request's own thread if there is one, because GitHub tracks read and Done for each. An alert keeps GitHub's title, which names the workflow.
+A CI notification (GitHub's `CheckSuite` subject) reports one workflow run. When the run belongs to a pull request, the notification joins that pull request's row, because the user knows their pull requests, not their workflow names, and GitHub opens a new thread for every run.
 
-The notification names no pull request, so the app asks GitHub which one the run's commit belongs to, and uses the answer only when exactly one fits (`docs/adr/2026-12-24-ci-pull-request-lookup.md`).
+- **The row is the pull request.** Its title, author, and state come from the pull request's own notification while that is not Done, else from the newest CI notification. A failure shows as an update on the row. The conversation adds nothing about it, because PR checks already lists the failing checks.
+- **Loud and quiet runs.** A run that failed, or failed at startup, is loud. A run that succeeded, was cancelled, or was skipped is quiet: it adds no label, never makes anything unread, moves it, brings it back from Done, or alerts. This holds with or without a pull request, because only a failure asks for work.
+- **A settled failure counts as read.** A failure is settled when every check on the newest commit passes, or the pull request is merged or closed. Passing checks don't settle a run that failed at startup, because such a run adds no check to the commit. A settled failure loses its label, and the row keeps its place. A failure the user marked unread stays unread. A newer update of the same CI notification counts again, because GitHub doesn't document whether a re-run reuses its notification.
+- **A row's time is its newest real update,** from its own notification or a loud run. A later success therefore doesn't move it. A row of only quiet runs is read, and takes the time of its oldest run.
+- **Done, then a failure** brings the row back with the new failure only. The pull request's own notification stays Done. A quiet run doesn't bring such a row back.
+- **An action reaches what the row shows.** Opening, Mark as read, Mark as done, and Bookmark cover every notification the row showed, never one the user hasn't seen. Mark as unread marks only the one with the newest real update, so old failures don't return. A Need attention item acts on the events of the pull request's own notification.
+- **Subscribe and Unsubscribe need the pull request's own notification.** A CI notification's subscription covers one run, so a row without its own notification offers neither, and a bulk action skips it.
+- **GitHub decides which runs notify.** Its "Only notify for failed workflows" setting already does that, so the app adds no switch of its own.
 
-Any other CI notification, such as one for a release or scheduled run, shows the workflow run it was about: the run's outcome, its jobs, and a way to open the run on GitHub. GitHub's notification carries no run id, so the app finds the run from the notification's title, the signed-in user, and a narrow time window. It shows a run only when exactly one fits. Otherwise the pane says the details aren't available and links to the branch's runs. The app never guesses, because a wrong run is worse than none (`docs/adr/2026-12-04-ci-run-matching.md`, `docs/adr/2026-12-04-ci-title-forms.md`, `docs/adr/2026-12-07-stored-ci-run-match.md`).
+The notification names no pull request, so the app asks GitHub which one the run's commit belongs to, and uses the answer only when exactly one fits (`docs/adr/2026-12-24-ci-pull-request-lookup.md`). It decides once for each update of the notification, so opening a pull request later doesn't bring another lookup. A new CI notification shows only after its first lookup, so it never appears as a run and then moves to a pull request.
 
-A CI notification lives in Your PRs when the run is part of a pull request the user is working on, because a failed run there is work left on that pull request. Every other one, such as a failed release or scheduled run, lives under its repository. None is in Need attention, which is for events where someone asks something of the user.
+A CI notification with no single pull request, such as one for a release or scheduled run, keeps its own row and shows the workflow run it was about: the run's outcome, its jobs, and a way to open the run on GitHub. GitHub's notification carries no run id, so the app finds the run from the notification's title, the signed-in user, and a narrow time window. It shows a run only when exactly one fits. Otherwise the pane says the details aren't available and links to the branch's runs. The app never guesses, because a wrong run is worse than none (`docs/adr/2026-12-04-ci-run-matching.md`, `docs/adr/2026-12-04-ci-title-forms.md`, `docs/adr/2026-12-07-stored-ci-run-match.md`).
+
+A workflow run lives in Your PRs when it is part of a pull request the user is working on, because a failed run there is work left on that pull request. Every other one, such as a failed release or scheduled run, lives under its repository. None is in Need attention, which is for events where someone asks something of the user.
 
 - **The pull request's author decides.** When the app can't tell which pull request a run belongs to, it decides by commit: the notification counts as the user's when a run that fits it has the same commit as a run the user triggered through a pull request. This covers a workflow that starts on `push`, and a notification that several runs fit.
 
 Known gaps:
 
-- A pull request's notification still shows as a workflow run when more than one pull request fits it, or when the runs that fit it are for different commits.
+- A run keeps its own row when more than one pull request fits it, when the runs that fit it are for different commits, when its lookup keeps failing, or when it failed before its pull request was opened, even after the pull request opens.
+- Quiet runs and settled failures stay unread on GitHub's website until the row is marked Done, or opened while unread.
+- A quiet run that arrives after Done stays hidden in the app.
+- "Workflow failed" clears by itself only while the window is visible, and only on pull requests the user opened or can write to. Until then the dock badge counts it.
+- A new CI notification can show late, when its lookup fails or the GraphQL allowance is nearly used up.
+- Done on github.com applies to one notification, so the row stays while others are in the inbox.
+- Done on a row with many runs reaches GitHub one notification at a time, so it takes a while.
+- A failure can miss its alert when the app quits between the sync that brings the run and the one that looks it up.
+- The collapsed Need attention view sends no checks request, so it can't tell that the saved conversation is behind.
 - CI notifications reach the app only when the user has "On GitHub" turned on for Actions in GitHub's notification settings.
 - Open on GitHub for a CI notification that shows a workflow run opens the repository's Actions page, not the matched run, because the link is built from the notification, which names no run. The button in the pane opens the run.
 - A re-run after the notification, a notification delivered late, a renamed workflow, a scheduled run triggered by someone else, or a title in an unknown form shows no details.
@@ -216,7 +240,7 @@ Bookmarks are local to the user's computer and outlive Done, so a bookmarked thr
 
 ## Read, unread, and Done
 
-- **Only a real update makes a thread unread.** GitHub marks a thread unread for every event that notifies the user, and many ask nothing of them. A real update is a comment, a review, a push, a merge, close, or reopen, or a review request or assignment that names the user. Everything else is housekeeping, such as a label, a title edit, or a review request for someone else. Housekeeping never marks a thread unread, moves it up, brings it back from Done, alerts, or counts in the badge. When the app can't tell, it counts a real update, because missing one costs more than showing a stale thread (`docs/adr/2026-12-19-quiet-housekeeping-updates.md`).
+- **Only a real update makes a thread unread.** GitHub marks a thread unread for every event that notifies the user, and many ask nothing of them. A real update is a comment, a review, a push, a merge, close, or reopen, a review request or assignment that names the user, or a failed workflow run. Everything else is housekeeping, such as a label, a title edit, or a review request for someone else. Housekeeping never marks a thread unread, moves it up, brings it back from Done, alerts, or counts in the badge. When the app can't tell, it counts a real update, because missing one costs more than showing a stale thread (`docs/adr/2026-12-19-quiet-housekeeping-updates.md`).
 - **The thread's time is its last real update.** Lists sort by it and rows show it, so a label change doesn't move a thread.
 - **GitHub keeps its own unread state.** The app shows a thread with only housekeeping as read, but doesn't mark it read on GitHub, because that would write to GitHub on a judgment the app made alone. GitHub's web inbox shows it unread until the user opens it in the app after a real update.
 - **Mark as unread keeps the thread's anchor,** so the "New since you last read" divider comes back in the same place.
@@ -240,6 +264,7 @@ A closed issue the user opened, or a pull request the user only follows, shouldn
 
 The switches are grouped by who opened the thread: the user, other people, or bots. Each group has a switch per outcome. A bot's thread matches only bot switches, so the user can clear dependency bumps without clearing other people's work. There is no group for "pull requests I took part in", because GitHub's `reason` keeps only one reason by priority, so taking part and watching can't be told apart.
 
+- **It acts on the whole row.** It judges the pull request's own notification while that is in the inbox, else the newest run, and marks every notification of the row Done. A row made only of runs never matches an opened switch.
 - **It marks Done and doesn't unsubscribe,** so a reopened issue stays visible (`docs/adr/2026-12-10-auto-done-by-redone.md`).
 - **A personal mention the user hasn't cleared blocks every switch.** Team mentions don't, and neither does a bookmark.
 - **Only new activity counts, and turning a switch On sweeps nothing.** A sweep would spend a burst of requests and take threads out of the list the user didn't expect to lose. The user can clear older closed threads with the Filter menu and a bulk Done. An import turns its switches On at import time for the same reason.
@@ -269,6 +294,8 @@ The user can add a bot by name and give it its own switches, which fully replace
 - The thread shows on github.com until the app's next poll sends Done.
 - A mention the activity check misses (see "Need attention") doesn't block it, and the thread is marked Done anyway.
 - A listed thread that closes stays in the list until its next check runs, which can wait on the request budget.
+- On a row made only of CI notifications, new activity means the run's own time, so a switch turned On after the last run doesn't match a later close.
+- While the window is hidden, a run that finishes after the user's own merge doesn't mark Done a row whose own notification still says open. That happens once the window shows.
 - A branch deleted on github.com takes until the next branch check to take its pull request out of Your PRs.
 - A user's merged pull request from before the switch was turned On stays in Your PRs after its branch is deleted on github.com, until new activity.
 - A thread hidden by an opened switch costs one Done request each time its opener pushes again, because the next check finds no person's reply and marks it Done again.
@@ -277,7 +304,7 @@ The user can add a bot by name and give it its own switches, which fully replace
 
 While the window is focused, a sync doesn't move what the user is reading. The app holds the changes a sync brings and shows a button with the count of unread list items that have new activity. Loading shows all held changes at once.
 
-- **Mark as read and Mark as done on a whole thread with held updates are blocked,** because GitHub would apply them to activity the user hasn't seen. Opening such a thread doesn't mark it read until the user loads the updates.
+- **Mark as read and Mark as done on a whole thread with held updates are blocked,** because GitHub would apply them to activity the user hasn't seen. Opening such a thread doesn't mark it read until the user loads the updates. A held failed run blocks them too.
 - **A check status and a draft change are never held,** because the row would show something that is no longer true. A row can enter or leave a list filtered by status or checks when one changes.
 - **Updates skip the hold when they can't disturb the user:** while the window is unfocused or another screen shows, after a Refresh click or an import, and during the first sync after sign-in.
 - **The dock badge and desktop alerts are never held.**
@@ -288,19 +315,23 @@ While the window is focused, a sync doesn't move what the user is reading. The a
 
 The app polls GitHub's notifications and done listing, and periodically walks every page of both to learn what was finished on github.com. After each poll it checks the threads that changed, because a notification doesn't say what happened (`docs/adr/2026-11-24-batched-activity-check.md`).
 
-An issue, pull request, or discussion stays out of every list, count, and alert until its first check runs, usually in the same tick, so the app never shows it unread and then flips it back to read. The first sync after sign-in shows the number of notifications left until every thread has had that check. An update that has to check every thread again starts a first sync too.
+An issue, pull request, or discussion stays out of every list, count, and alert until its first check runs, usually in the same tick, so the app never shows it unread and then flips it back to read. The first sync after sign-in shows the number of notifications left until every thread has had that check and every CI notification its lookup. An update that has to check every thread again starts a first sync too.
+
+A new CI notification likewise stays out until the app has looked up its pull request (see "CI notifications").
 
 ## Desktop alerts
 
 Settings has a switch for every list, Need attention category, owner, and repository. A row alerts only while it and every row above it are On. By default only Need attention alerts, so a new install alerts on what asks something of the user and nothing else.
 
 - Need attention alerts on a new event in an enabled category, except Requested your team's review.
-- Your PRs and Your issues alert on a merge or close, and on a real update while the thread is unread. A CI notification in Your PRs follows the Your PRs switch.
+- Your PRs and Your issues alert on a merge or close, and on a real update while the thread is unread. A failed run of the user's pull request follows the Your PRs switch.
 - Bookmarked, owners, and repositories alert on a real update on an unread thread that lives there, like Watching a repository on GitHub.
+
+The user's own merge raises no alert when the check status request reports it. Known gap: when that request learns of someone else's merge before the activity check does, the alert says "Your pull request" instead of "Pull request merged".
 
 While the screen is locked, the app doesn't check GitHub, so alerts and the dock badge wait for the unlock and then arrive together (`docs/adr/2026-12-24-pause-while-locked.md`).
 
-The groups add up: turning a repository off never mutes a Need attention alert. A thread raises at most one alert per poll, and a poll with many alerts sends one summary instead. The first sync after sign-in raises none.
+The groups add up: turning a repository off never mutes a Need attention alert. A row raises at most one alert per sync, however many runs the sync brings, and a click opens the row. A sync with many alerts sends one summary instead. The first sync after sign-in raises none.
 
 ## GitHub news
 
@@ -383,4 +414,4 @@ Settings, About GitThreads opens a dialog with the exact text Copy puts on the c
 
 ## Agent access
 
-The app binary started with `--mcp` is a read-only MCP server for AI agents. It reads the local database and has no token, so it sees what the last sync stored, and none runs while the screen is locked. Setup is in `README.md`, under "Agent access".
+The app binary started with `--mcp` is a read-only MCP server for AI agents. It reads the local database and has no token, so it sees what the last sync stored, and none runs while the screen is locked. It lists a pull request once, and it reads the saved conversation, which can be behind the pull request. Setup is in `README.md`, under "Agent access".

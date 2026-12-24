@@ -101,22 +101,23 @@ Mark as read, Mark as done, Unsubscribe, and Subscribe change the screen at once
 
 ## Where failures show
 
-| Work                                       | Started by | Who retries                                             | What the user sees                                                                |
-| ------------------------------------------ | ---------- | ------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| Inbox sync                                 | App        | The app. For an unreadable sign-in, the user            | App banner                                                                        |
-| Activity, state, and branch checks         | App        | The app. A thread that keeps failing is marked checked  | Nothing                                                                           |
-| Check status                               | App        | The app                                                 | Nothing. The row keeps its last status and draft icon                             |
-| CI links, team fetch, update check, alerts | App        | The app                                                 | Nothing                                                                           |
-| News check                                 | App        | The app                                                 | Nothing, unless no post is stored: the empty screen says when the next check runs |
-| GitHub status check                        | App        | The app                                                 | The last good result, then an unknown state once that result is too old           |
-| Auto-done Done                             | App        | The app                                                 | App banner after repeated failures. The thread lists again                        |
-| Bot lookup in Auto-done                    | User       | Nobody. More typing asks again                          | Inside the Add custom rule box                                                    |
-| Conversation and PR checks                 | Open       | The app for passing failures, the user for fixable ones | Error in place of the content, or a warning above the saved copy                  |
-| Comment image that doesn't load            | App        | The app asks once for a fresh link to an upload         | A placeholder in the image's place. No warning when asking fails                  |
-| Triage actions, read on open               | User       | The app. For a local save failure, the user             | App banner. The pane banner when new updates on the open thread block the press   |
-| Delete branch                              | User       | The user, for a limited number of presses               | Box in place of the prompt                                                        |
-| Delete merged branches                     | User       | The user                                                | Results in the dialog, or an app banner when it is closed                         |
-| Replace token, backup, erase data          | User       | The user                                                | Beside the control                                                                |
-| Sign-in screen                             | User       | The user                                                | Banner at the top of the screen, or beside the field for a token problem          |
-| Sign-out                                   | User       | The user                                                | Banner in the Sign out dialog                                                     |
-| Restart to update GitThreads               | User       | The user                                                | Dismissible app banner                                                            |
+| Work                               | Started by | Who retries                                             | What the user sees                                                                                       |
+| ---------------------------------- | ---------- | ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| Inbox sync                         | App        | The app. For an unreadable sign-in, the user            | App banner                                                                                               |
+| Activity, state, and branch checks | App        | The app. A thread that keeps failing is marked checked  | Nothing                                                                                                  |
+| Check status                       | App        | The app                                                 | Nothing. The row keeps its last status and draft icon                                                    |
+| CI links                           | App        | The app. A lookup that keeps failing is given up        | Nothing. A new CI notification waits for its lookup, and after a given-up one it shows as a workflow run |
+| Team fetch, update check, alerts   | App        | The app                                                 | Nothing                                                                                                  |
+| News check                         | App        | The app                                                 | Nothing, unless no post is stored: the empty screen says when the next check runs                        |
+| GitHub status check                | App        | The app                                                 | The last good result, then an unknown state once that result is too old                                  |
+| Auto-done Done                     | App        | The app                                                 | App banner after repeated failures. The thread lists again                                               |
+| Bot lookup in Auto-done            | User       | Nobody. More typing asks again                          | Inside the Add custom rule box                                                                           |
+| Conversation and PR checks         | Open       | The app for passing failures, the user for fixable ones | Error in place of the content, or a warning above the saved copy                                         |
+| Comment image that doesn't load    | App        | The app asks once for a fresh link to an upload         | A placeholder in the image's place. No warning when asking fails                                         |
+| Triage actions, read on open       | User       | The app. For a local save failure, the user             | App banner. The pane banner when new updates on the open thread block the press                          |
+| Delete branch                      | User       | The user, for a limited number of presses               | Box in place of the prompt                                                                               |
+| Delete merged branches             | User       | The user                                                | Results in the dialog, or an app banner when it is closed                                                |
+| Replace token, backup, erase data  | User       | The user                                                | Beside the control                                                                                       |
+| Sign-in screen                     | User       | The user                                                | Banner at the top of the screen, or beside the field for a token problem                                 |
+| Sign-out                           | User       | The user                                                | Banner in the Sign out dialog                                                                            |
+| Restart to update GitThreads       | User       | The user                                                | Dismissible app banner                                                                                   |

@@ -10,32 +10,32 @@ The Rust core owns everything that touches GitHub or the disk: the token, all HT
 
 Rust core, `src-tauri/src/`:
 
-| Path                   | Owns                                                                                                     |
-| ---------------------- | -------------------------------------------------------------------------------------------------------- |
-| `main.rs`, `lib.rs`    | Entry point (`--mcp` branches off before any Tauri code), builder, plugins, `setup`                      |
-| `config.rs`            | URLs, mock mode, the credential service, and file names                                                  |
-| `storage.rs`           | Per-account paths, the active-account pointer, webview data store ids                                    |
-| `dto.rs`               | The types the UI sees                                                                                    |
-| `github/`              | `GitHubClient`, REST and GraphQL calls, rate limits, the head branch rule, GraphQL query text            |
-| `auth/`                | Token validation and scope check, credential stores, session and launch, OAuth refresh, device sign-in   |
-| `db/`                  | SQLite connection, schema and migrations, one file of queries per table                                  |
-| `sync/`                | The poll loop, merging listing pages, activity, branch, and check status checks, CI links, Auto-done     |
-| `classify/`            | Attention categories for events and notifications                                                        |
-| `conversation/`        | Conversation fetch and cache, GraphQL to DTO, CI run matching, PR checks, HTML sanitizing, branch delete |
-| `backup/`              | Backup file format, export, validation and merge                                                         |
-| `actions.rs`           | Action queue worker and local triage writes                                                              |
-| `alerts.rs`            | Desktop alert triggers, posting, clicks, the dock badge                                                  |
-| `links.rs`             | GitHub page URLs for threads and event fragments                                                         |
-| `timestamp.rs`         | The text formats for times in the database and the types the UI sees                                     |
-| `clipboard.rs`         | The system clipboard, held open while the app runs                                                       |
-| `news/`                | GitHub's changelog and blog feeds: client, parsing, sanitizing, check loop                               |
-| `github_status/`       | GitHub's status page: client, parsing, check loop                                                        |
-| `diagnostics/`         | The diagnostic log (see "Diagnostic log")                                                                |
-| `app_update.rs`        | New versions: check loop, state, package folder, install at quit                                         |
-| `window.rs`, `tray.rs` | The main window and its content webviews; the tray icon on Windows and Linux                             |
-| `screen_lock.rs`       | Whether the screen is locked, one file per system                                                        |
-| `commands/`            | `#[tauri::command]` wrappers                                                                             |
-| `mcp/`                 | Read-only MCP server (see "Agent access")                                                                |
+| Path                   | Owns                                                                                                                          |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `main.rs`, `lib.rs`    | Entry point (`--mcp` branches off before any Tauri code), builder, plugins, `setup`                                           |
+| `config.rs`            | URLs, mock mode, the credential service, and file names                                                                       |
+| `storage.rs`           | Per-account paths, the active-account pointer, webview data store ids                                                         |
+| `dto.rs`               | The types the UI sees                                                                                                         |
+| `github/`              | `GitHubClient`, REST and GraphQL calls, rate limits, the head branch rule, GraphQL query text                                 |
+| `auth/`                | Token validation and scope check, credential stores, session and launch, OAuth refresh, device sign-in                        |
+| `db/`                  | SQLite connection, schema and migrations, one file of queries per table, and `rows.rs`, which makes inbox rows out of threads |
+| `sync/`                | The poll loop, merging listing pages, activity, branch, and check status checks, CI links, Auto-done                          |
+| `classify/`            | Attention categories for events and notifications                                                                             |
+| `conversation/`        | Conversation fetch and cache, GraphQL to DTO, CI run matching, PR checks, HTML sanitizing, branch delete                      |
+| `backup/`              | Backup file format, export, validation and merge                                                                              |
+| `actions.rs`           | Action queue worker and local triage writes                                                                                   |
+| `alerts.rs`            | Desktop alert triggers, posting, clicks, the dock badge                                                                       |
+| `links.rs`             | GitHub page URLs for threads and event fragments                                                                              |
+| `timestamp.rs`         | The text formats for times in the database and the types the UI sees                                                          |
+| `clipboard.rs`         | The system clipboard, held open while the app runs                                                                            |
+| `news/`                | GitHub's changelog and blog feeds: client, parsing, sanitizing, check loop                                                    |
+| `github_status/`       | GitHub's status page: client, parsing, check loop                                                                             |
+| `diagnostics/`         | The diagnostic log (see "Diagnostic log")                                                                                     |
+| `app_update.rs`        | New versions: check loop, state, package folder, install at quit                                                              |
+| `window.rs`, `tray.rs` | The main window and its content webviews; the tray icon on Windows and Linux                                                  |
+| `screen_lock.rs`       | Whether the screen is locked, one file per system                                                                             |
+| `commands/`            | `#[tauri::command]` wrappers                                                                                                  |
+| `mcp/`                 | Read-only MCP server (see "Agent access")                                                                                     |
 
 UI, `src/`:
 
@@ -94,7 +94,7 @@ The database is SQLite through `rusqlite`, and the code is in `src-tauri/src/db/
 | `action_queue`                                          | A change GitHub has not received. No foreign key, because a sync can delete and recreate the thread row    |
 | `alert_rule`                                            | Only the switches the user changed. Defaults live in code                                                  |
 | `auto_done_rule`, `auto_done_bot`, `auto_done_bot_rule` | Only the switches that are On, with the time each was turned on                                            |
-| `conversation`                                          | A cache, keyed to the thread's `updated_at` and the format it was written in                               |
+| `conversation`                                          | A cache, keyed to the row's `updated_at` and the format it was written in                                  |
 | `news_post`                                             | Public posts with the user's flags. Backups skip it, because GitHub's own pages keep every post            |
 
 ### Migrations
@@ -104,14 +104,22 @@ The database is SQLite through `rusqlite`, and the code is in `src-tauri/src/db/
 - **Foreign keys are off while migrating.** SQLite ignores that pragma inside a transaction, and with it on, the drop step of a table rebuild of `thread` would cascade-delete every event and conversation. Each migration runs `PRAGMA foreign_key_check` before it commits.
 - The rules for changing the schema are in `.claude/rules/db.md`. Why a migration may clear a derived column: `docs/adr/2026-12-07-derived-column-migrations.md`. Durability settings: `docs/adr/2026-12-07-sqlite-durability.md`.
 
+### Rows
+
+The inbox lists rows, and `thread` stores one row per GitHub notification. `db/rows.rs` builds the listed rows when they are read: a pull request's own notification and the CI notifications of its runs make one, and every other thread is one by itself. Storage stays per notification because the action queue, the done listing, the full walk, and backups all work by notification id.
+
+- **Row key.** `owner/repo#number` for a pull request, else the thread id. It never changes while the row's notifications come and go, so the window keys rows, selection, and pending changes by it (`rowKey`).
+- **Row id.** Requests for one conversation go by the row's `id`, the notification that stands for it. When a pull request's first own notification shows, the `id` changes, and the open pane loads its conversation again under the new one.
+- **Every reader works on rows.** The list, the unread count, desktop alerts, Auto-done, the branch check, check status, and agent access each take a pull request once, whatever its notifications.
+
 ### Thread rules
 
 `db/threads.rs` owns the rules that combine GitHub's state with the user's local state. Every reader of `thread` follows them:
 
-- **Unread is derived.** A thread is unread when the user marked it unread, or when GitHub reports it unread and it had a real update after the anchor. One SQL fragment, `THREAD_UNREAD_SQL`, drives the list, the badge, and the alerts (`docs/adr/2026-12-19-quiet-housekeeping-updates.md`).
+- **Unread is derived.** A thread is unread when the user marked it unread, or when GitHub reports it unread and it had a real update after the anchor. A CI notification counts on GitHub's word only while its run is loud and not settled. One SQL fragment, `THREAD_UNREAD_SQL`, drives the list, the badge, and the alerts (`docs/adr/2026-12-19-quiet-housekeeping-updates.md`).
 - **Two times.** `activity_at` is the last real update. Lists sort by it. `updated_at` stays GitHub's value, because the conversation cache and the check queue key on it.
-- **A thread with no `activity_at` is hidden.** It is a thread that is not Done and waits for its first activity check. A subject the check can't read gets the value when its row is stored.
-- **Anchor.** The time the user last read the thread. Marking a thread read in the app saves the old time in `unread_since`, so marking it unread again keeps the same anchor. The activity check, the unread rule, and the conversation's divider all use it.
+- **A thread with no `activity_at` is hidden.** It is a thread that is not Done and waits for its first activity check. A subject the check can't read gets the value when its row is stored. A new CI notification also stays hidden until its first pull request lookup.
+- **Anchor.** The time the user last read the thread. Marking a thread read in the app saves the old time in `unread_since`, so marking it unread again keeps the same anchor. The activity check, the unread rule, and the conversation's divider all use it. A row of several notifications picks one anchor for the divider (`db/rows.rs`).
 - **Done rows stay, hidden.** A row with `is_done` set shows only when bookmarked. It always has an `activity_at`: no check reads it, so whatever makes a row Done fills an empty one from `updated_at`. It stays so that a later listing of the thread is recognized as done, not taken for a new thread. A newer listing revives it at once only for a subject the activity check can't read. Any other waits in `revive_pending` for its check. After a complete walk, the app deletes rows GitHub no longer lists, which bounds the hidden rows (`docs/adr/2026-12-04-done-from-done-listing.md`).
 - **Queue overlay.** Readers join `action_queue` and show the wanted state without writing the thread row, so deleting a queue row reverts the screen.
 - **Upsert preserves local state and activity-check results.** Only an activity check changes the activity-check columns.
@@ -188,16 +196,17 @@ A notification says nothing about mentions, review requests, or the state of the
 
 ### Auto-done
 
-`sync/auto_done.rs` decides from stored facts, and queues Done through the same action queue as a manual Done. It runs in the same transaction as the full check that stored the facts, after a branch check finds a branch gone, and after the user's own Delete branch. A state check never triggers it, because that thread has no new activity.
+`sync/auto_done.rs` decides from stored facts, and queues Done through the same action queue as a manual Done. It decides for a whole row. It runs in the same transaction as the write that stored the facts: a full activity check, a check status run or CI lookup that learns of a merge or close, and a branch check that finds a branch gone. It also runs after the user's own Delete branch. A state check never triggers it, because that thread has no new activity.
 
-The branch check exists because GitHub sends no notification when a branch is deleted. It sends no request while the switch that needs it is Off. `github/head_branch.rs` holds the one rule for whether a branch can be deleted, and every check, the conversation, and Delete branch use it.
+The branch check exists because GitHub sends no notification when a branch is deleted. It also answers, for Delete merged branches, whether each of the user's merged pull requests still has its branch. `github/head_branch.rs` holds the one rule for whether a branch can be deleted, and every check, the conversation, and Delete branch use it.
 
 ### Check status
 
 The activity check reads a pull request only when its thread's `updated_at` moves. A finished check doesn't move it, so a separate request reads check results on every good poll. The same request reads the draft flag, at no extra cost (`docs/adr/2026-12-21-check-status-every-poll.md`, `docs/adr/2026-12-24-draft-flag-with-checks.md`).
 
-- **One rule.** `HAS_CHECK_STATUS_SQL` picks the pull requests that have a check status. The request, the write, and the list all apply it, so other pull requests' checks are never asked about, never reload the list, and never show on a row.
-- **The conversation header takes draft or open from the thread,** so it agrees with the row. A saved conversation keeps the state it was fetched with until the thread updates.
+- **Which pull requests.** `check_status::candidates` picks each open pull request with a notification in the inbox that the user opened or can write to, and stores the answer on all its notifications. The list shows a status only under the same conditions (`LISTS_CHECK_STATUS_SQL`).
+- **It also reports what no notification does.** A merged or closed state reaches the row and Auto-done, and passing checks settle failed runs.
+- **The conversation header takes draft or open from the thread,** so it agrees with the row. A saved conversation keeps the state it was fetched with until it is fetched again.
 
 ### Classification
 
@@ -218,10 +227,10 @@ Mark as read, Mark as done, Unsubscribe, and Subscribe change GitHub, so they go
 
 ## Conversations
 
-- **Cache.** A saved conversation is current when both its `updated_at` and its `CONVERSATION_FORMAT` match, and a current one sends no request. The pane shows an outdated copy while it refetches, but never one in another format, so what the user reads doesn't change shape. Opening the account's database deletes copies in another format. A normalizer change that would make an older copy show less than a fresh fetch bumps `CONVERSATION_FORMAT`. A current copy can still hold dead images, because GitHub serves uploaded images from signed addresses that expire. Each saved copy records when its fetch started (`fetched_at`), and when such an image fails to load, the pane asks again and Rust passes over a copy old enough for its links to have expired (`UPLOAD_LINK_LIFETIME_SECS`).
+- **Cache.** A saved conversation is current when both its row's `updated_at` and its `CONVERSATION_FORMAT` match, and a current one sends no request. A pull request can also change without a notification, so each saved copy records the pull request's own update time, and a PR checks answer with a newer one deletes the copy (`docs/adr/2026-12-24-ci-lookup-order.md`). The pane shows an outdated copy while it refetches, but never one in another format, so what the user reads doesn't change shape. Opening the account's database deletes copies in another format. A normalizer change that would make an older copy show less than a fresh fetch bumps `CONVERSATION_FORMAT`. A current copy can still hold dead images, because GitHub serves uploaded images from signed addresses that expire. Each saved copy records when its fetch started (`fetched_at`), and when such an image fails to load, the pane asks again and Rust passes over a copy old enough for its links to have expired (`UPLOAD_LINK_LIFETIME_SECS`).
 - **One timeline.** `normalize.rs` turns each subject type into one timeline of posts, comments, reviews, commits, and events, in the order GitHub returns them. The queries name the item types they read (`docs/adr/2026-12-03-conversation-timeline-items.md`).
 - **Review replies.** GitHub puts a reply sent on its own in a separate review and leaves that review out of the timeline. When the timeline has inline review comments, a second paged request (`PullRequestReviewThreads`) reads the threads, and `add_thread_replies` puts each missing reply under its thread's first comment. It is a separate request because as part of the timeline query it would repeat on every timeline page. If it fails, the pane shows the conversation with a warning (`replies_missing`). That copy is never saved, so the next open fetches again (`docs/adr/2026-12-24-review-thread-replies.md`).
-- **CI runs.** The sync matches a CI notification to its run and stores the result, so opening the thread usually skips the search. It also stores the pull request the run belongs to. The list, the links, and the conversation fetch then read the thread as that pull request (`SHOWN_TYPE_SQL`). Alerts and Auto-done read the notification's own type and title (`docs/adr/2026-12-24-ci-pull-request-lookup.md`). Every URL from the Actions responses passes the GitHub host check before it reaches the webview (`docs/adr/2026-12-04-ci-run-matching.md`, `docs/adr/2026-12-07-stored-ci-run-match.md`).
+- **CI runs.** The sync matches a CI notification to its run and stores the result, so opening the thread usually skips the search. It also looks up the pull request the run belongs to, asking the cheapest question first (`docs/adr/2026-12-24-ci-lookup-order.md`). The list, the links, the conversation fetch, and Auto-done then read the notification as that pull request. Alerts keep the notification's own title, which names the workflow. Every URL from the Actions responses passes the GitHub host check before it reaches the webview (`docs/adr/2026-12-04-ci-run-matching.md`, `docs/adr/2026-12-07-stored-ci-run-match.md`).
 - **PR checks.** They have their own request, apart from the conversation's, so checks never wait on timeline pages and are never cached (`docs/adr/2026-12-05-pr-checks.md`).
 - **Project events.** They need the optional `read:project` scope, so each query holds them in a separate part that is sent only while the setting is on and the scope is granted. A saved conversation records which shape it holds. A change of shape deletes the saved ones, and a fetch in flight during the change is not stored. Rust derives the count of hidden events, so agent access sees the same fact.
 - **Unreadable rows.** When a query reaches one node the token cannot read, GitHub returns the rest with an error scoped to that node. Conversation fetches keep such data only for access errors below the subject. Any other error fails the fetch, because the result is cached and a temporary error would leave a hole until the thread updates (`docs/adr/2026-12-07-hide-unreadable-rows.md`).
@@ -290,8 +299,8 @@ The webview's policy is `app.security.csp` in `src-tauri/tauri.conf.json`. It al
 
 Rust sends every alert, so Rust owns the rules. What alerts is in `docs/behavior.md`, "Desktop alerts". Delivery and the badge on each system are in `docs/platform-notes.md`.
 
-- **Baseline.** Before a tick's first write that can change an alert, the poller captures the state alerts compare against. After a good tick it compares before and after. A failed tick keeps the baseline for the next one, so its alerts are late, not lost. A good tick that leaves threads queued for their activity check also keeps one: it refreshes the rows and events, so nothing alerts twice, and holds the earlier success time, so what the remaining checks find still counts as new. During the first sync, a good tick always drops the baseline. A quiet tick with no baseline reads nothing.
-- **First sync.** It raises no alerts, and it ends after the first good tick that leaves no thread waiting for its first activity check.
+- **Baseline.** Before a tick's first write that can change an alert, the poller captures the state alerts compare against. After a good tick it compares before and after. A failed tick keeps the baseline for the next one, so its alerts are late, not lost. A good tick that leaves threads queued for their activity check or CI lookup also keeps one: it refreshes the rows and events, so nothing alerts twice, and holds the earlier success time, so what the remaining checks find still counts as new. A check status run takes no baseline, because a merge it reports is one no notification announced, and a failure it settles is read. During the first sync, a good tick always drops the baseline. A quiet tick with no baseline reads nothing.
+- **First sync.** It raises no alerts, and it ends after the first good tick that leaves no thread waiting for its first activity check and no CI notification waiting for its first lookup.
 - **A thread queued as Done raises no alert,** whether the user or Auto-done queued it.
 - **Alert data holds ids only,** never a title or URL. A click whose data isn't a valid alert of the active account opens Inbox.
 - **The click handler is registered before sync starts,** because the plugin tracks only alerts shown after a handler exists.
@@ -310,7 +319,7 @@ The list must not move while the user reads it, so `inbox-store` keeps two snaps
 
 ### Optimistic actions
 
-`applyAction` writes a pending patch first, so the screen changes at once, then calls the command. A success applies the returned rows to both snapshots, but only the fields that action owns, so held changes stay held. A rejection clears the patch. `runTriageAction` is the one entry point for row buttons, the bulk bar, and keys, so every way in is blocked and announced alike.
+`applyAction` writes a pending patch first, by row key, so the screen changes at once, then calls the command. A success applies the returned rows to both snapshots, but only the fields that action owns, so held changes stay held. A command gets the ids of the notifications the screen shows for the row, so it never reaches one the user hasn't seen. A rejection clears the patch. `runTriageAction` is the one entry point for row buttons, the bulk bar, and keys, so every way in is blocked and announced alike.
 
 ### Derivations
 
@@ -349,7 +358,7 @@ Primer's `Banner` has no live role, so the polite live region (`src/components/l
 
 - **Boundary.** `mcp` imports only modules with no network or credential code, and a test in `mcp/mod.rs` enforces the list. New tools must stay read-only.
 - **Database.** Each call resolves the active-account pointer and opens that account's database read-only, so the server follows account switches in the app. A schema version that differs from the server's own is an error that asks the user to restart the stale side.
-- **Same rules as the app.** The tools filter the same query as the thread list, so counts and unread state match, and a Done thread that is not bookmarked is not found.
+- **Same rules as the app.** The tools filter the same query as the thread list, so counts and unread state match, a pull request is one entry, and a Done thread that is not bookmarked is not found. `get_thread` takes the id of any notification on a row.
 - **Saved conversations.** The tools read them as they are, without checking `CONVERSATION_FORMAT`. This is safe because the app deletes copies in another format when it opens the database (see "Conversations").
 - **Untrusted text.** Tool descriptions tell the agent that titles, comments, and author names come from other GitHub users and are data.
 

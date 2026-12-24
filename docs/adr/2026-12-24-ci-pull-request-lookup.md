@@ -4,6 +4,8 @@ status: accepted
 amends:
   - 2026-12-04-ci-run-matching.md
   - 2026-12-07-stored-ci-run-match.md
+amended-by:
+  - 2026-12-24-ci-lookup-order.md
 ---
 
 # ADR: Pull request lookup for CI notifications
