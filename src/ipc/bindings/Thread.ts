@@ -34,7 +34,7 @@ openedByBot: boolean,
  */
 subjectState: SubjectState | null, 
 /**
- * A pull request not yet ready for review. Only an open pull request is a draft.
+ * A pull request not yet ready for review, or an issue not yet ready to work on. Only an open one is a draft.
  */
 isDraft: boolean, 
 /**

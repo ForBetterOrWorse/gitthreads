@@ -5,10 +5,10 @@ import {
   DotIcon,
   FilterIcon,
   GitMergeIcon,
-  GitPullRequestDraftIcon,
   GitPullRequestIcon,
   HubotIcon,
   IssueClosedIcon,
+  IssueDraftIcon,
   IssueOpenedIcon,
   PeopleIcon,
   PersonIcon,
@@ -35,7 +35,7 @@ export type FilterGroup = { id: string; heading: string; options: FilterOption[]
 /** The groups with fixed choices. Team choices come from the list. */
 type InboxGroupId = Exclude<keyof ListFilters, 'teams'>;
 
-/** Status and check icons and colors match those on thread rows, so each reads the same in both places. */
+/** Status and check icons and colors match those on thread rows, so each reads the same in both places. Open, Draft, and Closed cover pull requests and issues, so each uses a circle icon and not the pull request one. */
 const INBOX_OPTIONS: Record<InboxGroupId, FilterOption[]> = {
   types: [
     { value: 'pull-request', label: 'Pull requests', icon: GitPullRequestIcon, tone: 'muted' },
@@ -44,7 +44,7 @@ const INBOX_OPTIONS: Record<InboxGroupId, FilterOption[]> = {
   ],
   statuses: [
     { value: 'open', label: 'Open', icon: CheckCircleIcon, tone: 'open' },
-    { value: 'draft', label: 'Draft', icon: GitPullRequestDraftIcon, tone: 'muted' },
+    { value: 'draft', label: 'Draft', icon: IssueDraftIcon, tone: 'muted' },
     { value: 'merged', label: 'Merged', icon: GitMergeIcon, tone: 'done' },
     { value: 'completed', label: 'Completed', icon: IssueClosedIcon, tone: 'done' },
     { value: 'closed', label: 'Closed', icon: XCircleIcon, tone: 'closed' },
@@ -69,7 +69,7 @@ const INBOX_HEADINGS: Record<InboxGroupId, string> = { types: 'Type', statuses: 
 /** Your PRs and Your issues hold one type, so they hide the Type group and offer only the statuses that type can have. */
 const AUTHORED_STATUSES: Record<'pr' | 'issue', readonly string[]> = {
   pr: ['open', 'draft', 'merged', 'closed'],
-  issue: ['open', 'completed', 'closed'],
+  issue: ['open', 'draft', 'completed', 'closed'],
 };
 
 /**

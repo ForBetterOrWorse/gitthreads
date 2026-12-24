@@ -474,6 +474,8 @@ export interface MockIssueConversation {
   number: number;
   state: 'OPEN' | 'CLOSED';
   stateReason: MockIssueStateReason | null;
+  /** The name of the issue's status. `null` for every status the app does not read. */
+  status: 'Draft' | null;
   htmlUrl: string;
   body: string;
   bodyHtml: string;
@@ -674,6 +676,8 @@ interface ThreadPlan {
   reviewers?: readonly ('user' | 'team')[];
   /** Closes an issue with this reason. */
   issueClose?: MockCloseReason;
+  /** Gives an issue the Draft status. Needs `justOpened`, which keeps the issue open. */
+  issueDraft?: boolean;
   /** The user read the thread after the mention and before a newer plain comment. Needs `mentionFollowup`. */
   readAfterMention?: boolean;
   /** Puts the thread in a repository of the signed-in user (`self`) or of another person (`person`). */
@@ -881,7 +885,7 @@ const coveragePlans: readonly ThreadPlan[] = [
   { reason: 'mention', type: 'PullRequest', mentionFollowup: true, separatedMentions: true, neverRead: true },
   { reason: 'mention', type: 'PullRequest', alsoReviewRequested: true, neverRead: true },
   { reason: 'mention', type: 'PullRequest', mentionFollowup: true, mentionInReview: true, neverRead: true },
-  { reason: 'subscribed', type: 'Issue', justOpened: true },
+  { reason: 'subscribed', type: 'Issue', justOpened: true, issueDraft: true },
   { reason: 'subscribed', type: 'PullRequest', justOpened: true },
   { reason: 'subscribed', type: 'Discussion', justOpened: true },
   { reason: 'review_requested', type: 'PullRequest', justOpened: true },
@@ -1469,6 +1473,7 @@ function buildIssue(ctx: Context, plan: ThreadPlan, repo: Repository, updatedMs:
       number,
       state: closed ? 'CLOSED' : 'OPEN',
       stateReason,
+      status: plan.issueDraft ? 'Draft' : null,
       htmlUrl: `${repo.html_url}/issues/${number}`,
       body,
       bodyHtml,
@@ -3089,7 +3094,7 @@ function errorCaseSubject(errorCase: ErrorCase, context: ErrorCaseContext): { co
   switch (type) {
     case 'Issue':
       return {
-        conversation: { kind: 'issue', title, number, state: 'OPEN', stateReason: null, htmlUrl: `${repo.html_url}/issues/${number}`, body, bodyHtml, author: other, createdAt, timeline: [] },
+        conversation: { kind: 'issue', title, number, state: 'OPEN', stateReason: null, status: null, htmlUrl: `${repo.html_url}/issues/${number}`, body, bodyHtml, author: other, createdAt, timeline: [] },
         subjectUrl: `${api}/issues/${number}`,
       };
     case 'PullRequest':

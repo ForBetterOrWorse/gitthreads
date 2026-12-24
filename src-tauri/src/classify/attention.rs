@@ -206,7 +206,7 @@ pub struct ActivityFacts {
     pub can_write_base: bool,
     /// `None` for a discussion.
     pub state: Option<SubjectState>,
-    /// A draft pull request. False for everything else.
+    /// An open pull request or issue marked as a draft. False for everything else.
     pub is_draft: bool,
     pub close_reason: Option<CloseReason>,
     /// Whether a merged pull request's head branch still exists. `None` for everything else.

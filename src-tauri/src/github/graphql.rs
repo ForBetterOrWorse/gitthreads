@@ -909,6 +909,8 @@ struct IssueState {
     is_draft: bool,
     #[serde(rename = "stateReason")]
     state_reason: Option<String>,
+    /// Only an issue has it.
+    status: Option<IssueStatus>,
     /// Only a pull request has any of it.
     #[serde(flatten)]
     head: HeadBranchFields,
@@ -916,8 +918,11 @@ struct IssueState {
 
 impl IssueState {
     fn into_facts(self) -> StateFacts {
-        let (state, close_reason, is_draft) =
-            issue_state(&self.state, self.state_reason.as_deref(), self.is_draft);
+        let (state, close_reason, is_draft) = issue_state(
+            &self.state,
+            self.state_reason.as_deref(),
+            self.is_draft || self.status.as_ref().is_some_and(IssueStatus::is_draft),
+        );
         StateFacts {
             is_author: self.viewer_did_author,
             bot: bot_author(self.author.as_ref()),
@@ -1301,6 +1306,8 @@ struct IssueOrPullRequest {
     is_draft: bool,
     #[serde(rename = "stateReason")]
     state_reason: Option<String>,
+    /// Only an issue has it.
+    status: Option<IssueStatus>,
     /// Only a pull request has any of it.
     #[serde(flatten)]
     head: HeadBranchFields,
@@ -1360,6 +1367,19 @@ fn subject_state(state: &str) -> Option<SubjectState> {
         "CLOSED" => Some(SubjectState::Closed),
         "MERGED" => Some(SubjectState::Merged),
         _ => None,
+    }
+}
+
+/// Where an issue stands in GitHub's fixed set of issue statuses, such as `Backlog` or `In progress`.
+#[derive(Debug, Deserialize)]
+pub struct IssueStatus {
+    name: String,
+}
+
+impl IssueStatus {
+    /// Matches the name because GitHub documents no category key for a draft.
+    pub fn is_draft(&self) -> bool {
+        self.name == "Draft"
     }
 }
 
@@ -1440,7 +1460,7 @@ fn facts(
 }
 
 /// The state, close reason, and draft flag of an issue or pull request. Only a closed subject has a
-/// close reason, and GitHub keeps `isDraft` on a closed draft, which is no longer waiting for review.
+/// close reason, and only an open one is a draft: GitHub keeps `isDraft` on a closed pull request.
 fn issue_state(
     state: &str,
     state_reason: Option<&str>,
@@ -1555,7 +1575,7 @@ impl IssueOrPullRequest {
         let (state, close_reason, is_draft) = issue_state(
             &subject.state,
             subject.state_reason.as_deref(),
-            subject.is_draft,
+            subject.is_draft || subject.status.as_ref().is_some_and(IssueStatus::is_draft),
         );
         let head_branch_exists = head_branch_exists(state, subject.head.head_ref.is_some());
         let head_branch_deletable = head_branch_deletable(state, &subject.head);
@@ -3119,6 +3139,31 @@ mod tests {
             .into_facts();
         assert_eq!(facts.head_branch_exists, Some(false));
         assert_eq!(facts.head_branch_deletable, Some(false));
+    }
+
+    #[tokio::test]
+    async fn should_read_an_open_issue_with_the_draft_status_as_a_draft() {
+        let cases = [
+            ("OPEN", json!({"name": "Draft"}), true),
+            ("OPEN", json!({"name": "Backlog"}), false),
+            ("OPEN", Value::Null, false),
+            ("CLOSED", json!({"name": "Draft"}), false),
+        ];
+        for (state, status, expected) in cases {
+            let response = json!({"data": {
+                "rateLimit": {"cost": 1, "remaining": 4900},
+                "t0": {"issueOrPullRequest": {
+                    "__typename": "Issue", "viewerDidAuthor": true, "state": state, "stateReason": null, "status": status,
+                }},
+            }});
+
+            let outcomes = state_with(response, &[item("o", 1, ActivityKind::IssueOrPullRequest)])
+                .await
+                .unwrap();
+
+            let facts = outcomes[0].as_ref().unwrap();
+            assert_eq!(facts.is_draft, expected, "{state} {status}");
+        }
     }
 
     #[tokio::test]

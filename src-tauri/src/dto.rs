@@ -629,7 +629,7 @@ pub struct Thread {
     pub opened_by_bot: bool,
     /// `None` until an activity check reads it, and always for subject types other than issues and pull requests.
     pub subject_state: Option<SubjectState>,
-    /// A pull request not yet ready for review. Only an open pull request is a draft.
+    /// A pull request not yet ready for review, or an issue not yet ready to work on. Only an open one is a draft.
     pub is_draft: bool,
     /// Set only for a closed issue.
     pub close_reason: Option<CloseReason>,

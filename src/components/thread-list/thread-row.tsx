@@ -10,6 +10,7 @@ import {
   GitPullRequestDraftIcon,
   GitPullRequestIcon,
   IssueClosedIcon,
+  IssueDraftIcon,
   IssueOpenedIcon,
   MailIcon,
   RocketIcon,
@@ -59,10 +60,13 @@ const CHECK_VISUALS: Record<ThreadCheckStatus, { icon: Icon; tone: 'success' | '
 
 type SubjectVisual = { icon: Icon; tone: 'muted' | 'open' | 'done' | 'closed'; state: string | null };
 
-/** Pull requests and closed issues use GitHub's state icons and colors: green for an open pull request or issue, gray with its own icon for a draft, purple for merged and completed, red for a closed pull request, gray for every other closed issue. Everything else keeps its subject icon. */
+/** Pull requests and issues use GitHub's state icons and colors: green for an open pull request or issue, gray with its own icon for a draft, purple for merged and completed, red for a closed pull request, gray for every other closed issue. Everything else keeps its subject icon. */
 function subjectVisual(thread: Thread): SubjectVisual {
   if (thread.subjectType === 'PullRequest' && thread.isDraft) {
     return { icon: GitPullRequestDraftIcon, tone: 'muted', state: 'Draft' };
+  }
+  if (thread.subjectType === 'Issue' && thread.isDraft) {
+    return { icon: IssueDraftIcon, tone: 'muted', state: 'Draft' };
   }
   if (thread.subjectType === 'PullRequest' && thread.subjectState === 'open') {
     return { icon: GitPullRequestIcon, tone: 'open', state: null };

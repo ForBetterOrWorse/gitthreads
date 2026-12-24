@@ -14,7 +14,7 @@ use crate::dto::{
     EntryKind, EventKind, EventTag, LinkedCommit, LinkedDiscussion, LinkedProject, LinkedSubject,
     LinkedSubjectKind, LockReason, Minimized, ProjectEvents, SanitizedHtml,
 };
-use crate::github::graphql::close_reason;
+use crate::github::graphql::{IssueStatus, close_reason};
 use crate::github::head_branch::{HeadBranchFacts, HeadRef, can_push};
 use crate::links::is_github_url;
 
@@ -23,7 +23,7 @@ const GITHUB_PREFIX: &str = "https://github.com/";
 pub const REVIEW_COMMENT_LIMIT: i64 = 50;
 /// The output format of the normalizers. A cached conversation written in another format is fetched
 /// again, so bump this whenever a change would make an old cached payload show less than a fresh fetch.
-pub const CONVERSATION_FORMAT: i64 = 16;
+pub const CONVERSATION_FORMAT: i64 = 17;
 /// The reply count the discussion query fetches per comment. A comment with more shows "More on
 /// GitHub".
 pub const DISCUSSION_REPLY_LIMIT: i64 = 50;
@@ -384,6 +384,7 @@ pub struct RawIssue {
     pub number: Option<i64>,
     pub state: String,
     pub state_reason: Option<String>,
+    pub status: Option<IssueStatus>,
     pub url: Option<String>,
     #[serde(rename = "bodyHTML")]
     pub body_html: Option<String>,
@@ -1300,6 +1301,8 @@ pub fn normalize_issue_with_project_events(
 ) -> Conversation {
     let state = if issue.state.eq_ignore_ascii_case("CLOSED") {
         ConversationState::Closed
+    } else if issue.status.as_ref().is_some_and(IssueStatus::is_draft) {
+        ConversationState::Draft
     } else {
         ConversationState::Open
     };
@@ -2012,6 +2015,18 @@ mod tests {
                 (merged_without_details(), "ME_1".to_owned()),
             ]
         );
+    }
+
+    #[test]
+    fn should_derive_the_issue_state() {
+        let state = |state, status: &str| {
+            let mut raw = issue(state, vec![]);
+            raw.status = serde_json::from_value(json!({"name": status})).unwrap();
+            normalize_issue(&meta(), raw).state
+        };
+        assert_eq!(state("OPEN", "Draft"), Some(ConversationState::Draft));
+        assert_eq!(state("OPEN", "Backlog"), Some(ConversationState::Open));
+        assert_eq!(state("CLOSED", "Draft"), Some(ConversationState::Closed));
     }
 
     #[test]

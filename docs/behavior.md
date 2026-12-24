@@ -64,7 +64,7 @@ Search filters the open list by title and by pull request or issue number. A num
 
 Filters narrow the open list, so the user can work through one kind of thread at a time, such as open pull requests waiting on them. Choices in one group widen the list, and the groups narrow it.
 
-- **Every pull request or issue has exactly one status.** A draft is not Open, so the user can pick drafts alone or with Open. Other subjects have no status, so any status choice hides them.
+- **Every pull request or issue has exactly one status.** A draft is not Open, so the user can pick drafts alone or with Open. Of GitHub's issue statuses, the app reads only Draft. An open issue with any other, such as Backlog or In progress, counts as Open, because those track progress on work and not whether the issue is ready. Other subjects have no status, so any status choice hides them.
 - **Every thread is exactly one of People or Bots.** Bots is a thread a bot opened, and People is every other thread, including subjects with no author.
 - **Author is its own group, not a choice in Type.** Inside Type, Bots would turn Pull requests with Bots into every pull request plus every bot thread. As its own group, the same choice shows only pull requests a bot opened.
 - **An attention item filters by its thread's facts and its own read state.** A thread can be read while one of its attention items is not.
@@ -123,7 +123,7 @@ A row for an issue, pull request, or discussion shows who opened it, so the user
 - **A check status is metadata, not an update.** A change never marks the thread unread, moves it, adds an update type, counts in the dock badge, or alerts.
 - **The app asks on every poll while the window shows,** because a check finishes without moving the thread's update time (`docs/adr/2026-12-21-check-status-every-poll.md`).
 - **The same request keeps the draft icon current** on the pull requests that have a check status. A draft change is metadata too, so it stays as quiet as a check status. No request is sent only for a draft icon (`docs/adr/2026-12-24-draft-flag-with-checks.md`).
-- **Known gap: a draft icon can be out of date** on a pull request without a check status, such as one the user can only read. It updates with the thread, so if GitHub doesn't move the thread's update time on a draft change, the row and the conversation header keep the old icon until the next update.
+- **Known gap: a draft icon can be out of date** on an issue, and on a pull request without a check status, such as one the user can only read. It updates with the thread, so if GitHub doesn't move the thread's update time on a draft change, the row and the conversation header keep the old icon until the next update.
 
 ## Need attention
 

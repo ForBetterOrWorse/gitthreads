@@ -224,8 +224,9 @@ describe('selectItems', () => {
       ['pr', ['merged'], ['merged']],
       ['pr', ['closed'], ['closed']],
       ['pr', ['open', 'draft'], ['open', 'draft']],
-      ['issue', [], ['open', 'completed', 'notPlanned', 'duplicate', 'noReason']],
+      ['issue', [], ['open', 'draft', 'completed', 'notPlanned', 'duplicate', 'noReason']],
       ['issue', ['open'], ['open']],
+      ['issue', ['draft'], ['draft']],
       ['issue', ['completed'], ['completed']],
       ['issue', ['closed'], ['notPlanned', 'duplicate', 'noReason']],
     ])('should filter %s threads by the statuses %j', (subject, statuses, expected) => {
@@ -234,6 +235,7 @@ describe('selectItems', () => {
           ? { open: pr(), draft: pr({ isDraft: true }), merged: pr({ subjectState: 'merged' }), closed: pr({ subjectState: 'closed' }) }
           : {
               open: issue(),
+              draft: issue({ isDraft: true }),
               completed: issue({ subjectState: 'closed', closeReason: 'completed' }),
               notPlanned: issue({ subjectState: 'closed', closeReason: 'not-planned' }),
               duplicate: issue({ subjectState: 'closed', closeReason: 'duplicate' }),

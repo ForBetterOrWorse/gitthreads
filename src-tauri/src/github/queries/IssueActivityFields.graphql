@@ -10,6 +10,9 @@ fragment IssueActivityFields on IssueOrPullRequest {
     authorAssociation
     state
     stateReason
+    status {
+      name
+    }
     body
     createdAt
     timelineItems(last: 25, itemTypes: [ISSUE_COMMENT, ASSIGNED_EVENT, CLOSED_EVENT, REOPENED_EVENT]) {
