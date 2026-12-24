@@ -924,14 +924,14 @@ export function issueBranchShape(conversation: MockIssueConversation | MockPullR
   };
 }
 
-/** A pull request in a `CommitPullRequests` or `BranchPullRequestsBatch` answer, as if `headRefName` were its branch and `headRefOid` that branch's newest commit. */
-export function commitPullRequestShape(pullRequest: MockPullRequestConversation, login: string, headRefName: string, headRefOid: string) {
+/** A pull request in a `CommitPullRequests` or `BranchPullRequestsBatch` answer. */
+export function commitPullRequestShape(pullRequest: MockPullRequestConversation, login: string) {
   return {
     number: pullRequest.number,
     title: pullRequest.title,
     isCrossRepository: false,
-    headRefName,
-    headRefOid,
+    headRefName: pullRequest.headRefName,
+    headRefOid: pullRequest.headRefOid,
     viewerDidAuthor: pullRequest.author.login === login,
     ...authored(pullRequest.author, repoOfUrl(pullRequest.htmlUrl)),
     state: pullRequest.state,

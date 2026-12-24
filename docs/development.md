@@ -401,7 +401,7 @@ The titles start with the request that fails, such as "Conversation:", "Refresh:
 
 ### Ticks
 
-`POST /__mock/tick {"kind": "<kind>", "account": "<account>"}` changes one account's inbox so its next poll sees new activity. Leave `account` out to tick `mainuser` and `otheruser`, each with its own change. A `409` stops the run, so accounts earlier in the order keep their change. Every tick except `checks` and `draft` sets `unread: true`, gives the thread an `updated_at` later than every other thread, and changes the `ETag`. As on GitHub, `DELETE` marks a thread done and read and keeps it in `all=true` listings, `is_done=true` lists only done threads, and `is_done=false` is ignored. A thread marked done leaves the done listing when a tick updates it.
+`POST /__mock/tick {"kind": "<kind>", "account": "<account>"}` changes one account's inbox so its next poll sees new activity. Leave `account` out to tick `mainuser` and `otheruser`, each with its own change. A `409` stops the run, so accounts earlier in the order keep their change. Every tick except `checks`, `draft`, `ci-passed`, `ci-merged`, and `own-merge` sets `unread: true`, gives the thread an `updated_at` later than every other thread, and changes the `ETag`. Those five change only a pull request, so the app learns of the change by asking about the pull request. As on GitHub, `DELETE` marks a thread done and read and keeps it in `all=true` listings, `is_done=true` lists only done threads, and `is_done=false` is ignored. A thread marked done leaves the done listing when a tick updates it.
 
 | Kind                      | Effect                                                                                                                                                                                                                  |
 | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -419,6 +419,16 @@ The titles start with the request that fails, such as "Conversation:", "Refresh:
 | `team-review-request`     | Asks a team for a review of the newest pull request. Housekeeping: the badge and alerts stay unchanged (`409` when none exists)                                                                                         |
 | `checks`                  | Moves the check status of the newest open pull request the account opened or can write to: passing, failing, running, no checks, then passing again. Changes nothing else, not even the `ETag` (`409` when none exists) |
 | `draft`                   | Moves the newest open pull request the account opened or can write to between draft and ready for review. Like `checks`, it changes nothing else (`409` when none exists)                                               |
+| `ci-failed`               | Adds a failed `E2E` run and its CI notification to the first CI pull request, and makes its checks fail if they don't already (`409` when it doesn't exist)                                                             |
+| `ci-succeeded`            | Adds a succeeded `E2E` run and its CI notification to the first CI pull request. Its checks stay as they are (`409` when it doesn't exist)                                                                              |
+| `ci-passed`               | Turns the first CI pull request's checks passing (`409` when it doesn't exist)                                                                                                                                          |
+| `ci-merged`               | Merges the CI-only pull request and keeps its branch (`409` when it doesn't exist or is already merged)                                                                                                                 |
+| `own-merge`               | The ticked account merges the first CI pull request and deletes its branch (`409` when it doesn't exist or is already merged)                                                                                           |
+
+The CI ticks act on two pull requests that `mainuser` and `otheruser` each opened, both starting with failing checks and a failed run:
+
+- **The first CI pull request** has its own notification and a CI notification. It is on the branch `feat/login-form` in `<account>/notes`. In `mainuser`'s default inbox it is #16.
+- **The CI-only pull request** has a CI notification and none of its own. It is "feat: export the list as CSV", on the branch `feat/export-csv` in `<account>/side-project`.
 
 `mention` mentions the ticked account's own login (such as `@mainuser`). The response is `{ "kind": "...", "threads": { "<account>": "<threadId>" } }`, with one entry per ticked account.
 

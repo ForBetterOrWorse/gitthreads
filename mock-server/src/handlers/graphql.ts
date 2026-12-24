@@ -1,6 +1,7 @@
 import { HttpResponse } from 'msw';
 import { graphql, type GraphQLHandler, type GraphQLVariables } from 'msw/graphql';
-import type { MockBranchChange, MockConversation, MockDiscussionConversation, MockFailureKind, MockFailureOperation, MockInbox, MockIssueConversation, MockPullRequestConversation, MockThread, MockWorkflowRun } from '../data/generate-inbox';
+import type { MockBranchChange, MockConversation, MockDiscussionConversation, MockFailureKind, MockFailureOperation, MockInbox, MockIssueConversation, MockPullRequestConversation, MockThread } from '../data/generate-inbox';
+import { pullRequestsOf } from '../data/generate-inbox';
 import type { AccountName } from '../accounts';
 import { type MockState, nextUpdateTime } from '../mock-state';
 import { authenticate, tokenScopes } from './accepted-token';
@@ -144,30 +145,27 @@ function findCommitThread(inbox: MockInbox, variables: GraphQLVariables): MockTh
   return threadsOf(inbox, repoName(variables)).find((thread) => thread.conversation.kind === 'commit' && thread.conversation.oid === variables.oid) ?? null;
 }
 
+function findPullRequest(inbox: MockInbox, variables: GraphQLVariables): MockPullRequestConversation | null {
+  const repo = repoName(variables);
+  return pullRequestsOf(inbox).find(({ repository, conversation }) => repository.full_name === repo && conversation.number === variables.number)?.conversation ?? null;
+}
+
 function findConversation<K extends MockConversation['kind']>(inbox: MockInbox, variables: GraphQLVariables, kind: K): Extract<MockConversation, { kind: K }> | null {
+  if (kind === 'pullRequest') {
+    return findPullRequest(inbox, variables) as Extract<MockConversation, { kind: K }> | null;
+  }
   return (findThread(inbox, variables, kind)?.conversation as Extract<MockConversation, { kind: K }> | undefined) ?? null;
 }
 
-/** The `updatedAt` of a pull request. The mock keeps none, so it is the update time of its notification. */
 function pullRequestUpdatedAt(inbox: MockInbox, variables: GraphQLVariables): string | undefined {
-  return findThread(inbox, variables, 'pullRequest')?.notification.updated_at;
+  return findPullRequest(inbox, variables)?.updatedAt ?? findThread(inbox, variables, 'pullRequest')?.notification.updated_at;
 }
 
-/** The pull request of a mock workflow run that a pull request started: an open one of the user's own in that repository, else any there. */
-function pullRequestOfRun(inbox: MockInbox, run: MockWorkflowRun): MockPullRequestConversation | null {
-  const pullRequests = threadsOf(inbox, run.repository.full_name).flatMap(({ conversation }) => (conversation.kind === 'pullRequest' ? [conversation] : []));
-  return pullRequests.find((pullRequest) => pullRequest.author.login === inbox.user.login && pullRequest.state === 'OPEN') ?? pullRequests[0] ?? null;
-}
-
-/** The `CommitPullRequestFields` of the pull request of `run`, as a list, with the run's branch as its head branch and the run's commit as its newest. */
-function pullRequestNodesOfRun(inbox: MockInbox, run: MockWorkflowRun | undefined) {
-  const pullRequest = run ? pullRequestOfRun(inbox, run) : null;
-  return run?.head_branch && pullRequest ? [commitPullRequestShape(pullRequest, inbox.user.login, run.head_branch, run.head_sha)] : [];
-}
-
-/** The latest run a pull request started on a branch. A CI thread's notification is about it, because the branch's other runs finish earlier. */
-function latestPullRequestRun(inbox: MockInbox, repo: string, branch: string): MockWorkflowRun | undefined {
-  return inbox.workflowRuns.filter((run) => run.repository.full_name === repo && run.head_branch === branch && run.event === 'pull_request').sort((a, b) => b.updated_at.localeCompare(a.updated_at))[0];
+/** The `CommitPullRequestFields` of each pull request of a repository whose head branch is `branch`, whatever its state. */
+function pullRequestNodesOfBranch(inbox: MockInbox, repo: string, branch: string) {
+  return pullRequestsOf(inbox)
+    .filter(({ repository, conversation }) => repository.full_name === repo && conversation.headRefName === branch)
+    .map(({ conversation }) => commitPullRequestShape(conversation, inbox.user.login));
 }
 
 function notFound(path: string[], message: string): Outcome {
@@ -202,14 +200,8 @@ function parseSearchQuery(query: unknown): { repo: string; title: string } | nul
   return { repo: match[1], title: match[2].replaceAll('\\"', '"') };
 }
 
-function findPullRequestByRef(inbox: MockInbox, refId: unknown): { thread: MockThread; pullRequest: MockPullRequestConversation } | null {
-  for (const thread of inbox.threads) {
-    const conversation = thread.conversation;
-    if (conversation.kind === 'pullRequest' && conversation.headRef?.id === refId) {
-      return { thread, pullRequest: conversation };
-    }
-  }
-  return null;
+function findPullRequestByRef(inbox: MockInbox, refId: unknown) {
+  return pullRequestsOf(inbox).find(({ conversation }) => conversation.headRef?.id === refId) ?? null;
 }
 
 const repositoryOperations: Operation[] = [
@@ -293,8 +285,10 @@ const repositoryOperations: Operation[] = [
       if (missing) {
         return missing;
       }
-      const run = inbox.workflowRuns.find((candidate) => candidate.repository.full_name === repoName(variables) && candidate.head_sha === variables.oid && candidate.event === 'pull_request');
-      return { value: { object: { associatedPullRequests: { nodes: pullRequestNodesOfRun(inbox, run) } } } };
+      const repo = repoName(variables);
+      // The run's branch finds the pull request of a commit that a later push left behind.
+      const branch = inbox.workflowRuns.find((run) => run.repository.full_name === repo && run.head_sha === variables.oid && run.event === 'pull_request')?.head_branch;
+      return { value: { object: { associatedPullRequests: { nodes: branch ? pullRequestNodesOfBranch(inbox, repo, branch) : [] } } } };
     },
   },
 ];
@@ -323,13 +317,13 @@ const deleteRef: Operation = {
   name: 'DeleteRef',
   kind: 'mutation',
   path: ['deleteRef'],
-  repoOf: (inbox, variables) => findPullRequestByRef(inbox, variables.refId)?.thread.notification.repository.full_name ?? null,
+  repoOf: (inbox, variables) => findPullRequestByRef(inbox, variables.refId)?.repository.full_name ?? null,
   resolve: (inbox, variables, changed) => {
     const found = findPullRequestByRef(inbox, variables.refId);
     if (!found) {
       return notFound(['deleteRef'], `Could not resolve to a node with the global id of '${String(variables.refId)}'.`);
     }
-    found.pullRequest.headRef = null;
+    found.conversation.headRef = null;
     changed();
     return { value: { clientMutationId: null } };
   },
@@ -444,7 +438,7 @@ function branchPullRequestsAnswer(state: MockState, inbox: MockInbox, query: str
       data[alias] = null;
       errors.push({ ...missing.error, path: [alias] });
     } else {
-      data[alias] = { pullRequests: { nodes: pullRequestNodesOfRun(inbox, latestPullRequestRun(inbox, repo, String(variables[`b${index}`]))) } };
+      data[alias] = { pullRequests: { nodes: pullRequestNodesOfBranch(inbox, repo, String(variables[`b${index}`])) } };
     }
   }
   return { data, errors };

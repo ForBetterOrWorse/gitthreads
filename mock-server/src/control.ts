@@ -1,6 +1,12 @@
 import { http, HttpResponse, type RequestHandler } from 'msw';
 import {
+  addPullRequestRun,
+  buildCiThread,
+  CI_ONLY_BRANCH,
+  CI_PULL_REQUEST_BRANCH,
   ERROR_CASES_REPO,
+  nextNumberIn,
+  pullRequestsOf,
   setCheckStatus,
   showsCheckStatus,
   type MockAuthor,
@@ -21,7 +27,27 @@ import { expireAccessTokens } from './handlers/oauth';
 import { type AccountName, accountNames, defaultTickAccounts, isAccountName } from './accounts';
 import { type AccountData, accountDeviceOutcomes, deviceOutcomes, githubStatusStates, isDeviceOutcome, isGithubStatusState, isScenario, type MockState, nextUpdateTime } from './mock-state';
 
-export const tickKinds = ['new', 'new-pr', 'mention', 'team-mention', 'comment-without-mention', 'comment', 'approval', 'close-issue', 'label', 'push', 'own-push', 'team-review-request', 'checks', 'draft'] as const;
+export const tickKinds = [
+  'new',
+  'new-pr',
+  'mention',
+  'team-mention',
+  'comment-without-mention',
+  'comment',
+  'approval',
+  'close-issue',
+  'label',
+  'push',
+  'own-push',
+  'team-review-request',
+  'checks',
+  'draft',
+  'ci-failed',
+  'ci-succeeded',
+  'ci-passed',
+  'ci-merged',
+  'own-merge',
+] as const;
 
 export type TickKind = (typeof tickKinds)[number];
 
@@ -63,16 +89,6 @@ function nextThreadId(data: AccountData): string {
   return String(highest + 1);
 }
 
-function nextNumber(data: AccountData, repo: Repository): number {
-  let highest = 0;
-  for (const { conversation, notification } of data.inbox.threads) {
-    if (notification.repository.full_name === repo.full_name && 'number' in conversation) {
-      highest = Math.max(highest, conversation.number);
-    }
-  }
-  return highest + 1;
-}
-
 /** A repository for a new thread. The error-cases repository holds only its failing threads, so a tick never lands there. */
 function pickRepository(data: AccountData): Repository {
   const repos = data.inbox.repos.filter((repo) => repo.full_name !== ERROR_CASES_REPO);
@@ -95,6 +111,9 @@ function toFront(data: AccountData, thread: MockThread): void {
 }
 
 function bump(thread: MockThread, updatedAt: string): void {
+  if (thread.conversation.kind === 'pullRequest') {
+    thread.conversation.updatedAt = updatedAt;
+  }
   thread.notification = { ...thread.notification, unread: true, updated_at: updatedAt };
 }
 
@@ -124,7 +143,7 @@ function buildNotification(id: string, repo: Repository, reason: string, subject
 function addIssueThread(data: AccountData, reason: string, comment: string | null, updatedAt: string): MockThread {
   const id = nextThreadId(data);
   const repo = pickRepository(data);
-  const number = nextNumber(data, repo);
+  const number = nextNumberIn(data.inbox, repo.full_name);
   const title = `Update from mock tick ${number}`;
   const apiUrl = `https://api.github.com/repos/${repo.full_name}`;
   const subjectUrl = `${apiUrl}/issues/${number}`;
@@ -153,7 +172,7 @@ function addIssueThread(data: AccountData, reason: string, comment: string | nul
 function addPullRequestThread(data: AccountData, updatedAt: string): MockThread {
   const id = nextThreadId(data);
   const repo = pickRepository(data);
-  const number = nextNumber(data, repo);
+  const number = nextNumberIn(data.inbox, repo.full_name);
   const title = `feat: change from mock tick ${number}`;
   const subjectUrl = `https://api.github.com/repos/${repo.full_name}/pulls/${number}`;
   const headRefName = `feat/mock-tick-${number}`;
@@ -397,13 +416,87 @@ function draftTick(data: AccountData): MockThread {
   return target;
 }
 
+/** The workflow of the runs the CI ticks add. It differs from the seeded one, so a row can name two failed workflows. */
+const TICK_WORKFLOW = 'E2E';
+/** How long before its notification a tick's run finishes, inside the window the app matches in. */
+const RUN_LEAD_MS = 15_000;
+
+/** The signed-in user's pull request on a CI branch. A generated inbox too small to hold it has none. */
+function ciPullRequest(data: AccountData, branch: string) {
+  const { login } = data.inbox.user;
+  const found = pullRequestsOf(data.inbox).find(({ conversation }) => conversation.headRefName === branch && conversation.author.login === login);
+  if (!found) {
+    throw new TickError(`The inbox has no pull request on ${branch}`, 409);
+  }
+  return found;
+}
+
+/** Adds a run of the first CI pull request's newest commit and the CI notification it sends. */
+function ciRunTick(data: AccountData, outcome: 'succeeded' | 'failed', updatedAt: string): MockThread {
+  const { repository, conversation } = ciPullRequest(data, CI_PULL_REQUEST_BRANCH);
+  addPullRequestRun(data.inbox, createRandom(data.version), {
+    repository,
+    workflow: TICK_WORKFLOW,
+    branch: CI_PULL_REQUEST_BRANCH,
+    headSha: conversation.headRefOid,
+    conclusion: outcome === 'failed' ? 'failure' : 'success',
+    actor: data.inbox.user.login,
+    finishedMs: Date.parse(updatedAt) - RUN_LEAD_MS,
+  });
+  // The app drops a failure that passing checks disagree with. Checks that already fail keep their mix.
+  if (outcome === 'failed' && checkStatusOf(conversation) !== 'failing') {
+    setCheckStatus(conversation, 'failing');
+  }
+  const thread = buildCiThread(nextThreadId(data), repository, { workflow: TICK_WORKFLOW, outcome, branch: CI_PULL_REQUEST_BRANCH }, updatedAt);
+  data.inbox.threads.unshift(thread);
+  return thread;
+}
+
+/** Merges a pull request as the signed-in user. Its notification stays as it is. */
+function merge(data: AccountData, conversation: MockPullRequestConversation, mergedAt: string): void {
+  if (conversation.merged) {
+    throw new TickError(`The pull request on ${conversation.headRefName} is already merged`, 409);
+  }
+  const { login } = data.inbox.user;
+  const id = `EV_tick_${data.version}_merge_${conversation.number}`;
+  Object.assign(conversation, { state: 'MERGED', merged: true, isDraft: false, mergeConflicts: false, updatedAt: mergedAt });
+  conversation.timeline.push({ type: 'event', id, event: 'merged', actor: login, createdAt: mergedAt }, { type: 'event', id: `${id}_closed`, event: 'closed', actor: login, stateReason: 'COMPLETED', createdAt: mergedAt });
+}
+
+/** The ticks that change a pull request and no notification, so the listing and its `ETag` stay as they are. Each returns the id of a thread about that pull request. */
+const quietTicks = {
+  checks: (data) => checksTick(data).notification.id,
+  draft: (data) => draftTick(data).notification.id,
+  'ci-passed': (data) => {
+    const { conversation, thread } = ciPullRequest(data, CI_PULL_REQUEST_BRANCH);
+    setCheckStatus(conversation, 'passing');
+    return (thread as MockThread).notification.id;
+  },
+  'ci-merged': (data) => {
+    const { repository, conversation } = ciPullRequest(data, CI_ONLY_BRANCH);
+    merge(data, conversation, nextUpdateTime(data));
+    // The pull request has no notification, so its CI notification stands for it.
+    const ciThread = data.inbox.threads.find(({ notification }) => notification.repository.full_name === repository.full_name && notification.subject.title.endsWith(` for ${CI_ONLY_BRANCH} branch`));
+    return (ciThread as MockThread).notification.id;
+  },
+  'own-merge': (data) => {
+    const { conversation, thread } = ciPullRequest(data, CI_PULL_REQUEST_BRANCH);
+    const mergedAt = nextUpdateTime(data);
+    merge(data, conversation, mergedAt);
+    conversation.headRef = null;
+    conversation.timeline.push({ type: 'head-ref-deleted', id: `HD_tick_${data.version}_${conversation.number}`, actor: data.inbox.user.login, refName: conversation.headRefName, createdAt: mergedAt });
+    return (thread as MockThread).notification.id;
+  },
+} satisfies Partial<Record<TickKind, (data: AccountData) => string>>;
+
+function isQuietTick(kind: TickKind): kind is keyof typeof quietTicks {
+  return kind in quietTicks;
+}
+
 export function applyTick(state: MockState, account: AccountName, kind: TickKind): { threadId: string } {
   const data = state.accounts[account];
-  if (kind === 'checks') {
-    return { threadId: checksTick(data).notification.id };
-  }
-  if (kind === 'draft') {
-    return { threadId: draftTick(data).notification.id };
+  if (isQuietTick(kind)) {
+    return { threadId: quietTicks[kind](data) };
   }
   const updatedAt = nextUpdateTime(data);
   let thread: MockThread;
@@ -443,6 +536,12 @@ export function applyTick(state: MockState, account: AccountName, kind: TickKind
       break;
     case 'team-review-request':
       thread = teamReviewRequestTick(data, updatedAt);
+      break;
+    case 'ci-failed':
+      thread = ciRunTick(data, 'failed', updatedAt);
+      break;
+    case 'ci-succeeded':
+      thread = ciRunTick(data, 'succeeded', updatedAt);
       break;
   }
   state.touch(account);

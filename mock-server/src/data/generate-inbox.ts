@@ -535,6 +535,8 @@ export interface MockPullRequestConversation {
   headRef: MockHeadRef | null;
   headRepository: { nameWithOwner: string; viewerPermission: string; defaultBranchRef: { name: string } };
   timeline: MockTimelineItem[];
+  /** Unset until something changes the pull request apart from its notification: it is then the notification's `updated_at`. */
+  updatedAt?: string;
   checks?: MockPullRequestChecks | null;
   mergeConflicts?: boolean;
 }
@@ -650,6 +652,28 @@ export interface MockInbox {
   workflowRuns: MockWorkflowRun[];
   /** The jobs of those runs. */
   workflowJobs: MockWorkflowJob[];
+  /** Pull requests with no notification of their own, which the notifications listing leaves out. */
+  unlistedPullRequests: MockRepositoryPullRequest[];
+}
+
+export interface MockRepositoryPullRequest {
+  repository: Repository;
+  conversation: MockPullRequestConversation;
+}
+
+/** Every pull request of an inbox. `thread` is its notification, or null when it has none. */
+export function pullRequestsOf(inbox: MockInbox): (MockRepositoryPullRequest & { thread: MockThread | null })[] {
+  const listed = inbox.threads.flatMap((thread) => (thread.conversation.kind === 'pullRequest' ? [{ repository: thread.notification.repository, conversation: thread.conversation, thread }] : []));
+  return [...listed, ...inbox.unlistedPullRequests.map((pullRequest) => ({ ...pullRequest, thread: null }))];
+}
+
+/** The number for a new issue or pull request of a repository, above every one the inbox holds there. */
+export function nextNumberIn(inbox: Pick<MockInbox, 'threads' | 'unlistedPullRequests'>, repo: string): number {
+  const conversations = [
+    ...inbox.threads.filter(({ notification }) => notification.repository.full_name === repo).map(({ conversation }) => conversation),
+    ...inbox.unlistedPullRequests.filter(({ repository }) => repository.full_name === repo).map(({ conversation }) => conversation),
+  ];
+  return conversations.reduce((highest, conversation) => ('number' in conversation ? Math.max(highest, conversation.number) : highest), 0) + 1;
 }
 
 export interface GenerateInboxOptions {
@@ -1013,6 +1037,11 @@ const seededCi = {
 /** Branches whose runs a pull request starts, so the app lists their threads in Your PRs. */
 const PULL_REQUEST_CI_BRANCHES: ReadonlySet<string> = new Set([seededCi.one.branch]);
 
+/** The head branch of the signed-in user's pull request that the seeded failed run belongs to. */
+export const CI_PULL_REQUEST_BRANCH: string = seededCi.one.branch;
+/** The head branch of the signed-in user's pull request that has a failed run and no notification of its own. */
+export const CI_ONLY_BRANCH = 'feat/export-csv';
+
 /** One workflow and branch per seeded title form, keyed by `<outcome>#<attempt>`. */
 const seededCiForms: Record<string, { workflow: string; branch: string }> = {
   'succeeded#1': { workflow: 'Release', branch: 'release/2.0' },
@@ -1022,7 +1051,7 @@ const seededCiForms: Record<string, { workflow: string; branch: string }> = {
   'failed#2': { workflow: 'Integration', branch: 'fix/retry-upload' },
 };
 
-const workflowIds: Record<string, number> = { CI: 101, Lint: 102, Tests: 103, Build: 104, Release: 105, Deploy: 106, Nightly: 107, Docs: 108, Integration: 109 };
+const workflowIds: Record<string, number> = { CI: 101, Lint: 102, Tests: 103, Build: 104, Release: 105, Deploy: 106, Nightly: 107, Docs: 108, Integration: 109, E2E: 110, Package: 111 };
 
 const commitMessages = [
   'Fix the settings loader\n\nThe loader read the file before the migration finished.',
@@ -2691,8 +2720,9 @@ const WORKFLOW_RUN_ID_BASE = 32_000_000_000;
  * required check, successful and skipped ones, a running one, a third-party app, and a commit status. One pull request has no
  * checks at all. One unread open pull request is read after its last timeline item, so its checks are the only thing new. Of the
  * open pull requests whose row shows a status, one is still running and one has no checks. The rest pass. It draws from its own random stream, so every other part of the inbox stays the same for a seed.
+ * Returns the thread of the one with the mixed failure.
  */
-function addPullRequestChecks(r: Random, ctx: Context, threads: MockThread[]) {
+function addPullRequestChecks(r: Random, ctx: Context, threads: MockThread[]): MockThread | undefined {
   const pullRequests = threads.flatMap((thread) => (thread.conversation.kind === 'pullRequest' ? [{ thread, conversation: thread.conversation }] : []));
   const open = pullRequests.filter(({ conversation }) => conversation.state === 'OPEN');
   const ciRepo = ctx.ciThreads.find((ci) => ci.seeded && !ci.form && ci.outcome === 'one')?.repo.full_name;
@@ -2768,6 +2798,7 @@ function addPullRequestChecks(r: Random, ctx: Context, threads: MockThread[]) {
   if (noChecks) {
     setCheckStatus(noChecks.conversation, 'none');
   }
+  return failing?.thread;
 }
 
 /** Offsets the seed of the stream `buildWorkflowRuns` draws from, so it never repeats another stream. */
@@ -2787,6 +2818,67 @@ interface RunSpec {
 
 function loginId(login: string): number {
   return Array.from(login).reduce((hash, char) => (hash * 31 + char.charCodeAt(0)) % 9_000_000, 7) + 1_000_000;
+}
+
+const RUN_ID_BASE = 30_000_000_000;
+const JOB_ID_BASE = 31_000_000_000;
+
+interface RunFields extends Omit<RunSpec, 'repo' | 'finishedMs'> {
+  id: number;
+  runNumber: number;
+  headSha: string;
+  message: string;
+  createdMs: number;
+  finishedMs: number;
+}
+
+function buildRun(repo: Repository, { id, workflow, branch, headSha, message, runNumber, event, conclusion, attempt, actor, createdMs, finishedMs }: RunFields): MockWorkflowRun {
+  const user = buildSimpleUser(actor, loginId(actor), 'User');
+  return {
+    id,
+    name: workflow,
+    head_branch: branch,
+    head_sha: headSha,
+    head_commit: { id: headSha, message },
+    run_number: runNumber,
+    event,
+    status: 'completed',
+    conclusion,
+    run_attempt: attempt,
+    workflow_id: workflowIds[workflow],
+    html_url: `${repo.html_url}/actions/runs/${id}`,
+    created_at: toIso(createdMs),
+    run_started_at: toIso(createdMs),
+    updated_at: toIso(finishedMs),
+    actor: user,
+    triggering_actor: user,
+    repository: { id: repo.id, name: repo.name, full_name: repo.full_name, html_url: repo.html_url },
+  };
+}
+
+interface PullRequestRunSpec {
+  repository: Repository;
+  workflow: string;
+  branch: string;
+  headSha: string;
+  conclusion: 'success' | 'failure';
+  actor: string;
+  finishedMs: number;
+}
+
+/** Adds a run that a pull request started, with its jobs, numbered after the ones the inbox has. */
+export function addPullRequestRun(inbox: Pick<MockInbox, 'workflowRuns' | 'workflowJobs'>, r: Random, { repository, headSha, finishedMs, ...spec }: PullRequestRunSpec): void {
+  const id = inbox.workflowRuns.reduce((highest, run) => Math.max(highest, run.id), RUN_ID_BASE) + 1;
+  const runNumber = inbox.workflowRuns.reduce((highest, run) => (run.repository.full_name === repository.full_name && run.name === spec.workflow ? Math.max(highest, run.run_number) : highest), 0) + 1;
+  let jobId = inbox.workflowJobs.reduce((highest, job) => Math.max(highest, job.id), JOB_ID_BASE);
+  const run = buildRun(repository, { ...spec, id, runNumber, headSha, message: r.pick(commitMessages), event: 'pull_request', attempt: 1, createdMs: finishedMs - 2 * MINUTE_MS, finishedMs });
+  inbox.workflowRuns.push(run);
+  inbox.workflowJobs.push(
+    ...buildJobs(r, run, () => {
+      jobId += 1;
+      return jobId;
+    })
+  );
 }
 
 function buildJobs(r: Random, run: MockWorkflowRun, nextJobId: () => number): MockWorkflowJob[] {
@@ -2850,39 +2942,19 @@ function buildWorkflowRuns(r: Random, ctx: Context, threads: MockThread[]): { wo
   let jobCounter = 0;
   const nextJobId = () => {
     jobCounter += 1;
-    return 31_000_000_000 + jobCounter;
+    return JOB_ID_BASE + jobCounter;
   };
   const otherActor = otherUserLogins.find((name) => name !== ctx.login) ?? otherUserLogins[0];
 
-  const addRun = ({ repo, workflow, branch, conclusion, attempt, actor, event, finishedMs }: RunSpec) => {
+  const addRun = ({ repo, finishedMs, ...spec }: RunSpec) => {
     runCounter += 1;
-    const id = 30_000_000_000 + runCounter;
-    const numberKey = `${repo.full_name}/${workflow}`;
+    const id = RUN_ID_BASE + runCounter;
+    const numberKey = `${repo.full_name}/${spec.workflow}`;
     const runNumber = (runNumbers.get(numberKey) ?? r.int(40, 400)) + 1;
     runNumbers.set(numberKey, runNumber);
     const headSha = hex40(r);
     const createdMs = finishedMs - r.int(60, 300) * SECOND_MS;
-    const user = buildSimpleUser(actor, loginId(actor), 'User');
-    const run: MockWorkflowRun = {
-      id,
-      name: workflow,
-      head_branch: branch,
-      head_sha: headSha,
-      head_commit: { id: headSha, message: r.pick(commitMessages) },
-      run_number: runNumber,
-      event,
-      status: 'completed',
-      conclusion,
-      run_attempt: attempt,
-      workflow_id: workflowIds[workflow],
-      html_url: `${repo.html_url}/actions/runs/${id}`,
-      created_at: toIso(createdMs),
-      run_started_at: toIso(createdMs),
-      updated_at: toIso(finishedMs),
-      actor: user,
-      triggering_actor: user,
-      repository: { id: repo.id, name: repo.name, full_name: repo.full_name, html_url: repo.html_url },
-    };
+    const run = buildRun(repo, { ...spec, id, runNumber, headSha, message: r.pick(commitMessages), createdMs, finishedMs });
     workflowRuns.push(run);
     workflowJobs.push(...buildJobs(r, run, nextJobId));
   };
@@ -3385,6 +3457,92 @@ function addBotActivity(ctx: Context, threads: MockThread[]) {
   threads.sort(compareThreads);
 }
 
+/** A CI notification, which names its run's workflow and branch only in its title. */
+export function buildCiThread(id: string, repository: Repository, { workflow, outcome, branch }: { workflow: string; outcome: 'succeeded' | 'failed'; branch: string }, updatedAt: string): MockThread {
+  const title = `${workflow} workflow run ${outcome} for ${branch} branch`;
+  const url = `https://api.github.com/notifications/threads/${id}`;
+  return {
+    notification: { id, repository, subject: { title, url: null, latest_comment_url: null, type: 'CheckSuite' }, reason: 'ci_activity', unread: true, updated_at: updatedAt, last_read_at: null, url, subscription_url: `${url}/subscription` },
+    conversation: { kind: 'none', title },
+    latestCommentBody: null,
+  };
+}
+
+/** Puts a pull request on the branch and commit of its run. */
+function moveToRunBranch(conversation: MockPullRequestConversation, headRefName: string, headRefOid: string) {
+  conversation.headRefName = headRefName;
+  conversation.headRefOid = headRefOid;
+  if (conversation.headRef) {
+    conversation.headRef.name = headRefName;
+    conversation.headRef.target.oid = headRefOid;
+  }
+  for (const item of conversation.timeline) {
+    if (item.type === 'force-pushed') {
+      item.refName = headRefName;
+    }
+  }
+  markHeadCommit(conversation);
+}
+
+const CI_ONLY_SEED = 812_345_671;
+const CI_ONLY_THREAD_ID = '1960000000';
+const CI_ONLY_NOTIFIED_MS = BASE_TIME_MS - 3 * HOUR_MS;
+
+/**
+ * Sets up the two pull requests of the signed-in user that CI notifications belong to. The seeded failed run's one is `failing`,
+ * which moves to that run's branch and commit. The other is added here, with a failed run, its CI notification, and no
+ * notification of its own. It draws nothing from the seeded streams, so every earlier thread keeps its ids and values.
+ */
+function addCiPullRequests(ctx: Context, inbox: Pick<MockInbox, 'threads' | 'workflowRuns' | 'workflowJobs'>, failing: MockThread | undefined): MockRepositoryPullRequest[] {
+  const { threads, workflowRuns } = inbox;
+  // A small inbox may have no seeded run, or no pull request of the user's beside it.
+  if (failing?.conversation.kind === 'pullRequest' && failing.conversation.author.login === ctx.login) {
+    const { full_name } = failing.notification.repository;
+    const run = workflowRuns.find(
+      (candidate) => candidate.repository.full_name === full_name && candidate.name === seededCi.one.workflow && candidate.head_branch === CI_PULL_REQUEST_BRANCH && candidate.conclusion === 'failure' && candidate.triggering_actor?.login === ctx.login
+    );
+    if (run) {
+      moveToRunBranch(failing.conversation, CI_PULL_REQUEST_BRANCH, run.head_sha);
+    }
+  }
+
+  const repository = ctx.repos.find((repo) => repo.owner.login === ctx.login && !repo.private);
+  if (!repository) {
+    throw new Error('The signed-in user has no public repository');
+  }
+  const r = createRandom(CI_ONLY_SEED);
+  const number = nextNumberIn({ threads, unlistedPullRequests: [] }, repository.full_name);
+  const title = 'feat: export the list as CSV';
+  const headRefOid = hex40(r);
+  const htmlUrl = `${repository.html_url}/pull/${number}`;
+  const author = selfAuthor(ctx);
+  const committedAt = toIso(CI_ONLY_NOTIFIED_MS - 30 * MINUTE_MS);
+  const conversation: MockPullRequestConversation = {
+    kind: 'pullRequest',
+    title,
+    number,
+    state: 'OPEN',
+    isDraft: false,
+    merged: false,
+    htmlUrl,
+    ...pullRequestPost(r, null),
+    author,
+    createdAt: toIso(CI_ONLY_NOTIFIED_MS - 2 * HOUR_MS),
+    updatedAt: committedAt,
+    headRefName: CI_ONLY_BRANCH,
+    headRefOid,
+    headRef: { id: 'REF_ci_only', name: CI_ONLY_BRANCH, target: { oid: headRefOid }, refUpdateRule: null, rules: [] },
+    headRepository: { nameWithOwner: repository.full_name, viewerPermission: 'WRITE', defaultBranchRef: { name: 'main' } },
+    timeline: [{ type: 'commit', id: 'PRC_ci_only', abbreviatedOid: headRefOid.slice(0, 7), htmlUrl: `${htmlUrl}/commits/${headRefOid}`, headline: title, author, authorName: author.login, createdAt: committedAt }],
+  };
+  setCheckStatus(conversation, 'failing');
+  const workflow = 'Package';
+  addPullRequestRun(inbox, r, { repository, workflow, branch: CI_ONLY_BRANCH, headSha: headRefOid, conclusion: 'failure', actor: ctx.login, finishedMs: CI_ONLY_NOTIFIED_MS - 20 * SECOND_MS });
+  threads.push(buildCiThread(CI_ONLY_THREAD_ID, repository, { workflow, outcome: 'failed', branch: CI_ONLY_BRANCH }, toIso(CI_ONLY_NOTIFIED_MS)));
+  threads.sort(compareThreads);
+  return [{ repository, conversation }];
+}
+
 export function generateInbox({ seed = 1, threadCount = 200, login, userId, teams = ['mock-org/frontend', 'mock-org/backend', 'mock-org/platform'], errorCases: withErrorCases = false }: GenerateInboxOptions): MockInbox {
   const r = createRandom(seed);
   const repos = buildRepositories(r, login);
@@ -3404,12 +3562,14 @@ export function generateInbox({ seed = 1, threadCount = 200, login, userId, team
   addBlockingAndHousekeepingEvents(createRandom(seed + BLOCKING_SEED_OFFSET), threads);
   addDeploymentAndPinEvents(createRandom(seed + DEPLOYMENT_SEED_OFFSET), threads);
   addLabelBursts(createRandom(seed + LABEL_BURST_SEED_OFFSET), threads);
-  addPullRequestChecks(createRandom(seed + PULL_REQUEST_CHECKS_SEED_OFFSET), ctx, threads);
+  const failing = addPullRequestChecks(createRandom(seed + PULL_REQUEST_CHECKS_SEED_OFFSET), ctx, threads);
 
   const { workflowRuns, workflowJobs } = buildWorkflowRuns(createRandom(seed + WORKFLOW_RUN_SEED_OFFSET), ctx, threads);
+  let unlistedPullRequests: MockRepositoryPullRequest[] = [];
   // An empty inbox stays empty.
   if (threadCount > 0) {
     addBotActivity(ctx, threads);
+    unlistedPullRequests = addCiPullRequests(ctx, { threads, workflowRuns, workflowJobs }, failing);
   }
 
   // Added last: the seeded passes walk `threads` and `ctx.repos` and draw as they go, so a case placed earlier would change the
@@ -3431,5 +3591,6 @@ export function generateInbox({ seed = 1, threadCount = 200, login, userId, team
     threads,
     workflowRuns,
     workflowJobs,
+    unlistedPullRequests,
   };
 }
