@@ -14,7 +14,7 @@ use crate::db::threads::{self, CheckWrite, CheckedActivity, CheckedState};
 use crate::db::update_events::{self, NewUpdateEvent};
 use crate::diagnostics::event::{CheckKind, CheckStop, FailureKind};
 use crate::diagnostics::{DiagEvent, record};
-use crate::dto::{SubjectType, UpdateKind};
+use crate::dto::{AttentionCategory, SubjectType, UpdateKind};
 use crate::github::GitHubClient;
 use crate::github::graphql::{
     ActivityItem, ActivityKind, ActivityRead, StateFacts, find_discussion_number,
@@ -498,6 +498,30 @@ fn store_state(
     threads::store_state(conn, &thread.id, &state, &thread.updated_at)
 }
 
+/// What the thread asks of the user, read or not, leaving out what the user cleared.
+fn asked_of_user(
+    conn: &Connection,
+    ctx: &SyncContext,
+    thread: &ThreadRef,
+    facts: &ActivityFacts,
+) -> rusqlite::Result<auto_done::Asked> {
+    let cleared = attention_events::cleared_ids(conn, &thread.id)?;
+    let mut asked = auto_done::Asked::default();
+    for event in &facts.events {
+        if cleared.contains(event.id()) {
+            continue;
+        }
+        match classify::categorize(event, &ctx.mentions) {
+            Some(AttentionCategory::Mention) => asked.mention = true,
+            Some(AttentionCategory::ReviewRequested | AttentionCategory::Assign) => {
+                asked.personal_request = true;
+            }
+            _ => {}
+        }
+    }
+    Ok(asked)
+}
+
 fn mark_checked(
     db: &ClosableDb,
     stopped: &AtomicBool,
@@ -521,8 +545,10 @@ fn activity_item(thread: &ThreadRef, number: i64) -> ActivityItem<'_> {
     }
 }
 
-/// The full-check reads of `piece`, whose items are `items` in the same order.
+/// The full-check reads of `piece`, whose items are `items` in the same order. A check for the
+/// rules reads events from before the anchor too, because a mention the user read still counts.
 fn activity_reads<'a>(
+    check: Check,
     piece: &'a [(ThreadRef, i64)],
     items: &[ActivityItem<'a>],
 ) -> Vec<ActivityRead<'a>> {
@@ -531,7 +557,10 @@ fn activity_reads<'a>(
         .zip(items)
         .map(|((thread, _), item)| ActivityRead {
             item: *item,
-            anchor: thread.anchor.as_deref(),
+            anchor: match check {
+                Check::Rules => None,
+                Check::Full | Check::State => thread.anchor.as_deref(),
+            },
         })
         .collect()
 }
@@ -543,12 +572,14 @@ enum Check {
     Full,
     /// `StateBatch`: authorship and state.
     State,
+    /// `ActivityBatch` for a thread a state check just read and an Auto-done rule may cover.
+    Rules,
 }
 
 impl Check {
     fn chunk_size(self) -> usize {
         match self {
-            Self::Full => QUERY_CHUNK,
+            Self::Full | Self::Rules => QUERY_CHUNK,
             Self::State => STATE_CHUNK,
         }
     }
@@ -569,6 +600,8 @@ struct Drain<'a> {
     failures: &'a mut CheckFailures,
     deadline: Instant,
     sent_any: bool,
+    /// Threads the round's state checks found that an Auto-done rule may cover.
+    for_rules: Vec<(ThreadRef, i64)>,
     /// `graphql_remaining()` after the run's first response.
     first_remaining: Option<i64>,
     changed: bool,
@@ -676,6 +709,12 @@ impl Drain<'_> {
                 checked += chunk.len();
             }
         }
+        // Counted with their state checks.
+        for chunk in std::mem::take(&mut self.for_rules).chunks(Check::Rules.chunk_size()) {
+            if self.must_end()? || !self.check_chunk(Check::Rules, chunk).await? {
+                return Ok(None);
+            }
+        }
         Ok(Some(checked))
     }
 
@@ -703,7 +742,7 @@ impl Drain<'_> {
             }
             first = false;
             match self.send(check, piece).await {
-                Ok(outcomes) => self.store_outcomes(piece, outcomes)?,
+                Ok(outcomes) => self.store_outcomes(check, piece, outcomes)?,
                 Err(error) if splits_request(&error) => {
                     if piece.len() > 1 {
                         pending.extend(piece.chunks(split_size(piece.len())).rev());
@@ -717,7 +756,7 @@ impl Drain<'_> {
                 }
                 Err(error) if is_thread_scoped(&error) => {
                     let outcomes = piece.iter().map(|_| Err(error.clone())).collect();
-                    self.store_outcomes(piece, outcomes)?;
+                    self.store_outcomes(check, piece, outcomes)?;
                 }
                 Err(error) => return Err(CheckError::Request(error)),
             }
@@ -735,9 +774,9 @@ impl Drain<'_> {
             .map(|(thread, number)| activity_item(thread, *number))
             .collect();
         let sent = match check {
-            Check::Full => self
+            Check::Full | Check::Rules => self
                 .client
-                .activity_batch(self.token, &activity_reads(piece, &items))
+                .activity_batch(self.token, &activity_reads(check, piece, &items))
                 .await
                 .map(|outcomes| {
                     outcomes
@@ -762,30 +801,35 @@ impl Drain<'_> {
 
     fn store_outcomes(
         &mut self,
+        check: Check,
         piece: &[(ThreadRef, i64)],
         outcomes: Vec<Result<Found, RequestError>>,
     ) -> Result<(), CheckError> {
         let (db, stopped, ctx) = (self.db, self.stopped, self.ctx);
         let failures = &mut self.failures;
-        let (changed, tally) = with_db(db, stopped, |conn| {
+        let (changed, tally, for_rules) = with_db(db, stopped, |conn| {
             let tx = conn.transaction()?;
             let rules = auto_done::AutoDoneRules::load(&tx)?;
             let mut changed = false;
             let mut tally = CheckTally::default();
-            for ((thread, _), outcome) in piece.iter().zip(outcomes) {
+            let mut for_rules = Vec::new();
+            for ((thread, number), outcome) in piece.iter().zip(outcomes) {
                 changed |= match outcome {
                     Ok(Found::Full(facts)) => {
                         failures.forget(&thread.id, &thread.updated_at);
                         let stored = store_facts(&tx, ctx, thread, &facts)?;
-                        tally.add(stored.tally);
+                        // A check for the rules has its state check's tally.
+                        if !matches!(check, Check::Rules) {
+                            tally.add(stored.tally);
+                        }
                         // Runs after the events are stored, so a mention found by this
                         // check keeps the thread in the inbox.
                         let queued = !rules.is_empty()
-                            && auto_done::apply(
+                            && auto_done::apply_after_full_check(
                                 &tx,
                                 &thread.id,
                                 &rules,
-                                auto_done::Trigger::Sync,
+                                asked_of_user(&tx, ctx, thread, &facts)?,
                                 Timestamp::now(),
                             )?;
                         stored.changed || queued
@@ -794,6 +838,12 @@ impl Drain<'_> {
                         failures.forget(&thread.id, &thread.updated_at);
                         let write = store_state(&tx, thread, &facts)?;
                         tally.add(CheckTally::state(write));
+                        if !rules.is_empty() && auto_done::may_mark_done(&tx, &thread.id, &rules)? {
+                            // Stays queued until its full check, so a run that ends first tries
+                            // again on the next tick.
+                            threads::requeue(&tx, &thread.id)?;
+                            for_rules.push((thread.clone(), *number));
+                        }
                         write.changed
                     }
                     Err(error) => {
@@ -805,17 +855,19 @@ impl Drain<'_> {
                 };
             }
             tx.commit()?;
-            Ok((changed, tally))
+            Ok((changed, tally, for_rules))
         })?;
         self.changed |= changed;
         self.tally.add(tally);
+        self.for_rules.extend(for_rules);
         Ok(())
     }
 }
 
 /// Drains the check queue in rounds of `ROUND_LIMIT` threads, one request at a time. A thread that
 /// can hold a new attention event goes in `ActivityBatch` requests of up to `QUERY_CHUNK` threads;
-/// any other goes in `StateBatch` requests of up to `STATE_CHUNK`. The run ends when the queue is
+/// any other goes in `StateBatch` requests of up to `STATE_CHUNK`, and then in an `ActivityBatch` too
+/// when an Auto-done rule may cover it. The run ends when the queue is
 /// empty, the app is stopping, the GraphQL budget falls below `MIN_BUDGET`, the run has spent
 /// `RUN_POINT_CEILING` points, or `deadline` has passed. The deadline is not checked before the
 /// run's first request. `Offline`, `RateLimited`, and `Unauthorized` end the run; a failure tied to
@@ -841,6 +893,7 @@ pub async fn run_checks(
         failures,
         deadline,
         sent_any: false,
+        for_rules: Vec::new(),
         first_remaining: None,
         changed: false,
         tally: CheckTally::default(),
@@ -874,10 +927,11 @@ mod tests {
     use super::*;
     use crate::classify::{ActivityEvent, HeadCommit, ReviewState};
     use crate::db::action_queue::{self, Origin, Wanted};
+    use crate::db::auto_done_filters;
     use crate::db::test_support::{
         OTHER_ISSUE_CLOSED, YOUR_ISSUE_CLOSED, YOUR_PR_MERGED, add_auto_done_rule, temp_db,
     };
-    use crate::dto::{AuthorAssociation, CloseReason, SubjectState};
+    use crate::dto::{AuthorAssociation, CanonicalAutoDoneFilter, CloseReason, SubjectState};
     use crate::github::test_support::{
         AliasAnswer, BatchResponder, batch_numbers, head_ref_json, mock_client,
         protected_head_ref_json, set_head_branch,
@@ -1825,6 +1879,17 @@ mod tests {
                 None,
             ),
             (
+                "a mention from before the last read, then a new comment",
+                &revived,
+                YOUR_ISSUE_CLOSED,
+                closed_issue(json!([
+                    comment("ping @mockuser", "2026-11-11T00:00:00Z"),
+                    comment("thanks", "2026-11-15T00:00:00Z")
+                ])),
+                false,
+                None,
+            ),
+            (
                 "reopened issue",
                 &issue_row,
                 YOUR_ISSUE_CLOSED,
@@ -2121,6 +2186,31 @@ mod tests {
                 Some(expected),
                 "state check: {typename}"
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn should_decide_a_label_rule_by_the_labels_the_same_check_read() {
+        let row = Row::issue("1", "2026-11-16T06:00:00Z");
+        for (stored, read, queued) in [("bug", "stale", true), ("stale", "bug", false)] {
+            let mut issue = subject("Issue", false, "OPEN", Value::Null, json!([]));
+            issue["labels"] = json!({"nodes": [{"name": read}]});
+            let (_run, db) =
+                run_one_prepared(&row, "ActivityBatch", issue_response(issue, 4000), |conn| {
+                    conn.execute("UPDATE thread SET labels = json_array(?1)", params![stored])
+                        .unwrap();
+                    let document = serde_json::from_value(json!({"match": "all", "conditions": [
+                        {"field": "author", "op": "any", "values": [{"group": "people"}]},
+                        {"field": "type", "op": "any", "values": ["issue"]},
+                        {"field": "label", "op": "any", "values": ["stale"]},
+                    ]}))
+                    .unwrap();
+                    let filter = CanonicalAutoDoneFilter::new(document).unwrap();
+                    let enabled_at = "2026-11-10T00:00:00Z".parse().unwrap();
+                    auto_done_filters::add(conn, &filter, enabled_at).unwrap();
+                })
+                .await;
+            assert_eq!(queued_done(&db, "1"), queued, "{stored} became {read}");
         }
     }
 
@@ -3133,6 +3223,171 @@ mod tests {
         assert!(run.error.is_none());
         assert_eq!(operations(&server).await, ["ActivityBatch"]);
         assert_eq!(attention(&db, "1").as_deref(), Some("mention"));
+    }
+
+    #[tokio::test]
+    async fn should_apply_rules_to_a_read_thread_after_a_full_check_of_only_a_possible_match() {
+        use crate::dto::AutoDoneFilterGroup::People;
+        use crate::dto::AutoDoneFilterStatus::{New, Open};
+        use crate::dto::AutoDoneFilterType::Issue;
+
+        const BEFORE_UPDATE: &str = "2026-10-01T00:00:00Z";
+        const AFTER_UPDATE: &str = "2026-11-17T00:00:00Z";
+        // Both older than READ_AT, so the user has read them.
+        let mention = || json!([comment("hey @mockuser", "2026-11-12T00:00:00Z")]);
+        let assigned = json!([{"__typename": "AssignedEvent", "id": "AE_1",
+            "createdAt": "2026-11-12T00:00:00Z",
+            "assignee": {"__typename": "User", "login": "mockuser"}}]);
+        let reply = json!([comment("thanks", "2026-11-12T00:00:00Z")]);
+        let cases = [
+            (
+                "closed",
+                YOUR_ISSUE_CLOSED,
+                BEFORE_UPDATE,
+                json!([]),
+                false,
+                true,
+                true,
+            ),
+            (
+                "no activity since the rule",
+                YOUR_ISSUE_CLOSED,
+                AFTER_UPDATE,
+                json!([]),
+                false,
+                false,
+                false,
+            ),
+            (
+                "no rule matches",
+                OTHER_ISSUE_CLOSED,
+                BEFORE_UPDATE,
+                json!([]),
+                false,
+                false,
+                false,
+            ),
+            (
+                "a mention the user read",
+                YOUR_ISSUE_CLOSED,
+                BEFORE_UPDATE,
+                mention(),
+                false,
+                true,
+                false,
+            ),
+            (
+                "a mention the user cleared",
+                YOUR_ISSUE_CLOSED,
+                BEFORE_UPDATE,
+                mention(),
+                true,
+                true,
+                true,
+            ),
+            (
+                "open",
+                (People, Issue, Open),
+                BEFORE_UPDATE,
+                json!([]),
+                false,
+                true,
+                true,
+            ),
+            (
+                "open and assigned to the user",
+                (People, Issue, Open),
+                BEFORE_UPDATE,
+                assigned,
+                false,
+                true,
+                false,
+            ),
+            (
+                "newly opened",
+                (People, Issue, New),
+                BEFORE_UPDATE,
+                json!([]),
+                false,
+                true,
+                true,
+            ),
+            (
+                "newly opened with a reply",
+                (People, Issue, New),
+                BEFORE_UPDATE,
+                reply,
+                false,
+                true,
+                false,
+            ),
+        ];
+        for (name, rule, enabled_at, events, cleared, full, done) in cases {
+            let state = if rule.2 == Open || rule.2 == New {
+                "OPEN"
+            } else {
+                "CLOSED"
+            };
+            // Someone else opened the open one, so the rule for others' closed issues never matches.
+            let own = state == "CLOSED";
+            let server = MockServer::start().await;
+            state_mock(move |_| {
+                state_answer(state_subject("Issue", own, state, Value::Null, false))
+            })
+            .mount(&server)
+            .await;
+            let issue = subject("Issue", own, state, Value::Null, events);
+            mount_operation(&server, "ActivityBatch", issue_response(issue, 4000)).await;
+            let (_dir, conn) = temp_db();
+            insert_read_issues(&conn, 1);
+            add_auto_done_rule(&conn, rule, enabled_at.parse().unwrap());
+            if cleared {
+                let event = NewAttentionEvent {
+                    event_id: "IC_2026-11-12T00:00:00Z".to_owned(),
+                    category: AttentionCategory::Mention,
+                    created_at: "2026-11-12T00:00:00Z".to_owned(),
+                    fragment: None,
+                    teams: Vec::new(),
+                };
+                attention_events::insert_new(&conn, "t01", &[event]).unwrap();
+                attention_events::clear(&conn, "t01", None).unwrap();
+            }
+            let db = shared_db(conn);
+
+            let run = run_with(&server, &db).await;
+
+            assert!(run.error.is_none(), "{name}");
+            let sent: &[&str] = if full {
+                &["StateBatch", "ActivityBatch"]
+            } else {
+                &["StateBatch"]
+            };
+            assert_eq!(operations(&server).await, sent, "{name}");
+            assert_eq!(queued_done(&db, "t01"), done, "{name}");
+            assert_eq!(
+                queued_count(lock_db(&db).as_ref().unwrap()).unwrap(),
+                0,
+                "{name}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn should_keep_a_read_thread_queued_when_the_full_check_for_a_rule_fails() {
+        let server = MockServer::start().await;
+        state_mock(|_| state_answer(state_subject("Issue", true, "CLOSED", Value::Null, false)))
+            .mount(&server)
+            .await;
+        mount_operation(&server, "ActivityBatch", ResponseTemplate::new(502)).await;
+        let (_dir, conn) = temp_db();
+        insert_read_issues(&conn, 1);
+        add_auto_done_rule(&conn, YOUR_ISSUE_CLOSED, OPENED_AT.parse().unwrap());
+        let db = shared_db(conn);
+
+        run_with(&server, &db).await;
+
+        assert!(!queued_done(&db, "t01"));
+        assert_eq!(queued_count(lock_db(&db).as_ref().unwrap()).unwrap(), 1);
     }
 
     #[tokio::test]

@@ -307,6 +307,43 @@ pub fn apply(
     let Some(row) = live_row(conn, thread_id)? else {
         return Ok(false);
     };
+    queue_row(conn, &row, rules, trigger, now)
+}
+
+/// What a full check found the thread asks of the user, whether or not the user has read it. The
+/// store holds only what came after the user last read the thread, so a request read on GitHub first
+/// is only here.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Asked {
+    /// A personal mention that is not cleared.
+    pub mention: bool,
+    /// A personal review request or assignment that is not cleared.
+    pub personal_request: bool,
+}
+
+/// `apply` after a full check of the thread, which also holds the row back for what it `asked`.
+pub fn apply_after_full_check(
+    conn: &Connection,
+    thread_id: &str,
+    rules: &AutoDoneRules,
+    asked: Asked,
+    now: Timestamp,
+) -> rusqlite::Result<bool> {
+    let Some(mut row) = live_row(conn, thread_id)? else {
+        return Ok(false);
+    };
+    row.facts.has_uncleared_mention |= asked.mention;
+    row.facts.has_uncleared_personal_request |= asked.personal_request;
+    queue_row(conn, &row, rules, Trigger::Sync, now)
+}
+
+fn queue_row(
+    conn: &Connection,
+    row: &LiveRow,
+    rules: &AutoDoneRules,
+    trigger: Trigger,
+    now: Timestamp,
+) -> rusqlite::Result<bool> {
     if !should_mark_done(&row.facts, rules, trigger) {
         return Ok(false);
     }
@@ -314,6 +351,23 @@ pub fn apply(
         action_queue::set_wanted(conn, id, Wanted::Done, Origin::AutoDone, now)?;
     }
     Ok(true)
+}
+
+/// Whether a rule could mark the thread's row Done, going by what a state check stored. Only a full
+/// check can tell when the thread was opened, whether a person replied, and what it asks of the
+/// user, so an unknown opening counts as recent here.
+pub fn may_mark_done(
+    conn: &Connection,
+    thread_id: &str,
+    rules: &AutoDoneRules,
+) -> rusqlite::Result<bool> {
+    let Some(mut row) = live_row(conn, thread_id)? else {
+        return Ok(false);
+    };
+    if row.facts.opened_at.is_none() {
+        row.facts.opened_at = Some(row.facts.updated_at.clone());
+    }
+    Ok(should_mark_done(&row.facts, rules, Trigger::Sync))
 }
 
 /// How many inbox rows the conditions match now, whatever their activity and whatever would keep
@@ -1295,6 +1349,71 @@ mod tests {
             !matches(&both, &labeled(&["bug"])),
             "every condition must hold"
         );
+
+        let docs = |op: &str| json!({"field": "label", "op": op, "values": ["docs"]});
+        let either_author = json!({"field": "author", "op": "any",
+                                   "values": [{"group": "people"}, {"bot": "renovate"}]});
+        let either_place = json!({"field": "repository", "op": "any",
+                                  "values": [{"repo": "x/y"}, {"owner": "acme"}]});
+        let combined: Vec<(&str, Value, AutoDoneFacts, bool)> = vec![
+            (
+                "two labels, both there",
+                json!([label("any"), docs("any")]),
+                labeled(&["bug", "docs"]),
+                true,
+            ),
+            (
+                "two labels, one there",
+                json!([label("any"), docs("any")]),
+                labeled(&["bug"]),
+                false,
+            ),
+            (
+                "a label without another, only the first there",
+                json!([label("any"), docs("none")]),
+                labeled(&["bug"]),
+                true,
+            ),
+            (
+                "a label without another, both there",
+                json!([label("any"), docs("none")]),
+                labeled(&["bug", "docs"]),
+                false,
+            ),
+            (
+                "people or a bot, a person",
+                json!([either_author]),
+                by("hubot"),
+                true,
+            ),
+            (
+                "people or a bot, that bot",
+                json!([either_author]),
+                bot("renovate"),
+                true,
+            ),
+            (
+                "people or a bot, another bot",
+                json!([either_author]),
+                bot("dependabot"),
+                false,
+            ),
+            (
+                "a repo or an owner, the owner",
+                json!([either_place]),
+                in_repo(),
+                true,
+            ),
+            (
+                "a repo or an owner, neither",
+                json!([either_place]),
+                pr(Open),
+                false,
+            ),
+        ];
+        for (name, all, facts, expected) in combined {
+            assert_eq!(matches(&conditions(all), &facts), expected, "{name}");
+        }
     }
 
     #[test]

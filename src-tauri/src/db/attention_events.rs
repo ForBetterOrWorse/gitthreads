@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::str::FromStr;
 
 use rusqlite::{Connection, OptionalExtension, params, types::Type};
@@ -117,6 +117,13 @@ pub fn clear(
         params![thread_id, category.map(AttentionCategory::as_str)],
     )?;
     Ok(())
+}
+
+/// The ids of the thread's events the user cleared.
+pub fn cleared_ids(conn: &Connection, thread_id: &str) -> rusqlite::Result<HashSet<String>> {
+    conn.prepare_cached("SELECT event_id FROM attention_event WHERE thread_id = ?1 AND cleared")?
+        .query_map(params![thread_id], |row| row.get(0))?
+        .collect()
 }
 
 /// Sets `read` on the listed events of one category of a thread. Events of the thread that are not

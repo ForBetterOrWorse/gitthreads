@@ -196,7 +196,7 @@ A notification says nothing about mentions, review requests, or the state of the
 
 ### Auto-done
 
-`sync/auto_done.rs` decides from stored facts, and queues Done through the same action queue as a manual Done. It decides for a whole row. It runs in the same transaction as the write that stored the facts: a full activity check, a check status run or CI lookup that learns of a merge or close, and a branch check that finds a branch gone. It also runs after the user's own Delete branch. A state check never triggers it, because that thread has no new activity.
+`sync/auto_done.rs` decides from stored facts, and queues Done through the same action queue as a manual Done. It decides for a whole row. It runs in the same transaction as the write that stored the facts: a full activity check, a check status run or CI lookup that learns of a merge or close, and a branch check that finds a branch gone. It also runs after the user's own Delete branch. Read status never decides. A thread that gets only a state check gets a full check too when a rule may cover it, because only a full check reads mentions, requests, and replies (`docs/adr/2026-12-25-rules-on-read-threads.md`).
 
 The branch check exists because GitHub sends no notification when a branch is deleted. It also answers, for Delete merged branches, whether each of the user's merged pull requests still has its branch. `github/head_branch.rs` holds the one rule for whether a branch can be deleted, and every check, the conversation, and Delete branch use it.
 
