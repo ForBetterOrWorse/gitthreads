@@ -1,7 +1,8 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactElement } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { usePreferencesStore } from '../store/preferences-store';
 import { installTauriMocks } from '../test/tauri-mocks';
 import { ExternalButton, ExternalLinkButton, OpenOnGithubButton } from './external-button';
 import { setAnnouncer } from './live-region/announce';
@@ -9,6 +10,7 @@ import { setAnnouncer } from './live-region/announce';
 const URL = 'https://github.com/acme/frontend/pull/1';
 
 describe('controls that open a page', () => {
+  beforeEach(() => usePreferencesStore.setState({ singleKeyShortcuts: false }));
   afterEach(() => setAnnouncer(null));
 
   it.each<[string, ReactElement, string]>([

@@ -10,6 +10,7 @@ import type { ConversationItem } from '../../ipc/bindings/ConversationItem';
 import type { SyncStatus } from '../../ipc/bindings/SyncStatus';
 import type { Thread } from '../../ipc/bindings/Thread';
 import { useInboxStore } from '../../store/inbox-store';
+import { usePreferencesStore } from '../../store/preferences-store';
 import { useSessionStore } from '../../store/session-store';
 import { useSyncStore } from '../../store/sync-store';
 import { useViewStore } from '../../store/view-store';
@@ -44,6 +45,7 @@ function open(threads: Thread[], id: string | null = threads[0]?.id ?? null) {
 
 describe('ConversationPane', () => {
   beforeEach(() => {
+    usePreferencesStore.setState({ singleKeyShortcuts: false });
     useInboxStore.setState({ threads: [], incoming: null, pending: new Map() });
     useViewStore.setState({ nav: { kind: 'bookmarked' }, scope: 'view', query: '', openId: null, selection: new Set(), failure: null, dividerSince: null });
     useSyncStore.setState({ syncStatus: idle, rateLimitResumeAt: null });

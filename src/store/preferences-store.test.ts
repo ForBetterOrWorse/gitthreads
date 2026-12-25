@@ -1,7 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-const KEY = 'gitthreads:single-key-shortcuts';
-
 async function loadStore() {
   vi.resetModules();
   return (await import('./preferences-store')).usePreferencesStore;
@@ -13,19 +11,20 @@ describe('usePreferencesStore', () => {
     localStorage.clear();
   });
 
-  it('should persist the choice across a reload and remove the key when turned off', async () => {
+  it('should turn keyboard shortcuts on until the user turns them off, and keep that choice across a reload', async () => {
     const first = await loadStore();
-    first.getState().setSingleKeyShortcuts(true);
-    expect(localStorage.getItem(KEY)).toBe('true');
+    expect(first.getState().singleKeyShortcuts).toBe(true);
+    first.getState().setSingleKeyShortcuts(false);
 
     const second = await loadStore();
-    expect(second.getState().singleKeyShortcuts).toBe(true);
+    expect(second.getState().singleKeyShortcuts).toBe(false);
+    second.getState().setSingleKeyShortcuts(true);
 
-    second.getState().setSingleKeyShortcuts(false);
-    expect(localStorage.getItem(KEY)).toBeNull();
+    const third = await loadStore();
+    expect(third.getState().singleKeyShortcuts).toBe(true);
   });
 
-  it('should fall back to off and keep working when localStorage throws', async () => {
+  it('should fall back to on and keep working when localStorage throws', async () => {
     vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
       throw new Error('blocked');
     });
@@ -33,11 +32,11 @@ describe('usePreferencesStore', () => {
       throw new Error('blocked');
     });
     const store = await loadStore();
-    expect(store.getState().singleKeyShortcuts).toBe(false);
-
-    store.getState().setSingleKeyShortcuts(true);
-
     expect(store.getState().singleKeyShortcuts).toBe(true);
+
+    store.getState().setSingleKeyShortcuts(false);
+
+    expect(store.getState().singleKeyShortcuts).toBe(false);
   });
 
   describe('colorMode', () => {
