@@ -2,8 +2,7 @@ pub mod account;
 pub mod action_queue;
 pub mod alert_rules;
 pub mod attention_events;
-pub mod auto_done_bots;
-pub mod auto_done_rules;
+pub mod auto_done_filters;
 pub mod conversations;
 pub mod news;
 pub mod permissions;
@@ -190,8 +189,70 @@ pub fn user_version(conn: &Connection) -> rusqlite::Result<i32> {
 pub(crate) mod test_support {
     use std::path::Path;
 
+    use jiff::Timestamp;
     use rusqlite::Connection;
     use tempfile::TempDir;
+
+    use crate::db::auto_done_filters;
+    use crate::dto::{
+        AutoDoneFilterAnyOp, AutoDoneFilterAuthor, AutoDoneFilterAuthorValue,
+        AutoDoneFilterCondition, AutoDoneFilterConditions, AutoDoneFilterGroup,
+        AutoDoneFilterMatch, AutoDoneFilterStatus, AutoDoneFilterType, CanonicalAutoDoneFilter,
+    };
+
+    /// An Auto-done rule for one author group, subject type, and status.
+    pub type SimpleRule = (
+        AutoDoneFilterGroup,
+        AutoDoneFilterType,
+        AutoDoneFilterStatus,
+    );
+
+    pub const YOUR_PR_MERGED: SimpleRule = (
+        AutoDoneFilterGroup::You,
+        AutoDoneFilterType::PullRequest,
+        AutoDoneFilterStatus::Merged,
+    );
+    pub const YOUR_PR_CLOSED: SimpleRule = (
+        AutoDoneFilterGroup::You,
+        AutoDoneFilterType::PullRequest,
+        AutoDoneFilterStatus::Closed,
+    );
+    pub const YOUR_ISSUE_CLOSED: SimpleRule = (
+        AutoDoneFilterGroup::You,
+        AutoDoneFilterType::Issue,
+        AutoDoneFilterStatus::Closed,
+    );
+    pub const OTHER_ISSUE_CLOSED: SimpleRule = (
+        AutoDoneFilterGroup::People,
+        AutoDoneFilterType::Issue,
+        AutoDoneFilterStatus::Closed,
+    );
+
+    /// Adds the rule, On and active since `now`.
+    pub fn add_auto_done_rule(
+        conn: &Connection,
+        (group, subject_type, status): SimpleRule,
+        now: Timestamp,
+    ) {
+        let filter = CanonicalAutoDoneFilter::new(AutoDoneFilterConditions {
+            matching: AutoDoneFilterMatch::All,
+            conditions: vec![
+                AutoDoneFilterCondition::Author(AutoDoneFilterAuthor::Any {
+                    values: vec![AutoDoneFilterAuthorValue::Group(group)],
+                }),
+                AutoDoneFilterCondition::Type {
+                    op: AutoDoneFilterAnyOp::Any,
+                    values: vec![subject_type],
+                },
+                AutoDoneFilterCondition::Status {
+                    op: AutoDoneFilterAnyOp::Any,
+                    values: vec![status],
+                },
+            ],
+        })
+        .unwrap();
+        auto_done_filters::add(conn, &filter, now).unwrap();
+    }
 
     pub fn temp_db() -> (TempDir, Connection) {
         let dir = tempfile::tempdir().unwrap();
@@ -224,6 +285,7 @@ mod tests {
     use super::*;
     use crate::db::test_support::{temp_db, write_newer_database};
     use crate::diagnostics::test_log::lines_on_this_thread;
+    use crate::dto::CanonicalAutoDoneFilter;
 
     #[test]
     fn should_log_the_database_size_in_whole_megabytes() {
@@ -630,6 +692,127 @@ mod tests {
         assert_eq!(
             listed,
             [("t1".to_owned(), "2026-11-01T00:00:00Z".to_owned())]
+        );
+    }
+
+    /// Migrates a schema 14 database holding `switches` and returns each Auto-done rule's
+    /// conditions, whether it is On, and since when, oldest first.
+    fn migrate_auto_done_switches(switches: &str) -> Vec<(String, bool, String)> {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v14.sqlite3");
+        {
+            let conn = Connection::open(&path).unwrap();
+            for sql in &MIGRATIONS[..14] {
+                conn.execute_batch(sql).unwrap();
+            }
+            conn.execute_batch(switches).unwrap();
+            conn.pragma_update(None, "user_version", 14).unwrap();
+        }
+
+        let conn = open(&path).unwrap();
+
+        conn.prepare(
+            "SELECT conditions, enabled, active_since FROM auto_done_filter ORDER BY active_since",
+        )
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap()
+    }
+
+    /// The JSON of a converted rule.
+    fn converted(author: &str, subject_type: &str, status: &str) -> String {
+        format!(
+            r#"{{"match":"all","conditions":[{author},{{"field":"type","op":"any","values":["{subject_type}"]}},{{"field":"status","op":"any","values":["{status}"]}}]}}"#
+        )
+    }
+
+    #[test]
+    fn should_turn_each_on_auto_done_switch_into_an_equal_rule() {
+        let rules = migrate_auto_done_switches(
+            "INSERT INTO auto_done_rule (rule, enabled_at) VALUES
+                ('your-pr-merged', '2026-01-01T00:00:00Z'),
+                ('your-pr-closed', '2026-01-02T00:00:00Z'),
+                ('your-issue-closed', '2026-01-03T00:00:00Z'),
+                ('other-pr-opened', '2026-01-04T00:00:00Z'),
+                ('other-pr-merged', '2026-01-05T00:00:00Z'),
+                ('other-pr-closed', '2026-01-06T00:00:00Z'),
+                ('other-issue-opened', '2026-01-07T00:00:00Z'),
+                ('other-issue-closed', '2026-01-08T00:00:00Z'),
+                ('bot-pr-opened', '2026-01-09T00:00:00Z'),
+                ('bot-pr-merged', '2026-01-10T00:00:00Z'),
+                ('bot-pr-closed', '2026-01-11T00:00:00Z'),
+                ('bot-issue-opened', '2026-01-12T00:00:00Z'),
+                ('bot-issue-closed', '2026-01-13T00:00:00Z');
+             INSERT INTO auto_done_bot (login, added_at) VALUES
+                ('renovate', '2026-01-01T00:00:00Z'),
+                ('dependabot', '2026-01-02T00:00:00Z');
+             INSERT INTO auto_done_bot_rule (login, rule, enabled_at) VALUES
+                ('renovate', 'bot-pr-merged', '2026-01-14T00:00:00Z'),
+                ('renovate', 'bot-issue-opened', '2026-01-15T00:00:00Z'),
+                ('dependabot', 'bot-pr-closed', '2026-01-16T00:00:00Z');",
+        );
+
+        let you = r#"{"field":"author","op":"any","values":[{"group":"you"}]}"#;
+        let people = r#"{"field":"author","op":"any","values":[{"group":"people"}]}"#;
+        let bots = concat!(
+            r#"{"field":"author","op":"any","values":[{"group":"bots"}]},"#,
+            r#"{"field":"author","op":"none","values":[{"bot":"dependabot"},{"bot":"renovate"}]}"#,
+        );
+        let renovate = r#"{"field":"author","op":"any","values":[{"bot":"renovate"}]}"#;
+        let dependabot = r#"{"field":"author","op":"any","values":[{"bot":"dependabot"}]}"#;
+        let expected: Vec<(String, bool, String)> = [
+            (you, "pull-request", "merged"),
+            (you, "pull-request", "closed"),
+            (you, "issue", "closed"),
+            (people, "pull-request", "new"),
+            (people, "pull-request", "merged"),
+            (people, "pull-request", "closed"),
+            (people, "issue", "new"),
+            (people, "issue", "closed"),
+            (bots, "pull-request", "new"),
+            (bots, "pull-request", "merged"),
+            (bots, "pull-request", "closed"),
+            (bots, "issue", "new"),
+            (bots, "issue", "closed"),
+            (renovate, "pull-request", "merged"),
+            (renovate, "issue", "new"),
+            (dependabot, "pull-request", "closed"),
+        ]
+        .into_iter()
+        .zip(1..)
+        .map(|((author, subject_type, status), day)| {
+            (
+                converted(author, subject_type, status),
+                true,
+                format!("2026-01-{day:02}T00:00:00Z"),
+            )
+        })
+        .collect();
+        assert_eq!(rules, expected);
+        for (conditions, ..) in rules {
+            let document = serde_json::from_str(&conditions).unwrap();
+            let canonical = CanonicalAutoDoneFilter::new(document).unwrap();
+            assert_eq!(canonical.to_json(), conditions);
+        }
+    }
+
+    #[test]
+    fn should_leave_no_bot_out_of_the_bots_rule_when_no_bot_is_listed() {
+        let rules = migrate_auto_done_switches(
+            "INSERT INTO auto_done_rule (rule, enabled_at)
+             VALUES ('bot-pr-merged', '2026-01-01T00:00:00Z');",
+        );
+
+        let bots = r#"{"field":"author","op":"any","values":[{"group":"bots"}]}"#;
+        assert_eq!(
+            rules,
+            [(
+                converted(bots, "pull-request", "merged"),
+                true,
+                "2026-01-01T00:00:00Z".to_owned()
+            )]
         );
     }
 

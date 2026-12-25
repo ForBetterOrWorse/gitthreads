@@ -1663,11 +1663,10 @@ mod tests {
     use crate::alerts::AlertKind;
     use crate::auth::credentials::{Credential, CredentialStore, FileStore};
     use crate::db;
-    use crate::db::auto_done_rules;
-    use crate::db::test_support::fill_activity;
-    use crate::dto::{
-        Account, AlertScope, AttentionCategory, AuthMethod, AutoDoneRule, ThreadCheckStatus,
+    use crate::db::test_support::{
+        SimpleRule, YOUR_PR_CLOSED, YOUR_PR_MERGED, add_auto_done_rule, fill_activity,
     };
+    use crate::dto::{Account, AlertScope, AttentionCategory, AuthMethod, ThreadCheckStatus};
     use crate::github::test_support::mock_config;
     use crate::github::test_support::{
         AliasAnswer, BatchResponder, batch_numbers, head_ref_json, mock_client, set_head_branch,
@@ -4493,13 +4492,11 @@ mod tests {
             )
             .unwrap();
             if rule_on {
-                auto_done_rules::set(
+                add_auto_done_rule(
                     conn,
-                    AutoDoneRule::YourPrMerged,
-                    true,
+                    YOUR_PR_MERGED,
                     BRANCH_ENABLED_AT.parse::<Timestamp>().unwrap(),
-                )
-                .unwrap();
+                );
             }
         }
         harness.put_poll_state(&PollState {
@@ -4576,7 +4573,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn should_send_no_branch_request_while_the_switch_is_off() {
+    async fn should_send_no_branch_request_with_no_rule() {
         let server = start_server().await;
         let harness = Harness::new(&server.uri());
         arrange_merged_pull_request(&server, &harness, false).await;
@@ -4604,10 +4601,10 @@ mod tests {
         assert!(woke(&harness.shared.action_wake).await);
     }
 
-    fn turn_switch_on(harness: &Harness, rule: AutoDoneRule) {
+    fn turn_rule_on(harness: &Harness, rule: SimpleRule) {
         let db = lock_db(&harness.shared.db);
         let enabled_at = BRANCH_ENABLED_AT.parse::<Timestamp>().unwrap();
-        auto_done_rules::set(db.as_ref().unwrap(), rule, true, enabled_at).unwrap();
+        add_auto_done_rule(db.as_ref().unwrap(), rule, enabled_at);
     }
 
     fn queued_done(harness: &Harness) -> Vec<String> {
@@ -4653,7 +4650,7 @@ mod tests {
                 "UPDATE thread SET subject_state = 'merged', head_branch_exists = 1
                  WHERE id = 't2'",
             );
-            turn_switch_on(&harness, AutoDoneRule::YourPrMerged);
+            turn_rule_on(&harness, YOUR_PR_MERGED);
             {
                 let db = lock_db(&harness.shared.db);
                 let conn = db.as_ref().unwrap();
@@ -4730,12 +4727,12 @@ mod tests {
 
     #[tokio::test]
     async fn should_mark_a_row_of_runs_done_when_a_sync_learns_its_pull_request_ended() {
-        // (the state GitHub answers, the switch On, learned by the lookup of a new run)
+        // (the state GitHub answers, the rule On, learned by the lookup of a new run)
         let cases = [
-            ("CLOSED", AutoDoneRule::YourPrClosed, false),
-            ("CLOSED", AutoDoneRule::YourPrClosed, true),
+            ("CLOSED", YOUR_PR_CLOSED, false),
+            ("CLOSED", YOUR_PR_CLOSED, true),
             // The run finishes after the merge, with the window hidden.
-            ("MERGED", AutoDoneRule::YourPrMerged, true),
+            ("MERGED", YOUR_PR_MERGED, true),
         ];
         for (state, rule, by_lookup) in cases {
             let server = start_server().await;
@@ -4752,7 +4749,7 @@ mod tests {
                 harness.execute("DELETE FROM thread WHERE id = 't1'");
                 mount_status(&server, state, "FAILURE").await;
             }
-            turn_switch_on(&harness, rule);
+            turn_rule_on(&harness, rule);
             mount_branch_answer(&server, Value::Null).await;
             let mut syncer = harness.syncer();
             syncer.last_branch_check = Some(Instant::now());
@@ -4822,13 +4819,11 @@ mod tests {
                 .unwrap();
                 alert_rules::set(conn, AlertScope::Group, alert_rules::YOUR_PRS, true).unwrap();
                 if rule_on {
-                    auto_done_rules::set(
+                    add_auto_done_rule(
                         conn,
-                        AutoDoneRule::YourPrMerged,
-                        true,
+                        YOUR_PR_MERGED,
                         ENABLED_AT.parse::<Timestamp>().unwrap(),
-                    )
-                    .unwrap();
+                    );
                 }
             }
             harness.put_poll_state(&PollState {

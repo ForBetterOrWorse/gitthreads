@@ -773,6 +773,15 @@ pub fn requeue_all(conn: &Connection) -> rusqlite::Result<usize> {
     conn.execute("UPDATE thread SET checked_for = NULL WHERE is_done = 0", [])
 }
 
+/// Puts one thread back in the activity-check queue.
+pub fn requeue(conn: &Connection, id: &str) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE thread SET checked_for = NULL WHERE id = ?1",
+        params![id],
+    )?;
+    Ok(())
+}
+
 /// Puts the live threads that get a full activity check back in the activity-check queue: those
 /// never read, or updated after their anchor (`needs_events`). Team handles only change how events
 /// after the anchor are classified, so every other thread keeps its result. CI links never depend
@@ -919,6 +928,17 @@ fn member_ids_sql(filtered: bool) -> String {
         )
     };
     format!("SELECT t.id FROM ({keys}) k CROSS JOIN thread t ON {ROW_KEY_SQL} = k.row_key")
+}
+
+/// The id of one stored notification in each row that `list_for_ui` may list.
+pub fn one_id_per_row(conn: &Connection) -> rusqlite::Result<Vec<String>> {
+    conn.prepare(&format!(
+        "SELECT MIN(t.id) FROM ({members}) m CROSS JOIN thread t ON t.id = m.id
+         GROUP BY {ROW_KEY_SQL}",
+        members = member_ids_sql(false),
+    ))?
+    .query_map([], |row| row.get(0))?
+    .collect()
 }
 
 fn list_threads(conn: &Connection, ids: Option<&[String]>) -> rusqlite::Result<Vec<Thread>> {

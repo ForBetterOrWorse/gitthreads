@@ -22,7 +22,7 @@ GitThreads reads the same notification threads as GitHub's web inbox. The GitHub
 | Mark as unread                        | Changes the thread on GitHub.                                                                                          | Changes the thread in GitThreads only. GitHub's API has no call for it.                                                   |
 | Done on a thread                      | Removes it from the inbox until new activity brings it back.                                                           | Marks it Done on GitHub too. Only a real update brings it back. A bookmarked thread stays in Bookmarked.                  |
 | Done on a Need attention item         | No such item.                                                                                                          | Clears the item in GitThreads only.                                                                                       |
-| Closed and merged threads             | Stay until the user marks them Done.                                                                                   | Auto-done can mark them Done, by switches that start Off.                                                                 |
+| Closed and merged threads             | Stay until the user marks them Done.                                                                                   | Auto-done marks them Done when they match a rule the user built. A rule can cover open threads too.                       |
 | Housekeeping updates, such as a label | Mark the thread unread and move it up.                                                                                 | Stay quiet (see "Read, unread, and Done").                                                                                |
 | Keeping a thread                      | Save, stored with the GitHub account.                                                                                  | Bookmark, stored on the user's computer. The app does not read or change GitHub's Saved.                                  |
 | Alerts                                | Web, email, and GitHub Mobile, decided by watch and subscription settings.                                             | Desktop alerts, with a switch per list, category, owner, and repository.                                                  |
@@ -262,45 +262,56 @@ The app learns Done from GitHub's listing of done threads, not from a thread mis
 
 ## Auto-done
 
-A closed issue the user opened, or a pull request the user only follows, shouldn't take attention just because it closed. In Settings, Auto-done, the user turns on switches, and the app marks a matching thread Done on GitHub when it closes or merges, or, for an opened switch, when it is new. Every switch starts Off.
+A closed issue the user opened, or a dependency bump from a bot, shouldn't take attention when it asks nothing of the user. In Settings, Auto-done, the user builds rules, and the app marks a matching issue or pull request Done on GitHub. A new install has no rules.
 
-The switches are grouped by who opened the thread: the user, other people, or bots. Each group has a switch per outcome. A bot's thread matches only bot switches, so the user can clear dependency bumps without clearing other people's work. There is no group for "pull requests I took part in", because GitHub's `reason` keeps only one reason by priority, so taking part and watching can't be told apart.
+A rule is a set of conditions on the author, label, repository, type, and status. A thread matches when it meets every condition, and one matching rule that is On is enough to mark it Done. Values inside one condition are alternatives, so a rule covers "and", and a second value or a second rule covers "or". There is no choice between all and any, because that covers what a user is likely to build. The saved format leaves room for it (`docs/adr/2026-12-25-auto-done-rule-format.md`).
 
-- **It acts on the whole row.** It judges the pull request's own notification while that is in the inbox, else the newest run, and marks every notification of the row Done. A row made only of runs never matches an opened switch.
-- **It marks Done and doesn't unsubscribe,** so a reopened issue stays visible (`docs/adr/2026-12-10-auto-done-by-redone.md`).
-- **A personal mention the user hasn't cleared blocks every switch.** Team mentions don't, and neither does a bookmark.
-- **Only new activity counts, and turning a switch On sweeps nothing.** A sweep would spend a burst of requests and take threads out of the list the user didn't expect to lose. The user can clear older closed threads with the Filter menu and a bulk Done. An import turns its switches On at import time for the same reason.
-- **The user's own merged pull request waits for its branch.** A merged pull request whose branch still exists is unfinished work, and Your PRs is where Delete branch lives. The other groups have no such wait, because the user rarely owns those branches.
-- **The user's own Delete branch counts as new activity.** GitHub doesn't update a pull request when its branch is deleted, and pressing the button shows the user is finished with it. For a branch deleted elsewhere, the app asks GitHub on a timer. It doesn't use `git ls-remote`, because it keeps no clones, a private repository would need the token handed to a git process, and it costs a call per repository.
+- **It acts on the whole row.** It judges the pull request's own notification while that is in the inbox, else the newest run, and marks every notification of the row Done.
+- **It marks Done and doesn't unsubscribe,** so a thread that is reopened comes back unless a rule covers it again (`docs/adr/2026-12-10-auto-done-by-redone.md`).
+- **Only new activity counts, and turning a rule On sweeps nothing.** A sweep would spend a burst of requests and take threads out of the list the user didn't expect to lose. The user can clear older threads with the Filter menu and a bulk Done. Changing a rule's conditions starts it afresh for the same reason, and so does an import that adds a rule or turns one On.
+- **The user's own Delete branch counts as new activity** on a merged or closed pull request. GitHub doesn't update a pull request when its branch is deleted, and pressing the button shows the user is finished with it. For a branch deleted elsewhere, the app asks GitHub on a timer. It doesn't use `git ls-remote`, because it keeps no clones, a private repository would need the token handed to a git process, and it costs a call per repository.
+- **With no rules, the page suggests a few that one press adds.** They are for a user new to the feature, so each is simple enough to add without opening the form: finished pull requests from one kind of author. Closed issues aren't suggested, because a user may follow an issue to learn how it ended. The page picks the suggestions when it opens, so a rule the user just deleted isn't offered straight back.
 
-### Opened switches
+### Conditions
 
-An opened switch marks a new thread Done as soon as the app checks it, so the user never sees it. It exists for threads that are noise until someone acts, such as a dependency bump from a bot. It covers only threads opened after it was turned on. The user's own threads have no opened switches, because GitHub never notifies the user about a thread they opened.
+- **Every rule names its types and its authors.** The user can always see what a rule covers, and that their own threads are in it only when they chose You. A default that skipped the user's own threads without saying so would surprise them.
+- **Something must narrow the rule.** A label or repository to include does, and so does choosing only some types or statuses. Excluding a label or repository doesn't, because such a rule matches nearly everything.
+- **Every thread's author is exactly one of You, Other people, or Any bot.** The user can also name a person or a bot, or exclude one. Excluding authors only takes away from the authors a rule includes, because on its own it would match the user's own threads.
+- **The user can add a bot GitHub doesn't confirm,** because a private bot owned by an organization can be invisible to the user's token (`docs/error-handling.md`, "Auto-done rules").
+- **There is no "pull requests I took part in",** because GitHub's `reason` keeps only one reason by priority, so taking part and watching can't be told apart.
+- **Open, draft, merged, and closed don't overlap,** as in the Filter menu. Newly opened overlaps open and draft, because a draft is still a new thread the user chose not to see. A closed draft has none of these statuses, so only a rule with no status condition marks it Done.
+- **Unknown labels match no label condition,** not even one that excludes a label, so the app never hides a thread on missing data.
 
-- **Opened hides only the opening.** Once a person comments or reviews, the thread lists as usual. Hiding all activity would mute whole conversations.
+### Newly opened
+
+A rule for newly opened threads marks one Done as soon as the app checks it, so the user never sees it. It exists for threads that are noise until someone acts. It covers only threads opened after the rule was turned on. Otherwise a push to an old pull request with no replies would hide it.
+
+- **It hides only the opening.** Once a person comments or reviews, the thread lists as usual. A rule with any other status, or none, marks the thread Done again after each update, which is how the user mutes a kind of thread without unsubscribing.
 - **Bot comments don't bring a thread back.** A coverage or CI bot often comments on a new Dependabot pull request within a minute, before the app's first check of it.
-- **Drafts count as opened,** because a draft is still a new thread the user chose not to see. The merged and closed switches skip drafts.
-- **Personal review requests and assignments keep the thread, and team ones don't.** Code owners are usually teams, so otherwise every Dependabot pull request in a repository the user's team owns would stay listed.
 
-### A bot's own switches
+### What keeps a matching thread
 
-The user can add a bot by name and give it its own switches, which fully replace the default bot switches for that bot's threads.
-
-- **A new bot starts as a copy of the defaults, turn-on times included,** so adding a bot changes nothing until the user flips one of its switches. A fresh time would stop its switches from matching threads the defaults already covered.
-- **Removing a bot returns its threads to the defaults.**
-- **The user can add a name GitHub doesn't confirm,** because a private bot owned by an organization can be invisible to the user's token (`docs/error-handling.md`, "Adding a bot to Auto-done").
+- **A personal mention that Need attention lists keeps any thread.** Team mentions don't, and neither does a bookmark.
+- **On an open thread, a personal mention, review request, or assignment keeps it even when the user has read it,** because it may still wait for them. Clearing it in the app lets the thread go. Team requests don't count: code owners are usually teams, so otherwise every Dependabot pull request in a repository the user's team owns would stay listed.
+- **On a merged or closed thread, only a mention that Need attention lists counts.** The work is finished, and the user can see why the thread stays and clear it (`docs/adr/2026-12-25-rules-on-read-threads.md`).
+- **The user's own merged pull request waits for its branch.** A merged pull request whose branch still exists is unfinished work, and Your PRs is where Delete branch lives. Other authors' pull requests have no such wait, because the user rarely owns those branches.
 
 ### Known gaps
 
-- GitHub's email and mobile notifications still fire for later comments on a thread the app marked Done.
+- GitHub's email and mobile notifications still fire for a thread the app marked Done.
 - The thread shows on github.com until the app's next poll sends Done.
-- A mention the activity check misses (see "Need attention") doesn't block it, and the thread is marked Done anyway.
+- A thread that keeps matching costs one Done request per real update, so a rule that covers busy open threads sends many.
+- A mention the activity check misses (see "Need attention") doesn't keep the thread, and it is marked Done anyway.
+- A mention the user reads on github.com doesn't keep the thread once it is merged or closed, so a user who meant to reply later gets no reminder.
+- An open thread kept only for a request the user read on github.com has no item in Need attention to clear, so it stays until the user marks it Done.
+- On an open, unread thread, the app reads back only to the last read. A request the user read on github.com before that can be missed, and a rule then marks the thread Done.
+- A label added after the thread was listed applies when GitHub updates the thread for it. Until then the thread shows and can alert. Removing a label brings a Done thread back only on its next real update.
+- A row made only of CI notifications has no labels and no opening time, so a label condition or the newly opened status never matches it. Its new activity is the run's own time, so a rule turned On after the last run doesn't match a later close.
+- A new CI run on an open pull request that a rule marked Done can bring the row back until the pull request's next full check.
 - A listed thread that closes stays in the list until its next check runs, which can wait on the request budget.
-- On a row made only of CI notifications, new activity means the run's own time, so a switch turned On after the last run doesn't match a later close.
 - While the window is hidden, a run that finishes after the user's own merge doesn't mark Done a row whose own notification still says open. That happens once the window shows.
 - A branch deleted on github.com takes until the next branch check to take its pull request out of Your PRs.
-- A user's merged pull request from before the switch was turned On stays in Your PRs after its branch is deleted on github.com, until new activity.
-- A thread hidden by an opened switch costs one Done request each time its opener pushes again, because the next check finds no person's reply and marks it Done again.
+- A user's merged pull request from before the rule was turned On stays in Your PRs after its branch is deleted on github.com, until new activity.
 
 ## New notifications and posts
 
@@ -410,7 +421,7 @@ Import merges a backup into the local data and deletes nothing:
 - A bookmark in either place stays a bookmark, and an event read or cleared in either place stays that way.
 - For a thread's read state, Mark as unread, Done, and unsubscribe, the side with newer activity wins, and the local data wins a tie.
 - The backup's alert settings, sidebar choices, theme, and shortcuts setting replace the local ones. Read project changes comes back On only while the current sign-in has the scope.
-- The backup's group Auto-done switches replace the local ones. Its bots are added, and Import never removes a bot or turns a bot's own switch Off. A switch that Import turns On counts activity from the import time.
+- An Auto-done rule the user doesn't have is added. For a rule with equal conditions, the backup's On or Off state wins. A rule that Import adds or turns On counts activity from the import time. The On switches of an older backup become rules.
 
 ## Diagnostic log
 

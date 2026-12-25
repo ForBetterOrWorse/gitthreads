@@ -112,7 +112,7 @@ After a change to a Rust type that the UI receives, run `pnpm gen:types`. It reg
 | `ci-passed`      | Ubuntu                                                            | Passes when every job above passed or was skipped. On a pull request other than the release PR, a macOS leg that was cancelled also passes. The ruleset requires this one check, because the `test-rust` legs vary by pull request |
 
 - **`test-rust` runs only where it can catch something.** Each change gets the Rust checks once before it ships, so CI spends no runners checking the same code twice:
-  - A pull request that changes a file that can affect these checks runs every leg. Those files are `src-tauri/`, `.cargo/`, `src/ipc/bindings/`, `ci.yml`, `pnpm-lock.yaml` (the web build's tools ship a separate binary per system), and two that Rust tests load: `src/test/ui-rules-fixture.json` and `docs/diagnostic-log.md`. A Rust test that starts reading another file outside `src-tauri/` needs it added to `paths` in `ci.yml`.
+  - A pull request that changes a file that can affect these checks runs every leg. Those files are `src-tauri/`, `.cargo/`, `src/ipc/bindings/`, `ci.yml`, `pnpm-lock.yaml` (the web build's tools ship a separate binary per system), and the ones that Rust tests load: `src/test/ui-rules-fixture.json`, `src/test/auto-done-rules-fixture.json`, and `docs/diagnostic-log.md`. A Rust test that starts reading another file outside `src-tauri/` needs it added to `paths` in `ci.yml`.
   - Any other pull request skips `test-rust`.
   - The release PR reruns after every merge and covers everything merged since the last release.
   - Both skip a leg that already passed on the same code. Each pass is recorded as a workflow artifact named after the system and a hash of those files. Two pull requests that each passed alone make new code once both are merged, so the release PR runs every leg on the combination. A record expires after 30 days, which only costs another run.
@@ -177,13 +177,13 @@ Each account's database holds only that account's rows. Sign-out closes the data
 
 ### Reset the mock database
 
-Do this when a change makes cached data stale, such as a new field in a cached conversation. Quit the app first, then move the mock accounts folder and the mock pointer file from the data folder (see "Local data") to the trash, so they can be restored. The parentheses keep the `cd` inside the command, so the terminal stays in the folder you ran it from:
+Do this when a change makes cached data stale, such as a new field in a cached conversation. Quit the app first, then move the mock accounts folder and the mock pointer file from the data folder (see "Local data") to the trash, so they can be restored. The commands skip whichever of the two is missing. The parentheses keep the `cd` inside the command, so the terminal stays in the folder you ran it from:
 
 ```bash
 # macOS
-(cd "$HOME/Library/Application Support/com.forbetterorworse.gitthreads" && trash -v accounts-mock active-account-mock)
+(cd "$HOME/Library/Application Support/com.forbetterorworse.gitthreads" && for item in accounts-mock active-account-mock; do if [ -e "$item" ]; then trash -v "$item"; fi; done)
 # Linux (GNOME and most other desktops)
-(cd "$HOME/.local/share/com.forbetterorworse.gitthreads" && gio trash accounts-mock active-account-mock)
+(cd "$HOME/.local/share/com.forbetterorworse.gitthreads" && gio trash --force accounts-mock active-account-mock)
 ```
 
 On Windows, in PowerShell, this sends both to the Recycle Bin:
@@ -191,8 +191,8 @@ On Windows, in PowerShell, this sends both to the Recycle Bin:
 ```powershell
 Add-Type -AssemblyName Microsoft.VisualBasic
 $data = "$env:APPDATA\com.forbetterorworse.gitthreads"
-[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory("$data\accounts-mock", 'OnlyErrorDialogs', 'SendToRecycleBin')
-[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile("$data\active-account-mock", 'OnlyErrorDialogs', 'SendToRecycleBin')
+if (Test-Path "$data\accounts-mock") { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory("$data\accounts-mock", 'OnlyErrorDialogs', 'SendToRecycleBin') }
+if (Test-Path "$data\active-account-mock") { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile("$data\active-account-mock", 'OnlyErrorDialogs', 'SendToRecycleBin') }
 ```
 
 Start `pnpm dev:mock` again. With no pointer file, the app opens at the sign-in screen. Sign in with `ghp_mainuser`, `ghp_otheruser`, or `ghp_emptyuser` to create that account's folder and sync its mock inbox. The reset deletes every mock account's data. Leave `accounts` and `active-account` alone unless you mean to reset the real accounts' inboxes.
@@ -218,11 +218,15 @@ GITTHREADS_UPDATE_SNAPSHOT=1 cargo test --manifest-path src-tauri/Cargo.toml sho
 
 ### Regenerate the UI rules fixture
 
-Two rules run in both languages, because the window applies them to the threads it shows (which can lag the database while changes are held) and Rust applies them to the database: which list holds a thread (`homeOf` and `alerts::home_of`), and the unread item count (`buildNavTree` and the app icon badge's `unread_item_count`). The Rust test `should_match_the_ui_rules_fixture` writes a set of threads with Rust's answers to `src/test/ui-rules-fixture.json`, and the UI tests of `homeOf` and `buildNavTree` check their answers against it. The Rust test fails when the file is out of date, for example after a field is added to `Thread`. Regenerate it from the repository root, run `pnpm test`, and fix whichever side disagrees:
+Two rules about threads run in both languages, because the window applies them to the threads it shows (which can lag the database while changes are held) and Rust applies them to the database: which list holds a thread (`homeOf` and `alerts::home_of`), and the unread item count (`buildNavTree` and the app icon badge's `unread_item_count`). The Rust test `should_match_the_ui_rules_fixture` writes a set of threads with Rust's answers to `src/test/ui-rules-fixture.json`, and the UI tests of `homeOf` and `buildNavTree` check their answers against it. The Rust test fails when the file is out of date, for example after a field is added to `Thread`. Regenerate it from the repository root, run `pnpm test`, and fix whichever side disagrees:
 
 ```bash
 GITTHREADS_UPDATE_UI_RULES_FIXTURE=1 cargo test --manifest-path src-tauri/Cargo.toml should_match_the_ui_rules_fixture
 ```
+
+### The Auto-done rules fixture
+
+`src/test/auto-done-rules-fixture.json` lists complete and incomplete Auto-done rules, because the rule form and the Rust core both decide which rules can be saved. Edit it by hand when the requirements change. The Rust test `should_agree_with_the_form_on_which_auto_done_rules_are_complete` and the tests in `src/components/settings/auto-done-draft.test.ts` read it.
 
 ### Diagnostic log
 

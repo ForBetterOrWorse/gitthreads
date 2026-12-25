@@ -40,9 +40,7 @@ export type NewUpdatesRefusal = { rowKey: string; holdId: number; message: strin
 /** The Desktop alerts and Sidebar settings pages, one per part of the inbox sidebar. Inbox has none, because it always shows and has no alert of its own. */
 export type AlertPage = 'bookmarked' | 'priority' | 'viewer' | 'organizations' | 'people';
 
-export type AutoDonePage = 'you' | 'people' | 'bots';
-
-export type SettingsSection = 'general' | 'data' | 'permissions' | 'about' | 'replace-token' | `auto-done-${AutoDonePage}` | `alerts-${AlertPage}` | `sidebar-${AlertPage}`;
+export type SettingsSection = 'general' | 'data' | 'permissions' | 'about' | 'replace-token' | 'auto-done' | `alerts-${AlertPage}` | `sidebar-${AlertPage}`;
 
 /** One changelog type or blog section. */
 export type NewsScope = { source: Source; kind: string };

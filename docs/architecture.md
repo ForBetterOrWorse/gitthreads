@@ -85,24 +85,24 @@ The session is signed in only when the pointer, the `account` row, and the crede
 
 The database is SQLite through `rusqlite`, and the code is in `src-tauri/src/db/`. `schema_snapshot.sql` holds the full schema. What the schema doesn't say:
 
-| Table                                                   | Role                                                                                                       |
-| ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `account`                                               | The one row of per-account state, including the polling state                                              |
-| `thread`                                                | Mixes GitHub's fields, the user's local state, and activity-check results. Each has its own rule on upsert |
-| `attention_event`                                       | One event aimed at the user, with its own read and cleared flags                                           |
-| `update_event`                                          | One real update, found by an activity check. A check counts one as new only when no row holds it           |
-| `action_queue`                                          | A change GitHub has not received. No foreign key, because a sync can delete and recreate the thread row    |
-| `alert_rule`                                            | Only the switches the user changed. Defaults live in code                                                  |
-| `auto_done_rule`, `auto_done_bot`, `auto_done_bot_rule` | Only the switches that are On, with the time each was turned on                                            |
-| `conversation`                                          | A cache, keyed to the row's `updated_at` and the format it was written in                                  |
-| `news_post`                                             | Public posts with the user's flags. Backups skip it, because GitHub's own pages keep every post            |
+| Table              | Role                                                                                                                          |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| `account`          | The one row of per-account state, including the polling state                                                                 |
+| `thread`           | Mixes GitHub's fields, the user's local state, and activity-check results. Each has its own rule on upsert                    |
+| `attention_event`  | One event aimed at the user, with its own read and cleared flags                                                              |
+| `update_event`     | One real update, found by an activity check. A check counts one as new only when no row holds it                              |
+| `action_queue`     | A change GitHub has not received. No foreign key, because a sync can delete and recreate the thread row                       |
+| `alert_rule`       | Only the switches the user changed. Defaults live in code                                                                     |
+| `auto_done_filter` | The user's Auto-done rules, On and Off, each with the time it counts activity from. A rule's conditions are one JSON document |
+| `conversation`     | A cache, keyed to the row's `updated_at` and the format it was written in                                                     |
+| `news_post`        | Public posts with the user's flags. Backups skip it, because GitHub's own pages keep every post                               |
 
 ### Migrations
 
 `db::open` checks `PRAGMA user_version` before it writes anything, because switching to WAL is a write, and refuses a newer file. Otherwise it runs each pending migration in its own transaction.
 
 - **Foreign keys are off while migrating.** SQLite ignores that pragma inside a transaction, and with it on, the drop step of a table rebuild of `thread` would cascade-delete every event and conversation. Each migration runs `PRAGMA foreign_key_check` before it commits.
-- The rules for changing the schema are in `.claude/rules/db.md`. Why a migration may clear a derived column: `docs/adr/2026-12-07-derived-column-migrations.md`. Durability settings: `docs/adr/2026-12-07-sqlite-durability.md`.
+- The rules for changing the schema are in `.claude/rules/db.md`. Why a migration may clear a derived column: `docs/adr/2026-12-07-derived-column-migrations.md`. Why it may convert a user-owned value: `docs/adr/2026-12-25-auto-done-rule-format.md`. Durability settings: `docs/adr/2026-12-07-sqlite-durability.md`.
 
 ### Rows
 
@@ -190,13 +190,17 @@ A notification says nothing about mentions, review requests, or the state of the
 - **Two checks.** A thread updated since its anchor gets a full check, with its timeline back to the anchor (`docs/adr/2026-12-13-read-back-to-anchor.md`). It also reads the pull request's latest reviews, because the timeline leaves out a reply sent on its own to an inline review comment (`docs/adr/2026-12-24-review-thread-replies.md`). Each such reply counts as a comment under its own id. Any other gets a cheap state check. GitHub moves `updated_at` for every event that notifies the user, so a thread not updated since its anchor has no new event to find.
 - **Checks run inside the tick,** so alerts compare the state before and after them.
 - **The check fails open.** When it can't tell whether there was a real update, it counts one, because showing a stale thread costs less than hiding a real one.
-- **Pushes come from the head commit,** not from timeline commit items, which would fill the timeline window and hide the comments Auto-done's opened switches need.
+- **Pushes come from the head commit,** not from timeline commit items, which would fill the timeline window and hide the replies that Auto-done's newly opened status depends on.
 - **A failed batch is split,** because a query that timed out says nothing about any one thread (`docs/adr/2026-12-07-split-failed-batches.md`).
 - **`CHECK_VERSION`.** Any change to what a check writes bumps it, which makes the next launch recheck every live thread.
 
 ### Auto-done
 
-`sync/auto_done.rs` decides from stored facts, and queues Done through the same action queue as a manual Done. It decides for a whole row. It runs in the same transaction as the write that stored the facts: a full activity check, a check status run or CI lookup that learns of a merge or close, and a branch check that finds a branch gone. It also runs after the user's own Delete branch. A state check never triggers it, because that thread has no new activity.
+`sync/auto_done.rs` decides from stored facts, and queues Done through the same action queue as a manual Done. It decides for a whole row. It runs in the same transaction as the write that stored the facts: an activity check, a check status run or CI lookup that learns of a merge or close, and a branch check that finds a branch gone. It also runs after the user's own Delete branch. A state check settles a merged or closed thread too. An open thread that a rule may cover gets a full check after its state check, because only that reads mentions, requests, and replies, and one the user has read may still wait for them. On a merged or closed thread, a mention counts only while Need attention lists it, so every path that learns of a merge gives the same answer without another request (`docs/adr/2026-12-25-rules-on-read-threads.md`).
+
+- **One gate for every rule.** `CanonicalAutoDoneFilter::new` in `dto.rs` checks a rule and puts it in the form the app stores. Saving, the match count, and backup import all go through it, because the webview and an imported file are both untrusted. The rule form applies the same requirements to show its messages, and a shared fixture keeps the two in step (`docs/development.md`, "The Auto-done rules fixture").
+- **Matching is apart from holding back.** `matches` compares conditions with stored facts, and `is_held_back` decides whether a matching thread stays anyway. The rule form's match count uses only the first, so it also counts threads that would stay.
+- **Two names for one thing.** The stored types (`AutoDoneFilter…`) and the table say filter. The commands and the UI say rule. `docs/adr/2026-12-25-auto-done-rule-format.md` covers the format.
 
 The branch check exists because GitHub sends no notification when a branch is deleted. It also answers, for Delete merged branches, whether each of the user's merged pull requests still has its branch. `github/head_branch.rs` holds the one rule for whether a branch can be deleted, and every check, the conversation, and Delete branch use it.
 

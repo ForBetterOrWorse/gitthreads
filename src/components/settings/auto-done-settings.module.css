@@ -1,20 +1,81 @@
 .intro {
+  /* As wide as the rules box under it. */
+  max-inline-size: none;
   margin: 0;
 }
 
-.caption {
+.rules {
   margin: 0;
-  color: var(--fgColor-muted);
+  padding: 0;
+  list-style: none;
 }
 
-/* Primer has no heading size below small, so a heading nested one level under a small one steps down to body size. */
-.subheading {
+.rules > li {
+  padding: var(--stack-padding-normal);
+}
+
+.rules > li + li {
+  border-block-start: var(--borderWidth-thin) solid var(--borderColor-muted);
+}
+
+/* Lets a long label or login wrap instead of pushing the controls out of the row. */
+.text {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+/* The padding centers the first line on the height of the small More actions button. */
+.sentence {
+  display: block;
+  padding-block: var(--base-size-2);
+  line-height: var(--base-size-24);
+}
+
+.empty {
+  margin: 0;
+}
+
+/* Blue, as GitHub's own prompts are, so suggestions stand apart from the user's rules. */
+.suggestions {
+  border: var(--borderWidth-thin) solid var(--borderColor-accent-muted);
+  border-radius: var(--borderRadius-medium);
+  background-color: var(--bgColor-accent-muted);
+}
+
+.suggestionsTitle {
   font-size: var(--text-body-size-medium);
 }
 
-/* Primer's Label has no icon slot, so the icon and the text sit in a row. */
-.addedTag {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--base-size-4);
+.suggestionList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.suggestionDescription {
+  /* Caps line length for reading, as other settings rows do. */
+  max-inline-size: 40rem;
+  color: var(--fgColor-muted);
+}
+
+.suggestionList > li {
+  padding-block: var(--base-size-12);
+}
+
+.suggestionList > li + li {
+  border-block-start: var(--borderWidth-thin) solid var(--borderColor-accent-muted);
+}
+
+/* The box's own padding and gap give the space above the first row and below the last. */
+.suggestionList > li:first-child {
+  padding-block-start: 0;
+}
+
+.suggestionList > li:last-child {
+  padding-block-end: 0;
+}
+
+.line {
+  margin: 0;
+  overflow-wrap: anywhere;
 }

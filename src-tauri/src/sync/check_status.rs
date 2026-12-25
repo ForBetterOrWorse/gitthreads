@@ -125,7 +125,7 @@ pub async fn run_check_status(
             let mut changed = false;
             let mut state_changes = Vec::new();
             let mut branch_check_due = false;
-            let switches = auto_done::AutoDoneSwitches::load(&tx)?;
+            let rules = auto_done::AutoDoneRules::load(&tx)?;
             for (candidate, status) in &answered {
                 let mut ended = false;
                 for thread_id in &candidate.thread_ids {
@@ -147,7 +147,7 @@ pub async fn run_check_status(
                     changed |= auto_done::apply(
                         &tx,
                         thread_id,
-                        &switches,
+                        &rules,
                         auto_done::Trigger::Sync,
                         Timestamp::now(),
                     )?;

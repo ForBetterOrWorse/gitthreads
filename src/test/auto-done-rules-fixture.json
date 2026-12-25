@@ -1,0 +1,172 @@
+{
+  "valid": [
+    {
+      "match": "all",
+      "conditions": [
+        { "field": "author", "op": "any", "values": [{ "group": "people" }] },
+        { "field": "type", "op": "any", "values": ["issue", "pull-request"] },
+        { "field": "label", "op": "any", "values": ["stale"] }
+      ]
+    },
+    {
+      "match": "all",
+      "conditions": [
+        { "field": "author", "op": "any", "values": [{ "group": "people" }, { "group": "bots" }] },
+        { "field": "type", "op": "any", "values": ["issue", "pull-request"] },
+        { "field": "repository", "op": "any", "values": [{ "owner": "acme" }, { "repo": "acme/web.js" }] }
+      ]
+    },
+    {
+      "match": "all",
+      "conditions": [
+        { "field": "author", "op": "any", "values": [{ "group": "you" }] },
+        { "field": "type", "op": "any", "values": ["pull-request"] }
+      ]
+    },
+    {
+      "match": "all",
+      "conditions": [
+        { "field": "author", "op": "any", "values": [{ "group": "people" }] },
+        { "field": "type", "op": "any", "values": ["issue", "pull-request"] },
+        { "field": "status", "op": "any", "values": ["new"] }
+      ]
+    },
+    {
+      "match": "all",
+      "conditions": [
+        { "field": "author", "op": "any", "values": [{ "group": "people" }] },
+        { "field": "type", "op": "any", "values": ["issue", "pull-request"] },
+        { "field": "status", "op": "any", "values": ["open", "draft", "merged"] }
+      ]
+    },
+    {
+      "match": "all",
+      "conditions": [
+        { "field": "author", "op": "any", "values": [{ "person": "mona_corp" }, { "bot": "renovate" }] },
+        { "field": "type", "op": "any", "values": ["issue", "pull-request"] },
+        { "field": "author", "op": "none", "values": [{ "person": "hubot" }] },
+        { "field": "label", "op": "any", "values": ["deps"] },
+        { "field": "label", "op": "none", "values": ["keep"] }
+      ]
+    },
+    {
+      "match": "all",
+      "conditions": [
+        { "field": "author", "op": "any", "values": [{ "group": "bots" }] },
+        { "field": "type", "op": "any", "values": ["issue", "pull-request"] },
+        { "field": "status", "op": "any", "values": ["closed"] }
+      ]
+    }
+  ],
+  "refused": [
+    {
+      "match": "all",
+      "conditions": [
+        { "field": "author", "op": "any", "values": [] },
+        { "field": "type", "op": "any", "values": ["issue", "pull-request"] },
+        { "field": "label", "op": "any", "values": ["stale"] }
+      ]
+    },
+    {
+      "match": "all",
+      "conditions": [
+        { "field": "author", "op": "any", "values": [{ "group": "people" }] },
+        { "field": "type", "op": "any", "values": ["issue", "pull-request"] },
+        { "field": "label", "op": "any", "values": [] }
+      ]
+    },
+    {
+      "match": "all",
+      "conditions": [
+        { "field": "author", "op": "any", "values": [{ "group": "people" }] },
+        { "field": "type", "op": "any", "values": ["issue"] },
+        { "field": "label", "op": "any", "values": [] }
+      ]
+    },
+    {
+      "match": "all",
+      "conditions": [
+        { "field": "author", "op": "any", "values": [{ "group": "people" }] },
+        { "field": "type", "op": "any", "values": ["issue"] },
+        { "field": "author", "op": "none", "values": [] }
+      ]
+    },
+    {
+      "match": "all",
+      "conditions": [
+        { "field": "author", "op": "any", "values": [{ "group": "people" }] },
+        { "field": "type", "op": "any", "values": ["issue", "pull-request"] },
+        { "field": "repository", "op": "any", "values": [] }
+      ]
+    },
+    {
+      "match": "all",
+      "conditions": [
+        { "field": "author", "op": "any", "values": [{ "group": "people" }] },
+        { "field": "type", "op": "any", "values": [] }
+      ]
+    },
+    {
+      "match": "all",
+      "conditions": [
+        { "field": "author", "op": "any", "values": [{ "group": "people" }] },
+        { "field": "type", "op": "any", "values": ["issue", "pull-request"] },
+        { "field": "status", "op": "any", "values": [] }
+      ]
+    },
+    {
+      "match": "all",
+      "conditions": [
+        { "field": "author", "op": "any", "values": [{ "group": "people" }] },
+        { "field": "type", "op": "any", "values": ["issue", "pull-request"] }
+      ]
+    },
+    {
+      "match": "all",
+      "conditions": [
+        { "field": "author", "op": "any", "values": [{ "group": "people" }] },
+        { "field": "type", "op": "any", "values": ["issue", "pull-request"] },
+        { "field": "author", "op": "none", "values": [{ "bot": "renovate" }] }
+      ]
+    },
+    {
+      "match": "all",
+      "conditions": [
+        { "field": "author", "op": "any", "values": [{ "group": "people" }] },
+        { "field": "type", "op": "any", "values": ["issue", "pull-request"] },
+        { "field": "label", "op": "none", "values": ["keep"] }
+      ]
+    },
+    {
+      "match": "all",
+      "conditions": [
+        { "field": "author", "op": "any", "values": [{ "group": "people" }] },
+        { "field": "type", "op": "any", "values": ["issue", "pull-request"] },
+        { "field": "repository", "op": "none", "values": [{ "owner": "acme" }] }
+      ]
+    },
+    {
+      "match": "all",
+      "conditions": [
+        { "field": "author", "op": "any", "values": [{ "group": "people" }] },
+        { "field": "type", "op": "any", "values": ["issue", "pull-request"] },
+        { "field": "status", "op": "any", "values": ["open", "draft", "merged", "closed"] }
+      ]
+    },
+    {
+      "match": "all",
+      "conditions": [
+        { "field": "author", "op": "any", "values": [{ "group": "people" }] },
+        { "field": "type", "op": "any", "values": ["issue", "pull-request"] },
+        { "field": "status", "op": "any", "values": ["new", "open", "draft", "merged", "closed"] }
+      ]
+    },
+    {
+      "match": "all",
+      "conditions": [
+        { "field": "author", "op": "any", "values": [{ "group": "people" }] },
+        { "field": "label", "op": "any", "values": ["stale"] }
+      ]
+    }
+  ]
+}

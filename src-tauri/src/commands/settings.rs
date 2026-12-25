@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use jiff::Timestamp;
 use rusqlite::Connection;
 use tauri::{AppHandle, Manager};
@@ -6,17 +8,19 @@ use crate::actions::in_account;
 use crate::auth::refresh::{AuthError, fresh_access_token};
 use crate::auth::token::{check_scopes, inspect_token};
 use crate::db::alert_rules;
+use crate::db::auto_done_filters::{self, SaveOutcome};
 use crate::db::permissions;
-use crate::db::{auto_done_bots, auto_done_rules};
 use crate::diagnostics::event::DbOp;
 use crate::dto::{
-    AlertRule, AlertScope, AuthMethod, AutoDoneBot, AutoDoneRule, AutoDoneSetting, BotLookup,
-    DeviceCode, DeviceSignInFailure, KnownBot, ProjectScopeStatus, ReadProjectChangesSettings,
-    SessionStatus, SignInError, StorageCause, validate_bot_login,
+    AlertRule, AlertScope, AuthMethod, AutoDoneFilter, AutoDoneFilterAuthorChoice,
+    AutoDoneFilterAuthorKind, AutoDoneFilterChoices, AutoDoneFilterConditions, AutoDoneFilterSave,
+    BotLookup, CanonicalAutoDoneFilter, DeviceCode, DeviceSignInFailure, ProjectScopeStatus,
+    ReadProjectChangesSettings, SessionStatus, SignInError, StorageCause, validate_bot_login,
 };
 use crate::error::AppError;
 use crate::github::bots;
 use crate::state::{AppState, ClosableDb};
+use crate::sync::auto_done;
 use tauri::Emitter;
 
 pub const READ_PROJECT_CHANGES_CHANGED_EVENT: &str = "read-project-changes-changed";
@@ -55,34 +59,104 @@ pub async fn set_alert_rules(app: AppHandle, rules: Vec<AlertRule>) -> Result<()
     write_alert_rules(&app.state::<AppState>().db, &rules)
 }
 
-/// All 13 auto-done switches in `AutoDoneRule::ALL` order, each On or Off.
-#[tauri::command]
-pub async fn get_auto_done_rules(app: AppHandle) -> Result<Vec<AutoDoneSetting>, AppError> {
-    let on = in_account(
-        &app.state::<AppState>().db,
-        DbOp::Read,
-        auto_done_rules::list,
-    )?;
-    Ok(AutoDoneRule::ALL
-        .into_iter()
-        .map(|rule| AutoDoneSetting {
-            rule,
-            enabled: on.iter().any(|row| row.rule == rule),
-        })
-        .collect())
+pub fn read_auto_done_rules(db: &ClosableDb) -> Result<Vec<AutoDoneFilter>, AppError> {
+    let rows = in_account(db, DbOp::Read, auto_done_filters::list)?;
+    Ok(rows.into_iter().map(AutoDoneFilter::from).collect())
 }
 
-/// Turning a switch on starts it now, so it acts only on activity from now on. Turning on a
-/// switch that is already On keeps its start time.
+/// Adds a rule when `id` is `None`, and otherwise replaces that rule's conditions.
+pub fn write_auto_done_rule(
+    db: &ClosableDb,
+    id: Option<i64>,
+    conditions: AutoDoneFilterConditions,
+    now: Timestamp,
+) -> Result<AutoDoneFilterSave, AppError> {
+    let filter = CanonicalAutoDoneFilter::new(conditions)?;
+    in_account(db, DbOp::Write, |conn| {
+        let outcome = match id {
+            Some(id) => auto_done_filters::update(conn, id, &filter, now)?,
+            None => auto_done_filters::add(conn, &filter, now)?,
+        };
+        Ok(match outcome {
+            SaveOutcome::Saved { id } => {
+                let row = auto_done_filters::list(conn)?
+                    .into_iter()
+                    .find(|row| row.id == id)
+                    .expect("a saved rule is stored");
+                AutoDoneFilterSave::Saved { rule: row.into() }
+            }
+            SaveOutcome::AlreadyExists => AutoDoneFilterSave::AlreadyExists,
+        })
+    })
+}
+
+pub fn count_auto_done_rule_matches(
+    db: &ClosableDb,
+    conditions: AutoDoneFilterConditions,
+) -> Result<u32, AppError> {
+    let filter = CanonicalAutoDoneFilter::new(conditions)?;
+    in_account(db, DbOp::Read, |conn| {
+        auto_done::count_matching_rows(conn, &filter)
+    })
+}
+
+/// Every rule, oldest first.
 #[tauri::command]
-pub async fn set_auto_done_rule(
+pub async fn get_auto_done_rules(app: AppHandle) -> Result<Vec<AutoDoneFilter>, AppError> {
+    read_auto_done_rules(&app.state::<AppState>().db)
+}
+
+/// Adds a rule that is On and active from now when `id` is `None`, and otherwise replaces that
+/// rule's conditions.
+#[tauri::command]
+pub async fn save_auto_done_rule(
     app: AppHandle,
-    rule: AutoDoneRule,
+    id: Option<i64>,
+    conditions: AutoDoneFilterConditions,
+) -> Result<AutoDoneFilterSave, AppError> {
+    write_auto_done_rule(
+        &app.state::<AppState>().db,
+        id,
+        conditions,
+        Timestamp::now(),
+    )
+}
+
+/// A rule turned On acts only on activity from now on. One already On keeps its time.
+#[tauri::command]
+pub async fn set_auto_done_rule_enabled(
+    app: AppHandle,
+    id: i64,
     enabled: bool,
 ) -> Result<(), AppError> {
     in_account(&app.state::<AppState>().db, DbOp::Write, |conn| {
-        auto_done_rules::set(conn, rule, enabled, Timestamp::now())
+        auto_done_filters::set_enabled(conn, id, enabled, Timestamp::now())
     })
+}
+
+#[tauri::command]
+pub async fn delete_auto_done_rule(app: AppHandle, id: i64) -> Result<(), AppError> {
+    in_account(&app.state::<AppState>().db, DbOp::Write, |conn| {
+        auto_done_filters::remove(conn, id)
+    })
+}
+
+#[tauri::command]
+pub async fn get_auto_done_choices(app: AppHandle) -> Result<AutoDoneFilterChoices, AppError> {
+    in_account(
+        &app.state::<AppState>().db,
+        DbOp::Read,
+        read_auto_done_choices,
+    )
+}
+
+/// How many inbox rows the conditions match now.
+#[tauri::command]
+pub async fn count_auto_done_matches(
+    app: AppHandle,
+    conditions: AutoDoneFilterConditions,
+) -> Result<u32, AppError> {
+    count_auto_done_rule_matches(&app.state::<AppState>().db, conditions)
 }
 
 #[tauri::command]
@@ -215,83 +289,56 @@ fn device_failure_as_sign_in_error(error: DeviceSignInFailure) -> SignInError {
     }
 }
 
-/// Each listed bot with its five switches in `AutoDoneRule::ALL` order, each On or Off.
-#[tauri::command]
-pub async fn get_auto_done_bots(app: AppHandle) -> Result<Vec<AutoDoneBot>, AppError> {
-    let rows = in_account(
-        &app.state::<AppState>().db,
-        DbOp::Read,
-        auto_done_bots::list,
+fn read_auto_done_choices(conn: &Connection) -> rusqlite::Result<AutoDoneFilterChoices> {
+    let labels = distinct_ignoring_case(
+        conn,
+        "SELECT label.value FROM thread t, json_each(t.labels) label ORDER BY label.value",
     )?;
-    Ok(rows
-        .into_iter()
-        .map(|bot| AutoDoneBot {
-            rules: AutoDoneRule::ALL
-                .into_iter()
-                .filter(|rule| rule.is_bot_rule())
-                .map(|rule| AutoDoneSetting {
-                    rule,
-                    enabled: bot.rules.iter().any(|(on, _)| *on == rule),
-                })
-                .collect(),
-            login: bot.login,
-        })
-        .collect())
-}
-
-/// Lists a bot. Its switches start On where the matching Bots switch is On.
-#[tauri::command]
-pub async fn add_auto_done_bot(app: AppHandle, login: String) -> Result<(), AppError> {
-    let login = validate_bot_login(&login)?;
-    in_account(&app.state::<AppState>().db, DbOp::Write, |conn| {
-        auto_done_bots::add(conn, &login, Timestamp::now())
-    })
-}
-
-#[tauri::command]
-pub async fn remove_auto_done_bot(app: AppHandle, login: String) -> Result<(), AppError> {
-    let login = validate_bot_login(&login)?;
-    in_account(&app.state::<AppState>().db, DbOp::Write, |conn| {
-        auto_done_bots::remove(conn, &login)
-    })
-}
-
-#[tauri::command]
-pub async fn set_auto_done_bot_rule(
-    app: AppHandle,
-    login: String,
-    rule: AutoDoneRule,
-    enabled: bool,
-) -> Result<(), AppError> {
-    let login = validate_bot_login(&login)?;
-    if !rule.is_bot_rule() {
-        return Err(AppError::NotBotRule);
-    }
-    in_account(&app.state::<AppState>().db, DbOp::Write, |conn| {
-        auto_done_bots::set(conn, &login, rule, enabled, Timestamp::now())
-    })
-}
-
-/// The bots that opened any stored thread, each with its avatar, in login order. A bot whose
-/// threads have not been rechecked yet has an empty avatar.
-#[tauri::command]
-pub async fn known_bots(app: AppHandle) -> Result<Vec<KnownBot>, AppError> {
-    in_account(&app.state::<AppState>().db, DbOp::Read, read_known_bots)
-}
-
-fn read_known_bots(conn: &Connection) -> rusqlite::Result<Vec<KnownBot>> {
+    let repositories = distinct_ignoring_case(
+        conn,
+        "SELECT repo_full_name FROM thread ORDER BY repo_full_name",
+    )?;
     // One login is one GitHub account, so any of its threads has the right avatar.
-    conn.prepare(
-        "SELECT bot_login, MAX(bot_avatar_url) FROM thread
-         WHERE bot_login IS NOT NULL GROUP BY bot_login ORDER BY bot_login",
-    )?
-    .query_map([], |row| {
-        Ok(KnownBot {
-            login: row.get(0)?,
-            avatar_url: row.get::<_, Option<String>>(1)?.unwrap_or_default(),
-        })
-    })?
-    .collect()
+    let mut authors = conn
+        .prepare(
+            "SELECT bot_login IS NOT NULL AS is_bot, COALESCE(bot_login, author_login) AS login,
+                    MAX(CASE WHEN bot_login IS NULL THEN author_avatar_url ELSE bot_avatar_url END)
+             FROM thread
+             WHERE NOT is_author AND COALESCE(bot_login, author_login) IS NOT NULL
+             GROUP BY is_bot, login COLLATE NOCASE",
+        )?
+        .query_map([], |row| {
+            Ok(AutoDoneFilterAuthorChoice {
+                kind: if row.get(0)? {
+                    AutoDoneFilterAuthorKind::Bot
+                } else {
+                    AutoDoneFilterAuthorKind::Person
+                },
+                login: row.get(1)?,
+                avatar_url: row.get::<_, Option<String>>(2)?.unwrap_or_default(),
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    authors.sort_by_cached_key(|author| {
+        let is_bot = author.kind == AutoDoneFilterAuthorKind::Bot;
+        (author.login.to_lowercase(), is_bot)
+    });
+    Ok(AutoDoneFilterChoices {
+        labels,
+        repositories,
+        authors,
+    })
+}
+
+/// The text column of `sql`, one spelling per name ignoring case (the first), sorted ignoring case.
+fn distinct_ignoring_case(conn: &Connection, sql: &str) -> rusqlite::Result<Vec<String>> {
+    let mut names = BTreeMap::new();
+    let mut stmt = conn.prepare(sql)?;
+    for name in stmt.query_map([], |row| row.get::<_, String>(0))? {
+        let name = name?;
+        names.entry(name.to_lowercase()).or_insert(name);
+    }
+    Ok(names.into_values().collect())
 }
 
 /// Asks GitHub whether the login is a bot account. Every failure to ask is `Unavailable`.
@@ -311,6 +358,7 @@ mod tests {
 
     use super::*;
     use crate::db::account;
+    use crate::db::action_queue::{self, Origin, Wanted};
     use crate::db::test_support::temp_db;
     use crate::dto::{Account, AttentionCategory};
 
@@ -429,37 +477,113 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn should_return_each_known_bot_with_its_avatar() {
-        let (_dir, conn) = temp_db();
-        for (id, bot, avatar) in [
-            ("1", "renovate", "https://avatars/renovate"),
-            ("2", "dependabot", "https://avatars/dependabot"),
-            ("3", "renovate", "https://avatars/renovate"),
-        ] {
-            conn.execute(
-                "INSERT INTO thread (id, repo_full_name, repo_owner, repo_name, repo_private,
-                    repo_html_url, subject_type, subject_title, reason, unread_remote,
-                    updated_at, bot_login, bot_avatar_url)
-                 VALUES (?1, 'acme/web', 'acme', 'web', 0, 'https://github.com/acme/web',
-                    'PullRequest', 'Title', 'author', 0, '2026-11-16T06:00:00Z', ?2, ?3)",
-                rusqlite::params![id, bot, avatar],
-            )
-            .unwrap();
+    /// Stores an inbox thread of `Acme/Web`, then sets `change` on it.
+    fn thread(conn: &Connection, id: &str, change: &str) {
+        conn.execute(
+            "INSERT INTO thread (id, repo_full_name, repo_owner, repo_name, repo_private,
+                repo_html_url, subject_type, subject_title, reason, unread_remote, updated_at,
+                activity_at, subject_state)
+             VALUES (?1, 'Acme/Web', 'Acme', 'Web', 0, 'https://github.com/Acme/Web',
+                'PullRequest', 'Title', 'subscribed', 0, '2026-01-02T00:00:00Z',
+                '2026-01-02T00:00:00Z', 'open')",
+            [id],
+        )
+        .unwrap();
+        if !change.is_empty() {
+            conn.execute(&format!("UPDATE thread SET {change} WHERE id = ?1"), [id])
+                .unwrap();
         }
-        let bots = read_known_bots(&conn).unwrap();
+    }
+
+    #[test]
+    fn should_offer_each_label_repository_and_other_author_once() {
+        let (_dir, conn) = temp_db();
+        for (id, change) in [
+            (
+                "1",
+                r#"author_login = 'Zed', author_avatar_url = 'https://avatars/zed',
+                   labels = '["bug","Étude"]'"#,
+            ),
+            (
+                "2",
+                r#"author_login = 'zed', labels = '["Bug","étude","Area"]',
+                   repo_full_name = 'acme/web'"#,
+            ),
+            (
+                "3",
+                "author_login = 'renovate', bot_login = 'renovate',
+                 bot_avatar_url = 'https://avatars/renovate'",
+            ),
+            ("4", "author_login = 'amy', repo_full_name = 'acme/Api'"),
+            ("5", "author_login = 'me', is_author = 1"),
+            (
+                "6",
+                "author_login = 'mybot', bot_login = 'mybot', is_author = 1",
+            ),
+            ("7", ""),
+        ] {
+            thread(&conn, id, change);
+        }
+
+        let choices = read_auto_done_choices(&conn).unwrap();
+
+        let author = |kind, login: &str, avatar_url: &str| AutoDoneFilterAuthorChoice {
+            kind,
+            login: login.to_owned(),
+            avatar_url: avatar_url.to_owned(),
+        };
+        use AutoDoneFilterAuthorKind::{Bot, Person};
         assert_eq!(
-            bots,
-            vec![
-                KnownBot {
-                    login: "dependabot".to_owned(),
-                    avatar_url: "https://avatars/dependabot".to_owned(),
-                },
-                KnownBot {
-                    login: "renovate".to_owned(),
-                    avatar_url: "https://avatars/renovate".to_owned(),
-                },
+            choices.authors,
+            [
+                author(Person, "amy", ""),
+                author(Bot, "renovate", "https://avatars/renovate"),
+                author(Person, "Zed", "https://avatars/zed"),
             ]
         );
+        assert_eq!(choices.labels, ["Area", "Bug", "Étude"]);
+        assert_eq!(choices.repositories, ["acme/Api", "Acme/Web"]);
+    }
+
+    #[test]
+    fn should_count_each_matching_inbox_row_once() {
+        let (_dir, db) = signed_in_db();
+        {
+            let guard = db.lock().unwrap();
+            let conn = guard.as_ref().unwrap();
+            let pull_request = "subject_number = 7";
+            let run = "subject_type = 'CheckSuite', ci_pr_number = 7,
+                       ci_pr_checked_for = '2026-01-02T00:00:00Z'";
+            thread(conn, "own", pull_request);
+            thread(conn, "run-1", run);
+            thread(conn, "run-2", run);
+            thread(conn, "mentioned", "");
+            thread(conn, "done", "is_done = 1");
+            thread(conn, "bookmarked-done", "is_done = 1, bookmarked = 1");
+            thread(conn, "queued", "");
+            thread(conn, "other-repo", "repo_full_name = 'acme/api'");
+            conn.execute_batch(
+                "INSERT INTO attention_event (thread_id, event_id, category, created_at)
+                 VALUES ('mentioned', 'e1', 'mention', '2026-01-02T00:00:00Z')",
+            )
+            .unwrap();
+            conn.execute_batch(r#"UPDATE thread SET labels = '["Bug"]'"#)
+                .unwrap();
+            action_queue::set_wanted(conn, "queued", Wanted::Done, Origin::User, Timestamp::now())
+                .unwrap();
+        }
+        let conditions = serde_json::from_value(serde_json::json!({
+            "match": "all",
+            "conditions": [
+                {"field": "author", "op": "any", "values": [{"group": "people"}]},
+                {"field": "repository", "op": "any", "values": [{"repo": "Acme/Web"}]},
+                {"field": "label", "op": "any", "values": ["Bug"]},
+                {"field": "type", "op": "any", "values": ["issue", "pull-request"]},
+            ],
+        }))
+        .unwrap();
+
+        // The pull request with its runs, and the mentioned thread.
+        assert_eq!(count_auto_done_rule_matches(&db, conditions).unwrap(), 2);
     }
 }

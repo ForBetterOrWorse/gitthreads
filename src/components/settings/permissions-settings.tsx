@@ -9,6 +9,7 @@ import { useSessionStore } from '../../store/session-store';
 import { describeSignInProblem, isSignInProblem, READ_PROJECT_CHANGES_FAILED, SETTING_SAVE_FAILED } from '../feedback/github-errors';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
 import { ExternalLinkButton } from '../external-button';
+import { InlineCode } from '../inline-code';
 import type { PageLink } from '../page-link';
 import { DeviceCodeView } from '../sign-in/device-code-view';
 import { failureText } from '../sign-in/device-failure-text';
@@ -38,11 +39,7 @@ function plain(text: string): string {
 function rich(text: string, link?: PageLink): ReactNode {
   return text.split(/(`[^`]+`|\[[^\]]+\])/).map((part, index) => {
     if (part.startsWith('`')) {
-      return (
-        <code key={index} className={styles.code}>
-          {part.slice(1, -1)}
-        </code>
-      );
+      return <InlineCode key={index}>{part.slice(1, -1)}</InlineCode>;
     }
     if (part.startsWith('[')) {
       if (link === undefined) {

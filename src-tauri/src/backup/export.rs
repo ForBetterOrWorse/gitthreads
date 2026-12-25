@@ -3,13 +3,10 @@ use rusqlite::{Connection, Row, types::Type};
 
 use super::format::{
     BACKUP_FORMAT, BACKUP_VERSION, Backup, BackupAccount, BackupAlertRule, BackupAttentionEvent,
-    BackupAutoDoneBot, BackupAutoDoneRule, BackupPreferences, BackupReadProjectChanges,
-    BackupThread,
+    BackupAutoDoneFilter, BackupPreferences, BackupReadProjectChanges, BackupThread,
 };
-use crate::db::{account, alert_rules, auto_done_bots, auto_done_rules, permissions};
-use crate::dto::{
-    AlertScope, AttentionCategory, AutoDoneRule, CloseReason, SubjectState, SubjectType,
-};
+use crate::db::{account, alert_rules, auto_done_filters, permissions};
+use crate::dto::{AlertScope, AttentionCategory, CloseReason, SubjectState, SubjectType};
 use crate::timestamp::rfc3339_secs;
 
 fn conversion_error(index: usize, message: &'static str) -> rusqlite::Error {
@@ -39,8 +36,9 @@ fn read_account(
         login: account.login.clone(),
         avatar_url: account.avatar_url.clone(),
         alert_rules: read_alert_rules(conn)?,
-        auto_done_rules: read_auto_done_rules(conn)?,
-        auto_done_bots: read_auto_done_bots(conn)?,
+        auto_done_filters: read_auto_done_filters(conn)?,
+        auto_done_rules: Vec::new(),
+        auto_done_bots: Vec::new(),
         read_project_changes: Some(BackupReadProjectChanges {
             enabled: project_changes.enabled,
             turned_off_by_app: project_changes.turned_off_by_app,
@@ -73,26 +71,12 @@ fn read_alert_rules(conn: &Connection) -> rusqlite::Result<Vec<BackupAlertRule>>
         .collect())
 }
 
-fn read_auto_done_rules(conn: &Connection) -> rusqlite::Result<Vec<BackupAutoDoneRule>> {
-    let on: Vec<AutoDoneRule> = auto_done_rules::list(conn)?
+fn read_auto_done_filters(conn: &Connection) -> rusqlite::Result<Vec<BackupAutoDoneFilter>> {
+    Ok(auto_done_filters::list(conn)?
         .into_iter()
-        .map(|row| row.rule)
-        .collect();
-    Ok(AutoDoneRule::ALL
-        .into_iter()
-        .map(|rule| BackupAutoDoneRule {
-            rule,
-            enabled: on.contains(&rule),
-        })
-        .collect())
-}
-
-fn read_auto_done_bots(conn: &Connection) -> rusqlite::Result<Vec<BackupAutoDoneBot>> {
-    Ok(auto_done_bots::list(conn)?
-        .into_iter()
-        .map(|bot| BackupAutoDoneBot {
-            login: bot.login,
-            rules: bot.rules.into_iter().map(|(rule, _)| rule).collect(),
+        .map(|row| BackupAutoDoneFilter {
+            conditions: row.conditions,
+            enabled: row.enabled,
         })
         .collect())
 }

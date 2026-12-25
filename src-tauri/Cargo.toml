@@ -44,7 +44,9 @@ regex = "1"
 rusqlite = { version = "0.44", features = ["bundled"] }
 keyring = "4"
 tokio = { version = "1", features = ["sync", "time", "macros", "rt"] }
-ts-rs = "12"
+# ts-rs warns about `deny_unknown_fields`, which only affects parsing and so needs nothing in the
+# generated TypeScript.
+ts-rs = { version = "12", features = ["no-serde-warnings"] }
 ammonia = "4"
 rss = { version = "2.1.2", default-features = false }
 rmcp = { version = "3.10", default-features = false, features = ["server", "macros", "transport-io"] }

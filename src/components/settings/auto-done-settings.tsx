@@ -1,196 +1,259 @@
-import { CheckIcon, TrashIcon } from '@primer/octicons-react';
-import { Banner, Button, Heading, IconButton, Label, Stack, Text } from '@primer/react';
-import { useEffect, useId, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
-import type { AutoDonePage } from '../../store/view-store';
-import type { AutoDoneBot } from '../../ipc/bindings/AutoDoneBot';
-import type { AutoDoneRule } from '../../ipc/bindings/AutoDoneRule';
-import type { AutoDoneSetting } from '../../ipc/bindings/AutoDoneSetting';
-import { addAutoDoneBot, getAutoDoneBots, getAutoDoneRules, removeAutoDoneBot, setAutoDoneBotRule, setAutoDoneRule } from '../../ipc/commands';
-import { BOT_ADDED_TAG, describeBotAdded, describeBotRemoved } from '../feedback/github-errors';
+import { CopyIcon, KebabHorizontalIcon, PencilIcon, PlusIcon, TrashIcon } from '@primer/octicons-react';
+import { ActionList, ActionMenu, Button, Dialog, Heading, IconButton, Stack, Text, ToggleSwitch } from '@primer/react';
+import { InlineMessage } from '@primer/react/experimental';
+import { useEffect, useId, useRef, useState, type RefObject } from 'react';
+import { focusAfterLastInput } from '../../hooks/focus-pane';
+import type { AutoDoneFilter } from '../../ipc/bindings/AutoDoneFilter';
+import type { AutoDoneFilterChoices } from '../../ipc/bindings/AutoDoneFilterChoices';
+import type { AutoDoneFilterConditions } from '../../ipc/bindings/AutoDoneFilterConditions';
+import type { AutoDoneFilterSave } from '../../ipc/bindings/AutoDoneFilterSave';
+import { deleteAutoDoneRule, getAutoDoneChoices, getAutoDoneRules, saveAutoDoneRule, setAutoDoneRuleEnabled } from '../../ipc/commands';
+import { AUTO_DONE_RULE_DELETE_FAILED, AUTO_DONE_RULE_SAVE_FAILED } from '../feedback/github-errors';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
-import { AddBotField } from './add-bot-field';
+import { draftFromConditions, newDraft, type DraftRow } from './auto-done-draft';
+import { AutoDoneForm } from './auto-done-form';
+import { describeAutoDoneRule, sentenceText, type SentencePart } from './auto-done-sentence';
 import styles from './auto-done-settings.module.css';
+import { ChosenValue } from './chosen-value';
 import { SettingSaveError } from './setting-save-error';
-import { SettingSwitchList, SettingSwitchRow } from './setting-switch-list';
+import { TitledBox } from './titled-box';
 
-type RuleRow = { rule: AutoDoneRule; label: string; caption?: string };
-type RuleKind = 'pr-opened' | 'pr-merged' | 'pr-closed' | 'issue-opened' | 'issue-closed';
+/** The description runs on into "unless it has a mention of you that's still in Mentioned you.", because that holds for every suggestion. */
+type Suggestion = { name: string; description: string; conditions: AutoDoneFilterConditions };
 
-const PR_CLOSED_CAPTION = 'Closed pull requests, except drafts, are marked as done, even if someone comments or pushes later. After that, they show in your inbox only if someone mentions you.';
-const ISSUE_CLOSED_CAPTION = 'Closed issues are marked as done, even if someone comments later. After that, they show in your inbox only if someone mentions you.';
-
-const KINDS: { kind: RuleKind; label: string; caption: string }[] = [
+/** The name is plain text, so a suggestion doesn't look like a saved rule. */
+const SUGGESTIONS: Suggestion[] = [
   {
-    kind: 'pr-opened',
-    label: 'Pull requests opened',
-    caption: 'New pull requests are marked as done, even if someone pushes to them later. A pull request shows in your inbox only if someone comments on it, reviews it, requests your review, assigns you, or mentions you.',
+    name: 'Merged or closed pull requests authored by bots',
+    description: "When a pull request from a bot, such as Dependabot, is merged or closed, it's marked as done",
+    conditions: {
+      match: 'all',
+      conditions: [
+        { field: 'author', op: 'any', values: [{ group: 'bots' }] },
+        { field: 'type', op: 'any', values: ['pull-request'] },
+        { field: 'status', op: 'any', values: ['merged', 'closed'] },
+      ],
+    },
   },
   {
-    kind: 'pr-merged',
-    label: 'Pull requests merged',
-    caption: 'Merged pull requests are marked as done, even if someone comments or pushes later. After that, they show in your inbox only if someone mentions you.',
+    name: 'Merged or closed pull requests authored by other people',
+    description: "When someone else's pull request is merged or closed, it's marked as done",
+    conditions: {
+      match: 'all',
+      conditions: [
+        { field: 'author', op: 'any', values: [{ group: 'people' }] },
+        { field: 'type', op: 'any', values: ['pull-request'] },
+        { field: 'status', op: 'any', values: ['merged', 'closed'] },
+      ],
+    },
   },
-  { kind: 'pr-closed', label: 'Pull requests closed', caption: PR_CLOSED_CAPTION },
   {
-    kind: 'issue-opened',
-    label: 'Issues opened',
-    caption: 'New issues are marked as done. An issue shows in your inbox only if someone comments on it, assigns you, or mentions you.',
+    name: 'Merged pull requests authored by you',
+    description: "After your pull request is merged, it stays in your inbox until its branch is deleted. Then it's marked as done",
+    conditions: {
+      match: 'all',
+      conditions: [
+        { field: 'author', op: 'any', values: [{ group: 'you' }] },
+        { field: 'type', op: 'any', values: ['pull-request'] },
+        { field: 'status', op: 'any', values: ['merged'] },
+      ],
+    },
   },
-  { kind: 'issue-closed', label: 'Issues closed', caption: ISSUE_CLOSED_CAPTION },
 ];
 
-function rowsFor(prefix: 'other' | 'bot'): RuleRow[] {
-  return KINDS.map(({ kind, label, caption }) => ({ rule: `${prefix}-${kind}` as AutoDoneRule, label, caption }));
+// Selectors rather than elements, because the list leaves the page while the form is open.
+const ADD_BUTTON = '[data-auto-done-add]';
+const ruleButton = (id: number) => `[data-auto-done-rule="${id}"]`;
+
+function moreButton(id: number): HTMLElement | null {
+  return document.querySelector<HTMLElement>(ruleButton(id));
 }
 
-// The default switches on the same page already explain each rule.
-const CUSTOM_BOT_ROWS: RuleRow[] = rowsFor('bot').map(({ rule, label }) => ({ rule, label }));
+type OpenForm = { ruleId: number | null; rows: DraftRow[]; openedBy: string };
 
-const GROUPS: Record<AutoDonePage, { heading: string; caption?: string; rows: RuleRow[] }> = {
-  you: {
-    heading: 'Opened by you',
-    rows: [
-      {
-        rule: 'your-pr-merged',
-        label: 'Pull requests merged',
-        caption: 'Merged pull requests are marked as done after their branch is deleted, even if someone comments later. After that, they show in your inbox only if someone mentions you.',
-      },
-      { rule: 'your-pr-closed', label: 'Pull requests closed', caption: PR_CLOSED_CAPTION },
-      { rule: 'your-issue-closed', label: 'Issues closed', caption: ISSUE_CLOSED_CAPTION },
-    ],
-  },
-  people: { heading: 'Opened by other people', rows: rowsFor('other') },
-  bots: { heading: 'Default', caption: 'Applies to every bot that has no custom rule.', rows: rowsFor('bot') },
-};
-
-export function AutoDoneIntro() {
-  return (
-    <Stack gap="condensed">
-      <Text as="p" size="medium" className={styles.intro}>
-        GitThreads can automatically mark a thread as done on GitHub if it matches a rule.
-      </Text>
-      <Text as="p" size="medium" className={styles.intro}>
-        These rules only apply to new activity after you turn them on.
-      </Text>
-    </Stack>
-  );
-}
-
-type AutoDoneGroupProps = {
-  heading: string;
-  level?: 'h3' | 'h4';
-  caption?: string;
-  /** Sits beside the heading, such as the Added tag. */
-  tag?: ReactNode;
-  action?: ReactNode;
-  rows: RuleRow[];
-  isOn: (rule: AutoDoneRule) => boolean;
-  hasFailed: (rule: AutoDoneRule) => boolean;
-  onChange: (rule: AutoDoneRule, enabled: boolean) => void;
-};
-
-function AutoDoneGroup({ heading, level = 'h3', caption, tag, action, rows, isOn, hasFailed, onChange }: AutoDoneGroupProps) {
-  const headingId = useId();
-
-  return (
-    <Stack gap="condensed">
-      <Stack gap="none">
-        <Stack direction="horizontal" align="center" justify="space-between" gap="condensed">
-          <Stack direction="horizontal" align="center" gap="condensed">
-            <Heading as={level} variant="small" id={headingId} className={level === 'h4' ? styles.subheading : undefined}>
-              {heading}
-            </Heading>
-            {tag}
-          </Stack>
-          {action}
-        </Stack>
-        {caption ? (
-          <Text as="p" size="small" className={styles.caption}>
-            {caption}
-          </Text>
-        ) : null}
-      </Stack>
-      <SettingSwitchList>
-        {rows.map(({ rule, label, caption: rowCaption }) => (
-          <SettingSwitchRow key={rule} label={label} contextIds={[headingId]} caption={rowCaption} checked={isOn(rule)} failed={hasFailed(rule)} onChange={(next) => onChange(rule, next)} />
-        ))}
-      </SettingSwitchList>
-    </Stack>
-  );
-}
-
-function BotSection({
-  bot,
-  added,
-  removeFailed,
-  hasFailed,
-  onChange,
-  onRemove,
-}: {
-  bot: AutoDoneBot;
-  added: boolean;
-  removeFailed: boolean;
-  hasFailed: (rule: AutoDoneRule) => boolean;
-  onChange: (rule: AutoDoneRule, enabled: boolean) => void;
-  onRemove: () => void;
-}) {
-  const errorId = useId();
-
-  return (
-    <Stack gap="condensed">
-      <AutoDoneGroup
-        heading={bot.login}
-        level="h4"
-        tag={
-          added ? (
-            <Label variant="success" className={styles.addedTag}>
-              <CheckIcon size={12} />
-              {BOT_ADDED_TAG}
-            </Label>
-          ) : undefined
-        }
-        action={<IconButton size="small" icon={TrashIcon} aria-label={`Remove ${bot.login}`} aria-describedby={removeFailed ? errorId : undefined} onClick={onRemove} />}
-        rows={CUSTOM_BOT_ROWS}
-        isOn={(rule) => bot.rules.some((setting) => setting.rule === rule && setting.enabled)}
-        hasFailed={hasFailed}
-        onChange={onChange}
-      />
-      <SettingSaveError id={errorId} failed={removeFailed} />
-    </Stack>
-  );
-}
-
-function loaded<T>(current: T[] | null): T[] {
-  if (current === null) {
-    throw new Error('The controls render only after the settings load.');
-  }
-  return current;
-}
-
-function withoutKey(current: ReadonlySet<string>, key: string): Set<string> {
+function withId(current: ReadonlySet<number>, id: number, present: boolean): Set<number> {
   const next = new Set(current);
-  next.delete(key);
+  if (present) {
+    next.add(id);
+  } else {
+    next.delete(id);
+  }
   return next;
 }
 
-export function AutoDoneSettings({ page }: { page: AutoDonePage }) {
-  const [settings, setSettings] = useState<AutoDoneSetting[] | null>(null);
-  const [bots, setBots] = useState<AutoDoneBot[] | null>(null);
-  const [failed, setFailed] = useState<ReadonlySet<string>>(new Set());
-  const [adding, setAdding] = useState(false);
-  const [addedLogin, setAddedLogin] = useState<string | null>(null);
-  const [removedLogin, setRemovedLogin] = useState<string | null>(null);
-  const addInput = useRef<HTMLInputElement | null>(null);
-  const addButton = useRef<HTMLButtonElement | null>(null);
-  const wasAdding = useRef(false);
+/** A rule's sentence, with the values the user chose set apart from the words around them. */
+function RuleSentence({ parts }: { parts: SentencePart[] }) {
+  return parts.map(({ text, chosen }, index) =>
+    chosen ? (
+      <ChosenValue key={index} field={chosen}>
+        {text}
+      </ChosenValue>
+    ) : (
+      text
+    )
+  );
+}
+
+type RuleRowProps = {
+  id: number;
+  sentence: SentencePart[];
+  enabled: boolean;
+  saveFailed: boolean;
+  deleteFailed: boolean;
+  onChange: (enabled: boolean) => void;
+  onEdit: () => void;
+  onDuplicate: () => void;
+  onDelete: () => void;
+};
+
+function RuleRow({ id, sentence, enabled, saveFailed, deleteFailed, onChange, onEdit, onDuplicate, onDelete }: RuleRowProps) {
+  const sentenceId = useId();
+  const saveErrorId = useId();
+  const deleteErrorId = useId();
+  const deleteError = deleteFailed ? AUTO_DONE_RULE_DELETE_FAILED : null;
+  useAnnounceOnShow(deleteError);
+
+  return (
+    <li>
+      <Stack gap="none">
+        <Stack direction="horizontal" align="start" justify="space-between" gap={{ narrow: 'condensed', regular: 'spacious' }}>
+          <Stack.Item grow className={styles.text}>
+            <Text id={sentenceId} size="medium" className={styles.sentence}>
+              <RuleSentence parts={sentence} />
+            </Text>
+          </Stack.Item>
+          <Stack.Item shrink={false}>
+            <Stack direction="horizontal" align="center" gap="condensed">
+              <ToggleSwitch aria-labelledby={sentenceId} aria-describedby={saveFailed ? saveErrorId : undefined} size="small" checked={enabled} onChange={onChange} />
+              <ActionMenu>
+                <ActionMenu.Anchor>
+                  <IconButton
+                    icon={KebabHorizontalIcon}
+                    aria-label={`More actions for ${sentenceText(sentence)}`}
+                    description="More actions"
+                    aria-describedby={deleteFailed ? deleteErrorId : undefined}
+                    data-auto-done-rule={id}
+                    variant="invisible"
+                    size="small"
+                  />
+                </ActionMenu.Anchor>
+                <ActionMenu.Overlay align="end" width="small">
+                  <ActionList>
+                    <ActionList.Item onSelect={onEdit}>
+                      <ActionList.LeadingVisual>
+                        <PencilIcon />
+                      </ActionList.LeadingVisual>
+                      Edit
+                    </ActionList.Item>
+                    <ActionList.Item onSelect={onDuplicate}>
+                      <ActionList.LeadingVisual>
+                        <CopyIcon />
+                      </ActionList.LeadingVisual>
+                      Duplicate
+                    </ActionList.Item>
+                    <ActionList.Divider />
+                    <ActionList.Item variant="danger" onSelect={onDelete}>
+                      <ActionList.LeadingVisual>
+                        <TrashIcon />
+                      </ActionList.LeadingVisual>
+                      Delete
+                    </ActionList.Item>
+                  </ActionList>
+                </ActionMenu.Overlay>
+              </ActionMenu>
+            </Stack>
+          </Stack.Item>
+        </Stack>
+        <SettingSaveError id={saveErrorId} failed={saveFailed} />
+        {deleteError ? (
+          <InlineMessage id={deleteErrorId} variant="critical">
+            {deleteError}
+          </InlineMessage>
+        ) : null}
+      </Stack>
+    </li>
+  );
+}
+
+type SuggestionRowProps = { name: string; description: string; addFailed: boolean; onAdd: () => void };
+
+function SuggestionRow({ name, description, addFailed, onAdd }: SuggestionRowProps) {
+  const descriptionId = useId();
+  const errorId = useId();
+  const error = addFailed ? AUTO_DONE_RULE_SAVE_FAILED : null;
+  useAnnounceOnShow(error);
+
+  return (
+    <li>
+      <Stack direction="horizontal" align="start" justify="space-between" gap="spacious">
+        <Stack.Item grow className={styles.text}>
+          <Stack gap="tight">
+            <Text size="medium">{name}</Text>
+            <Text id={descriptionId} size="small" className={styles.suggestionDescription}>
+              {description} unless it has a mention of you that's still in <Text weight="semibold">Mentioned you</Text>.
+            </Text>
+          </Stack>
+        </Stack.Item>
+        <Stack.Item shrink={false}>
+          <Button type="button" size="small" aria-label={`Add suggested rule: ${name}`} aria-describedby={error ? `${descriptionId} ${errorId}` : descriptionId} onClick={onAdd}>
+            Add
+          </Button>
+        </Stack.Item>
+      </Stack>
+      {error ? (
+        <InlineMessage id={errorId} variant="critical">
+          {error}
+        </InlineMessage>
+      ) : null}
+    </li>
+  );
+}
+
+type AutoDoneSettingsProps = {
+  /** The page's heading, which takes focus when the last rule is deleted. */
+  headingRef: RefObject<HTMLHeadingElement | null>;
+};
+
+export function AutoDoneSettings({ headingRef }: AutoDoneSettingsProps) {
+  const [rules, setRules] = useState<AutoDoneFilter[]>([]);
+  const [choices, setChoices] = useState<AutoDoneFilterChoices | null>(null);
+  const [saveFailed, setSaveFailed] = useState<ReadonlySet<number>>(new Set());
+  const [deleteFailed, setDeleteFailed] = useState<ReadonlySet<number>>(new Set());
+  const [confirming, setConfirming] = useState<AutoDoneFilter | null>(null);
+  const [form, setForm] = useState<OpenForm | null>(null);
+  /** Chosen when the page opens. An added one leaves for good, so deleting its rule doesn't offer it again. */
+  const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
+  const [suggestionFailed, setSuggestionFailed] = useState<string | null>(null);
+  const addingRef = useRef(false);
+  const returnFocusRef = useRef<HTMLElement | null>(null);
+  const focusNextRef = useRef<string | null>(null);
+  const rulesTitleId = useId();
+  const suggestionsTitleId = useId();
+
+  useEffect(() => {
+    if (form === null && focusNextRef.current !== null) {
+      focusAfterLastInput(document.querySelector<HTMLElement>(focusNextRef.current));
+      focusNextRef.current = null;
+    }
+  }, [form, rules]);
+
+  function closeForm(focus: string) {
+    focusNextRef.current = focus;
+    setForm(null);
+  }
+
+  function saved(rule: AutoDoneFilter) {
+    setRules((current) => (current.some((other) => other.id === rule.id) ? current.map((other) => (other.id === rule.id ? rule : other)) : [...current, rule]));
+    closeForm(ruleButton(rule.id));
+  }
 
   useEffect(() => {
     let active = true;
-    void Promise.all([getAutoDoneRules(), getAutoDoneBots()]).then(([loadedRules, loadedBots]) => {
+    void Promise.all([getAutoDoneRules(), getAutoDoneChoices()]).then(([loadedRules, loadedChoices]) => {
       if (active) {
-        setSettings(loadedRules);
-        setBots(loadedBots);
+        setRules(loadedRules);
+        setSuggestions(loadedRules.length === 0 ? SUGGESTIONS : []);
+        setChoices(loadedChoices);
       }
     });
     return () => {
@@ -198,139 +261,149 @@ export function AutoDoneSettings({ page }: { page: AutoDonePage }) {
     };
   }, []);
 
-  function markResult(key: string, ok: boolean) {
-    setFailed((current) => (ok ? withoutKey(current, key) : new Set(current).add(key)));
-  }
-
-  async function change(rule: AutoDoneRule, enabled: boolean) {
-    try {
-      await setAutoDoneRule(rule, enabled);
-    } catch {
-      markResult(rule, false);
+  async function addSuggestion({ name, conditions }: Suggestion) {
+    if (addingRef.current) {
       return;
     }
-    markResult(rule, true);
-    setSettings((current) => loaded(current).map((setting) => (setting.rule === rule ? { rule, enabled } : setting)));
-  }
-
-  async function changeBot(login: string, rule: AutoDoneRule, enabled: boolean) {
-    const key = `${login}:${rule}`;
+    addingRef.current = true;
+    setSuggestionFailed(null);
+    let result: AutoDoneFilterSave;
     try {
-      await setAutoDoneBotRule(login, rule, enabled);
+      result = await saveAutoDoneRule(null, conditions);
     } catch {
-      markResult(key, false);
+      setSuggestionFailed(name);
+      return;
+    } finally {
+      addingRef.current = false;
+    }
+    setSuggestions((current) => current.filter((other) => other.name !== name));
+    // The user built the same rule in the form, so it's already in the list.
+    if (result.kind === 'alreadyExists') {
       return;
     }
-    markResult(key, true);
-    setBots((current) => loaded(current).map((bot) => (bot.login === login ? { ...bot, rules: bot.rules.map((setting) => (setting.rule === rule ? { rule, enabled } : setting)) } : bot)));
+    const { rule } = result;
+    focusNextRef.current = ruleButton(rule.id);
+    setRules((current) => [...current, rule]);
   }
 
-  async function addBot(login: string): Promise<boolean> {
+  async function change(id: number, enabled: boolean) {
     try {
-      await addAutoDoneBot(login);
-      // The new bot goes last so it is easy to find; the next visit sorts by name.
-      const reloaded = await getAutoDoneBots();
-      setBots([...reloaded.filter((bot) => bot.login !== login), ...reloaded.filter((bot) => bot.login === login)]);
+      await setAutoDoneRuleEnabled(id, enabled);
     } catch {
-      markResult('add', false);
-      return false;
-    }
-    markResult('add', true);
-    setAddedLogin(login);
-    setRemovedLogin(null);
-    setAdding(false);
-    return true;
-  }
-
-  async function removeBot(login: string) {
-    const key = `remove:${login}`;
-    try {
-      await removeAutoDoneBot(login);
-    } catch {
-      markResult(key, false);
+      setSaveFailed((current) => withId(current, id, true));
       return;
     }
-    markResult(key, true);
-    setBots((current) => loaded(current).filter((bot) => bot.login !== login));
-    setRemovedLogin(login);
-    setAddedLogin((current) => (current === login ? null : current));
-    (addButton.current ?? addInput.current)?.focus();
+    setSaveFailed((current) => withId(current, id, false));
+    setRules((current) => current.map((rule) => (rule.id === id ? { ...rule, enabled } : rule)));
   }
 
-  function dismissRemoved() {
-    setRemovedLogin(null);
-    (addButton.current ?? addInput.current)?.focus();
+  function askToDelete(rule: AutoDoneFilter) {
+    returnFocusRef.current = moreButton(rule.id);
+    setConfirming(rule);
   }
 
-  function stopAdding() {
-    setAdding(false);
-  }
-
-  // The button and the field swap places, so focus follows the control the user just used.
-  useEffect(() => {
-    if (adding) {
-      addInput.current?.focus();
-    } else if (wasAdding.current) {
-      addButton.current?.focus();
+  // The dialog closes first and returns focus to the rule's button, which is where a failure leaves it.
+  async function remove(id: number) {
+    setConfirming(null);
+    setDeleteFailed((current) => withId(current, id, false));
+    try {
+      await deleteAutoDoneRule(id);
+    } catch {
+      setDeleteFailed((current) => withId(current, id, true));
+      return;
     }
-    wasAdding.current = adding;
-  }, [adding]);
-
-  useAnnounceOnShow(addedLogin === null ? null : describeBotAdded(addedLogin));
-  useAnnounceOnShow(removedLogin === null ? null : describeBotRemoved(removedLogin));
-
-  if (!settings || !bots) {
-    return null;
+    const index = rules.findIndex((rule) => rule.id === id);
+    const neighbor = rules[index + 1] ?? rules[index - 1];
+    focusAfterLastInput(neighbor ? moreButton(neighbor.id) : headingRef.current);
+    setRules((current) => current.filter((rule) => rule.id !== id));
   }
 
-  const isOn = (rule: AutoDoneRule) => settings.some((setting) => setting.rule === rule && setting.enabled);
+  if (form && choices) {
+    return <AutoDoneForm ruleId={form.ruleId} initialRows={form.rows} choices={choices} onSaved={saved} onCancel={() => closeForm(form.openedBy)} />;
+  }
 
   return (
     <Stack gap="spacious">
-      <AutoDoneGroup {...GROUPS[page]} isOn={isOn} hasFailed={(rule) => failed.has(rule)} onChange={(rule, enabled) => void change(rule, enabled)} />
-      {page === 'bots' ? (
-        <Stack gap="normal">
-          <Stack gap="none">
-            <Heading as="h3" variant="small">
-              Custom rules
-            </Heading>
-            <Text as="p" size="small" className={styles.caption}>
-              Each bot you add here uses its own switches instead of the default switches.
+      <Stack gap="condensed">
+        <Text as="p" size="medium" className={styles.intro}>
+          Choose which issues and pull requests to mark as done automatically.
+        </Text>
+        <Text as="p" size="medium" className={styles.intro}>
+          When an issue or pull request meets a rule's conditions, it's marked as done on GitHub and hidden in GitThreads. A rule takes effect only for activity that happens after you turn it on.
+        </Text>
+      </Stack>
+      {choices ? (
+        <TitledBox
+          title="Rules"
+          titleId={rulesTitleId}
+          action={
+            <Button type="button" leadingVisual={PlusIcon} data-auto-done-add onClick={() => setForm({ ruleId: null, rows: newDraft(), openedBy: ADD_BUTTON })}>
+              Add rule
+            </Button>
+          }
+        >
+          {rules.length > 0 ? (
+            <ul aria-labelledby={rulesTitleId} className={styles.rules}>
+              {rules.map((rule) => (
+                <RuleRow
+                  key={rule.id}
+                  id={rule.id}
+                  sentence={describeAutoDoneRule(rule.conditions, choices)}
+                  enabled={rule.enabled}
+                  saveFailed={saveFailed.has(rule.id)}
+                  deleteFailed={deleteFailed.has(rule.id)}
+                  onChange={(enabled) => void change(rule.id, enabled)}
+                  onEdit={() => setForm({ ruleId: rule.id, rows: draftFromConditions(rule.conditions), openedBy: ruleButton(rule.id) })}
+                  onDuplicate={() => setForm({ ruleId: null, rows: draftFromConditions(rule.conditions), openedBy: ruleButton(rule.id) })}
+                  onDelete={() => askToDelete(rule)}
+                />
+              ))}
+            </ul>
+          ) : null}
+          {rules.length === 0 || suggestions.length > 0 ? (
+            <Stack gap="normal" padding="normal">
+              {rules.length === 0 ? (
+                <Text as="p" size="medium" className={styles.empty}>
+                  No rules yet.
+                </Text>
+              ) : null}
+              {suggestions.length > 0 ? (
+                <Stack gap="cozy" padding="normal" className={styles.suggestions}>
+                  <Heading as="h4" variant="small" id={suggestionsTitleId} className={styles.suggestionsTitle}>
+                    Suggested rules
+                  </Heading>
+                  <ul aria-labelledby={suggestionsTitleId} className={styles.suggestionList}>
+                    {suggestions.map((suggestion) => (
+                      <SuggestionRow key={suggestion.name} name={suggestion.name} description={suggestion.description} addFailed={suggestionFailed === suggestion.name} onAdd={() => void addSuggestion(suggestion)} />
+                    ))}
+                  </ul>
+                </Stack>
+              ) : null}
+            </Stack>
+          ) : null}
+        </TitledBox>
+      ) : null}
+      {confirming && choices ? (
+        <Dialog
+          role="alertdialog"
+          title="Delete this rule?"
+          width="large"
+          returnFocusRef={returnFocusRef}
+          onClose={() => setConfirming(null)}
+          footerButtons={[
+            { buttonType: 'default', content: 'Cancel', autoFocus: true, onClick: () => setConfirming(null) },
+            { buttonType: 'danger', content: 'Delete', onClick: () => void remove(confirming.id) },
+          ]}
+        >
+          <Stack gap="normal">
+            <Text as="p" size="medium" className={styles.line}>
+              <RuleSentence parts={describeAutoDoneRule(confirming.conditions, choices)} />.
+            </Text>
+            <Text as="p" size="medium" className={styles.line}>
+              Threads this rule already marked as done stay done.
             </Text>
           </Stack>
-          {bots.map((bot) => (
-            <BotSection
-              key={bot.login}
-              bot={bot}
-              added={bot.login === addedLogin}
-              removeFailed={failed.has(`remove:${bot.login}`)}
-              hasFailed={(rule) => failed.has(`${bot.login}:${rule}`)}
-              onChange={(rule, enabled) => void changeBot(bot.login, rule, enabled)}
-              onRemove={() => void removeBot(bot.login)}
-            />
-          ))}
-          {removedLogin ? (
-            <Banner title="Bot removed" hideTitle variant="success" onDismiss={dismissRemoved}>
-              <Banner.Description>{describeBotRemoved(removedLogin)}</Banner.Description>
-            </Banner>
-          ) : null}
-          {adding ? (
-            <Stack gap="normal">
-              <AddBotField listed={bots.map((bot) => bot.login)} onAdd={addBot} failed={failed.has('add')} inputRef={addInput} />
-              <div>
-                <Button size="small" onClick={stopAdding}>
-                  Cancel
-                </Button>
-              </div>
-            </Stack>
-          ) : (
-            <div>
-              <Button ref={addButton} onClick={() => setAdding(true)}>
-                Add custom rule
-              </Button>
-            </div>
-          )}
-        </Stack>
+        </Dialog>
       ) : null}
     </Stack>
   );

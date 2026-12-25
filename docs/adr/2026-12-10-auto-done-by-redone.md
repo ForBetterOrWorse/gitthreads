@@ -1,6 +1,7 @@
 ---
 date: 2026-12-10
 status: accepted
+amended-by: [2026-12-25-auto-done-rule-format.md]
 ---
 
 # ADR: Auto-done marks Done again instead of unsubscribing

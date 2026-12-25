@@ -455,11 +455,11 @@ impl Linker<'_> {
                         .and_then(|pull_request| pull_request.facts.state);
                     if matches!(state, Some(SubjectState::Merged | SubjectState::Closed)) {
                         branch_check_due = branch_check::answer_is_missing(&tx, &thread.id)?;
-                        let switches = auto_done::AutoDoneSwitches::load(&tx)?;
+                        let rules = auto_done::AutoDoneRules::load(&tx)?;
                         changed |= auto_done::apply(
                             &tx,
                             &thread.id,
-                            &switches,
+                            &rules,
                             auto_done::Trigger::Sync,
                             Timestamp::now(),
                         )?;

@@ -79,12 +79,17 @@ Signing out deletes the changes still queued, so the Sign out dialog first sends
 
 The Auto-done and Desktop alerts switches save to the local database, and a switch moves only after its save works. A failed save shows an error under that switch about disk space, since a full disk is the realistic cause. Pressing the switch again is the retry. When loading these settings fails, the page stays blank, because only a damaged database causes that and it breaks the whole app.
 
-## Adding a bot to Auto-done
+## Auto-done rules
 
-The Add custom rule box asks GitHub whether a typed name is a bot account.
+- **A rule that fails to save keeps the form open,** with everything the user chose, and an error beside its buttons. Pressing Save rule again is the retry. The error is about disk space, as for the switches.
+- **A rule equal to another one isn't saved.** The form says so, because the fix is to change a condition.
+- **A rule that fails to delete stays in the list,** with an error under it. Choosing Delete again is the retry.
+- **A failed match count shows nothing.** The rule can be saved without it.
 
-- **It is never retried.** The next pause in typing asks again.
-- **A failed or negative lookup doesn't block adding.** The lookup is advice. A private bot owned by an organization can be invisible to the user's token.
+A login typed in a rule's author picker that the app doesn't know is looked up on GitHub, to see whether it is a bot account.
+
+- **The lookup is never retried.** The next pause in typing asks again.
+- **A failed or negative lookup doesn't block adding.** The lookup is advice, and the picker still offers to add the name as a bot or a person. A private bot owned by an organization can be invisible to the user's token.
 
 ## Queued actions
 
@@ -111,7 +116,8 @@ Mark as read, Mark as done, Unsubscribe, and Subscribe change the screen at once
 | News check                         | App        | The app                                                 | Nothing, unless no post is stored: the empty screen says when the next check runs                        |
 | GitHub status check                | App        | The app                                                 | The last good result, then an unknown state once that result is too old                                  |
 | Auto-done Done                     | App        | The app                                                 | App banner after repeated failures. The thread lists again                                               |
-| Bot lookup in Auto-done            | User       | Nobody. More typing asks again                          | Inside the Add custom rule box                                                                           |
+| Bot lookup in Auto-done            | User       | Nobody. More typing asks again                          | Nothing about the failure. The author picker offers to add the name as a bot or a person                 |
+| Save or delete an Auto-done rule   | User       | The user                                                | Beside the form's buttons, or under the rule or suggestion                                               |
 | Conversation and PR checks         | Open       | The app for passing failures, the user for fixable ones | Error in place of the content, or a warning above the saved copy                                         |
 | Comment image that doesn't load    | App        | The app asks once for a fresh link to an upload         | A placeholder in the image's place. No warning when asking fails                                         |
 | Triage actions, read on open       | User       | The app. For a local save failure, the user             | App banner. The pane banner when new updates on the open thread block the press                          |
