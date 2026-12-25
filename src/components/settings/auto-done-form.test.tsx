@@ -223,10 +223,10 @@ describe('the Auto-done rule form', () => {
     const user = await addRule();
     const dialog = await search(user, 'Label', 'Bug');
     expect(within(dialog).getByRole('option', { name: 'bugfix' })).toBeInTheDocument();
-    await user.click(within(dialog).getByRole('option', { name: "Use 'Bug'" }));
+    await user.click(within(dialog).getByRole('option', { name: "Add 'Bug'" }));
     await user.clear(within(dialog).getByRole('combobox'));
     await user.type(within(dialog).getByRole('combobox'), 'wip');
-    await user.click(within(dialog).getByRole('option', { name: "Use 'wip'" }));
+    await user.click(within(dialog).getByRole('option', { name: "Add 'wip'" }));
     await user.keyboard('{Escape}');
 
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());

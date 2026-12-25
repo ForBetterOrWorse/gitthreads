@@ -10,11 +10,11 @@ function draft(authors: string[], ...rows: [DraftField, ...string[]][]): DraftRo
 }
 
 const BOTH: [DraftField, ...string[]] = ['type', 'issue', 'pull-request'];
-const HIDDEN = 'are marked as done on GitHub and hidden in GitThreads';
+const HIDDEN = 'Saving this rule only affects later matches, which are marked as done on GitHub and hidden in GitThreads';
 const BRANCH = 'Your merged pull requests are hidden only after their branch is deleted.';
-const PR_OPEN = "You'll still see a pull request that mentions you, requests your review, or is assigned to you.";
-const PR_ENDED = "You'll still see a pull request that mentions you.";
-const BOTH_OPEN = "You'll still see an issue or pull request that mentions you, requests your review, or is assigned to you.";
+const PR_OPEN = 'Matches that mention you, request your review, or are assigned to you stay in GitThreads.';
+const ISSUE_OPEN = 'Matches that mention you or are assigned to you stay in GitThreads.';
+const ENDED = 'Matches that mention you stay in GitThreads.';
 
 describe('the Auto-done rule draft', () => {
   it('should agree with the core on which rules are complete', () => {
@@ -30,27 +30,27 @@ describe('the Auto-done rule draft', () => {
   });
 
   it.each<[string, DraftRow[], string, string]>([
-    ['new pull requests', draft(['people'], ['type', 'pull-request'], ['status', 'new']), `New pull requests ${HIDDEN} until a person comments or reviews.`, PR_OPEN],
-    ['new issues', draft(['people'], ['type', 'issue'], ['status', 'new']), `New issues ${HIDDEN} until a person comments.`, "You'll still see an issue that mentions you or is assigned to you."],
-    ['merged, which only pull requests are', draft(['bots'], BOTH, ['status', 'merged']), `Merged pull requests ${HIDDEN}.`, PR_ENDED],
-    ['your merged', draft(['you'], BOTH, ['status', 'merged']), `Your merged pull requests ${HIDDEN} after their branch is deleted.`, PR_ENDED],
-    ['your merged and closed', draft(['you'], ['type', 'pull-request'], ['status', 'closed', 'merged']), `Your merged and closed pull requests ${HIDDEN}. ${BRANCH}`, PR_ENDED],
-    ['your open', draft(['you'], ['type', 'pull-request'], ['status', 'open']), `Your open pull requests ${HIDDEN}.`, "You'll still see a pull request that mentions you or is assigned to you."],
-    ['three statuses of both types', draft(['people'], BOTH, ['status', 'new', 'open', 'closed']), `New, open, and closed issues and pull requests ${HIDDEN}.`, BOTH_OPEN],
-    ['new and closed issues', draft(['people'], ['type', 'issue'], ['status', 'new', 'closed']), `New and closed issues ${HIDDEN}. New ones come back when a person comments.`, "You'll still see an issue that mentions you or is assigned to you."],
-    ['your new and merged', draft(['you', 'people'], ['type', 'pull-request'], ['status', 'new', 'merged']), `New and merged pull requests ${HIDDEN}. New ones come back when a person comments or reviews. ${BRANCH}`, PR_OPEN],
-    ['any status, you among the authors', draft(['you', 'bots'], BOTH, ['label', 'label:stale']), `Matching issues and pull requests ${HIDDEN}. ${BRANCH}`, BOTH_OPEN],
-    ['every state chosen', draft(['people'], ['type', 'pull-request'], ['status', 'open', 'draft', 'merged', 'closed']), `Matching pull requests ${HIDDEN}.`, PR_OPEN],
-    ['closed of both types', draft(['people'], BOTH, ['status', 'closed']), `Closed issues and pull requests ${HIDDEN}.`, "You'll still see an issue or pull request that mentions you."],
+    ['new pull requests', draft(['people'], ['type', 'pull-request'], ['status', 'new']), `${HIDDEN} until a person comments or reviews.`, PR_OPEN],
+    ['new issues', draft(['people'], ['type', 'issue'], ['status', 'new']), `${HIDDEN} until a person comments.`, ISSUE_OPEN],
+    ['merged, which only pull requests are', draft(['bots'], BOTH, ['status', 'merged']), `${HIDDEN}.`, ENDED],
+    ['your merged', draft(['you'], BOTH, ['status', 'merged']), `${HIDDEN} after their branch is deleted.`, ENDED],
+    ['your merged and closed', draft(['you'], ['type', 'pull-request'], ['status', 'closed', 'merged']), `${HIDDEN}. ${BRANCH}`, ENDED],
+    ['your open', draft(['you'], ['type', 'pull-request'], ['status', 'open']), `${HIDDEN}.`, ISSUE_OPEN],
+    ['three statuses of both types', draft(['people'], BOTH, ['status', 'new', 'open', 'closed']), `${HIDDEN}.`, PR_OPEN],
+    ['new and closed issues', draft(['people'], ['type', 'issue'], ['status', 'new', 'closed']), `${HIDDEN}. Newly opened matches come back when a person comments.`, ISSUE_OPEN],
+    ['your new and merged', draft(['you', 'people'], ['type', 'pull-request'], ['status', 'new', 'merged']), `${HIDDEN}. Newly opened matches come back when a person comments or reviews. ${BRANCH}`, PR_OPEN],
+    ['any status, you among the authors', draft(['you', 'bots'], BOTH, ['label', 'label:stale']), `${HIDDEN}. ${BRANCH}`, PR_OPEN],
+    ['every state chosen', draft(['people'], ['type', 'pull-request'], ['status', 'open', 'draft', 'merged', 'closed']), `${HIDDEN}.`, PR_OPEN],
+    ['closed of both types', draft(['people'], BOTH, ['status', 'closed']), `${HIDDEN}.`, ENDED],
   ])('should describe %s', (_, rows, effect, stillShown) => {
     expect(describeDraft(rows)).toEqual({ effect, stillShown });
   });
 
   it.each<[number, DraftRow[], string]>([
-    [12, draft(['people'], ['type', 'pull-request']), "Matches 12 pull requests in GitThreads now. Saving this rule doesn't hide them."],
-    [1, draft(['people'], BOTH, ['status', 'draft']), "Matches 1 pull request in GitThreads now. Saving this rule doesn't hide it."],
-    [1, draft(['people'], BOTH, ['label', 'label:a']), "Matches 1 issue or pull request in GitThreads now. Saving this rule doesn't hide it."],
-    [0, draft(['people'], ['type', 'issue']), 'Matches no issues in GitThreads now.'],
+    [12, draft(['people'], ['type', 'pull-request']), 'Matches 12 pull requests in your GitThreads inbox.'],
+    [1, draft(['people'], BOTH, ['status', 'draft']), 'Matches 1 pull request in your GitThreads inbox.'],
+    [1, draft(['people'], BOTH, ['label', 'label:a']), 'Matches 1 issue or pull request in your GitThreads inbox.'],
+    [0, draft(['people'], ['type', 'issue']), 'Matches no issues in your GitThreads inbox.'],
   ])('should word %i matches', (count, rows, line) => {
     expect(describeMatches(rows, count)).toBe(line);
   });

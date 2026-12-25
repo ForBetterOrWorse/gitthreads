@@ -180,12 +180,12 @@ function subjectNoun(draft: DraftRow[]): Noun {
   return types.length === 1 ? (types[0] as Noun) : 'both';
 }
 
-/** "a", "a and b", or "a, b, and c", with "or" for a choice. */
-function list(items: string[], conjunction: 'and' | 'or'): string {
+/** "a", "a or b", or "a, b, or c". */
+function orList(items: string[]): string {
   if (items.length < 3) {
-    return items.join(` ${conjunction} `);
+    return items.join(' or ');
   }
-  return `${items.slice(0, -1).join(', ')}, ${conjunction} ${items[items.length - 1]}`;
+  return `${items.slice(0, -1).join(', ')}, or ${items[items.length - 1]}`;
 }
 
 /** What a complete draft does, and which of its matches the user still sees. */
@@ -199,41 +199,37 @@ export function describeDraft(draft: DraftRow[]): { effect: string; stillShown: 
   const newAndEnded = statuses[0] === 'new' && statuses.length > 1 && statuses.slice(1).every((status) => status === 'merged' || status === 'closed');
   const comments = noun === 'issue' ? 'comments' : 'comments or reviews';
 
-  // Without a status, the subject alone would read as every issue or pull request.
-  const adjectives = statuses.length === 0 || coversEveryState(statuses) ? ['matching'] : statuses;
-  const subject = [...(onlyYou ? ['your'] : []), list(adjectives, 'and'), PLURALS[noun]].join(' ');
   let suffix = '';
   if (onlyNew) {
     suffix = ` until a person ${comments}`;
   } else if (onlyYou && onlyMerged) {
     suffix = ' after their branch is deleted';
   }
-  const sentences = [`${subject.charAt(0).toUpperCase()}${subject.slice(1)} are marked as done on GitHub and hidden in GitThreads${suffix}.`];
+  const sentences = [`Saving this rule only affects later matches, which are marked as done on GitHub and hidden in GitThreads${suffix}.`];
   if (newAndEnded) {
-    sentences.push(`New ones come back when a person ${comments}.`);
+    sentences.push(`Newly opened matches come back when a person ${comments}.`);
   }
   const canMatchYourMerged = authors.includes('group:you') && noun !== 'issue' && (statuses.length === 0 || statuses.includes('merged'));
   if (canMatchYourMerged && !(onlyYou && onlyMerged)) {
     sentences.push('Your merged pull requests are hidden only after their branch is deleted.');
   }
 
-  const one = noun === 'issue' ? 'an issue' : noun === 'pull-request' ? 'a pull request' : 'an issue or pull request';
   const canMatchOpen = statuses.length === 0 || statuses.some((status) => status === 'new' || status === 'open' || status === 'draft');
   // Nobody is asked to review an issue, or their own pull request.
   const reviews = noun !== 'issue' && !onlyYou;
-  const reasons = canMatchOpen ? ['mentions you', ...(reviews ? ['requests your review'] : []), 'is assigned to you'] : ['mentions you'];
+  const reasons = canMatchOpen ? ['mention you', ...(reviews ? ['request your review'] : []), 'are assigned to you'] : ['mention you'];
 
-  return { effect: sentences.join(' '), stillShown: `You'll still see ${one} that ${list(reasons, 'or')}.` };
+  return { effect: sentences.join(' '), stillShown: `Matches that ${orList(reasons)} stay in GitThreads.` };
 }
 
 /** How many threads in the app a complete draft matches. */
 export function describeMatches(draft: DraftRow[], count: number): string {
   const noun = subjectNoun(draft);
   if (count === 0) {
-    return `Matches no ${noun === 'both' ? 'issues or pull requests' : PLURALS[noun]} in GitThreads now.`;
+    return `Matches no ${noun === 'both' ? 'issues or pull requests' : PLURALS[noun]} in your GitThreads inbox.`;
   }
   const one = noun === 'both' ? 'issue or pull request' : noun === 'issue' ? 'issue' : 'pull request';
-  return `Matches ${count} ${count === 1 ? one : PLURALS[noun]} in GitThreads now. Saving this rule doesn't hide ${count === 1 ? 'it' : 'them'}.`;
+  return `Matches ${count} ${count === 1 ? one : PLURALS[noun]} in your GitThreads inbox.`;
 }
 
 // The typed-name rules below mirror the core's, which refuses a rule holding any other name.

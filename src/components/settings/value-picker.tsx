@@ -211,7 +211,7 @@ function SearchPicker({ field, title, anchor, open, onOpenChange, values, select
     if (field === 'label' || field === 'repository') {
       const id = field === 'label' ? labelId(typed) : repositoryId(typed);
       if (id !== null && !known.has(id)) {
-        listed.push({ id, text: `Use '${typed}'` });
+        listed.push({ id, text: `Add '${typed}'` });
       }
     } else if (offersLogin) {
       const addAs = (kind: 'person' | 'bot'): PickerItem => ({ id: `${kind}:${login.login}`, text: `Add '${login.login}' as a ${kind}`, groupId: 'people' });

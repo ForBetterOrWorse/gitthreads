@@ -165,16 +165,12 @@ export function AutoDoneForm({ ruleId, initialRows, choices, onSaved, onCancel }
         {description ? (
           <Stack gap="condensed">
             <Text as="p" size="medium" className={styles.line}>
+              {count === null ? null : `${describeMatches(rows, count)} `}
               {description.effect}
             </Text>
             <Text as="p" size="medium" className={styles.line}>
               {description.stillShown}
             </Text>
-            {count === null ? null : (
-              <Text as="p" size="medium" className={styles.line}>
-                {describeMatches(rows, count)}
-              </Text>
-            )}
           </Stack>
         ) : null}
         <Stack direction="horizontal" align="center" gap="condensed" wrap="wrap">

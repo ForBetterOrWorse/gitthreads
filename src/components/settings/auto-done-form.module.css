@@ -5,6 +5,8 @@
 }
 
 .line {
+  /* As wide as the conditions box above it. */
+  max-inline-size: none;
   margin: 0;
   overflow-wrap: anywhere;
 }
