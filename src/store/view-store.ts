@@ -19,7 +19,7 @@ export type ReadFilter = 'read' | 'unread';
 export type AuthorFilter = 'people' | 'bot';
 
 /** The state of a thread's reminder, which the Reminders list filters by (`reminderState`). */
-export type ReminderFilter = 'due' | 'upcoming' | 'opened';
+export type ReminderFilter = 'upcoming' | 'past';
 
 /**
  * An empty array leaves that part unfiltered. Choices within a part combine with OR, and the parts combine with AND.

@@ -1,13 +1,17 @@
-import { Dialog, FormControl, Radio, RadioGroup, Stack, Text, TextInput, type DialogButtonProps } from '@primer/react';
+import { Banner, Dialog, FormControl, Radio, RadioGroup, Stack, TextInput, type DialogButtonProps } from '@primer/react';
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { flushSync } from 'react-dom';
 import { focusAfterLastInput, focusPane } from '../../hooks/focus-pane';
 import { checkCustomTime, defaultCustomTime, latestReminderTime, presetTime, reminderPresets, toFieldValue, type CustomTimeProblem, type PresetId } from '../../inbox/reminder-times';
 import type { Thread } from '../../ipc/bindings/Thread';
+import type { ThreadReminder } from '../../ipc/bindings/ThreadReminder';
+import { reminderState } from '../../inbox/reminder-state';
 import { applyPending, useInboxStore } from '../../store/inbox-store';
 import { useViewStore, type ReminderTarget } from '../../store/view-store';
 import { formatDateTime } from '../app-shell/format-time';
+import { leavesWhen } from '../thread-list/reminder-text';
 import { SubjectIcon } from '../thread-list/subject-icon';
+import { useStartOfToday } from '../thread-list/use-start-of-today';
 import styles from './reminder-dialog.module.css';
 
 const PRESET_LABELS: Record<PresetId, string> = { laterToday: 'Later today', tomorrow: 'Tomorrow', nextWeek: 'Next week' };
@@ -22,6 +26,19 @@ const PROBLEM_MESSAGES: Record<CustomTimeProblem, string> = {
 
 function formatPresetTime(time: Date): string {
   return time.toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+}
+
+/** What the dialog says about the reminder the thread has. */
+function currentText(reminder: ThreadReminder, today: number): string {
+  switch (reminderState(reminder)) {
+    case 'upcoming':
+      return `Your reminder is set for ${formatDateTime(reminder.dueAt)}.`;
+    case 'due':
+      // The 7 days are Rust's, which sets `leavesAt` only once the thread is opened.
+      return 'This reminder already went off. The thread will be removed from Reminders 7 days after you open it.';
+    case 'opened':
+      return `This reminder already went off. The thread will be removed from Reminders ${leavesWhen(reminder.leavesAt as string, today)}.`;
+  }
 }
 
 /** Gives focus back to the control that opened the dialog, or to what is left of it. */
@@ -80,7 +97,9 @@ function ReminderForm({ thread }: { thread: Thread }) {
   const firstChoiceRef = useRef<HTMLInputElement>(null);
   const fieldRef = useRef<HTMLInputElement>(null);
   const formId = useId();
+  const today = useStartOfToday();
   const title = reminder ? 'Change reminder' : 'Set reminder';
+  const isPast = reminder !== null && reminderState(reminder) !== 'upcoming';
   const subtitle = (
     <Stack as="span" direction="horizontal" gap="condensed" align="start">
       <SubjectIcon thread={thread} />
@@ -125,7 +144,6 @@ function ReminderForm({ thread }: { thread: Thread }) {
   }
 
   const footerButtons: DialogButtonProps[] = [
-    ...(reminder ? [{ content: 'Remove reminder', className: styles.remove, onClick: handleRemove }] : []),
     { content: 'Cancel', onClick: close },
     { buttonType: 'primary', content: title, type: 'submit', form: formId },
   ];
@@ -136,9 +154,15 @@ function ReminderForm({ thread }: { thread: Thread }) {
       <form id={formId} noValidate onSubmit={handleSubmit}>
         <Stack gap="normal">
           {reminder ? (
-            <Text as="p" size="medium" className={styles.current}>
-              {reminder.isDue || reminder.leavesAt !== null ? `Your reminder came due on ${formatDateTime(reminder.dueAt)}.` : `Your reminder is set for ${formatDateTime(reminder.dueAt)}.`}
-            </Text>
+            <Banner
+              variant="info"
+              title="Current reminder"
+              hideTitle
+              // A reminder that has come due leaves on its own, so only an upcoming one can be removed.
+              primaryAction={isPast ? undefined : <Banner.PrimaryAction onClick={handleRemove}>Remove reminder</Banner.PrimaryAction>}
+            >
+              <Banner.Description>{currentText(reminder, today)}</Banner.Description>
+            </Banner>
           ) : null}
           <RadioGroup name="reminder-time" onChange={(selected) => setChoice(selected as PresetId | 'custom')}>
             <RadioGroup.Label>{reminder ? 'New time' : 'Time'}</RadioGroup.Label>

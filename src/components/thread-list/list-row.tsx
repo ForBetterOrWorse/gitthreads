@@ -23,6 +23,8 @@ type ListRowProps = {
   time: string;
   /** What changed since the user last read it, shown under the time. The accessible name in `label` lists it in full. */
   update?: string | null;
+  /** Ends a tall row's third line. It stays while the row's actions cover the time. */
+  corner?: ReactNode;
   open: boolean;
   /** The one row (and its controls) in the tab order. */
   tabbable: boolean;
@@ -62,6 +64,7 @@ export function ListRow({
   due = false,
   time,
   update = null,
+  corner,
   layout,
   tall = false,
   open,
@@ -144,6 +147,7 @@ export function ListRow({
           </span>
           {update ? <span className={styles.update}>{update}</span> : null}
         </div>
+        {corner ? <div className={styles.corner}>{corner}</div> : null}
         <div className={styles.actions}>{actions}</div>
       </div>
     </div>

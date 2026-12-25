@@ -231,19 +231,6 @@
   line-height: var(--text-body-lineHeight-medium);
 }
 
-/* The reminder never shrinks, so the repository name truncates first. In a narrow list the row's actions clip the line. */
-.reminderLine {
-  overflow: hidden;
-}
-
-.reminder {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: var(--base-size-4);
-  white-space: nowrap;
-}
-
 /* The updateLine layout (a repository view row with an update) reserves the line below the title for the label. */
 .row[data-layout='updateLine'] .text {
   min-block-size: calc(var(--row-title-line) + var(--row-meta-line));
@@ -347,6 +334,18 @@
   margin-block-start: var(--row-meta-gap);
   min-block-size: max(calc(var(--text-body-size-small) * var(--text-body-lineHeight-medium)), calc(var(--row-meta-line) - var(--row-meta-gap)));
   line-height: var(--text-body-lineHeight-medium);
+}
+
+.corner {
+  display: flex;
+  align-self: end;
+  align-items: center;
+  gap: var(--base-size-4);
+  min-block-size: var(--base-size-20);
+  margin-block-end: calc((var(--row-block-size) - var(--row-title-line) - var(--row-meta-line) - var(--row-author-line)) / 2);
+  color: var(--fgColor-muted);
+  font-size: var(--text-body-size-small);
+  white-space: nowrap;
 }
 
 .actions {

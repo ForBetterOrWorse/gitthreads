@@ -100,13 +100,28 @@ describe('ReminderDialog', () => {
     await user.keyboard('h');
     const again = await screen.findByRole('dialog', { name: 'Change reminder' });
     await waitFor(() => expect(within(again).getByRole('radio', { name: 'Later today' })).toHaveFocus());
-    await user.tab();
-    expect(within(again).getByRole('button', { name: 'Remove reminder' })).toHaveFocus();
+    await user.tab({ shift: true });
+    // The banner renders its button twice and CSS shows one, which jsdom doesn't apply.
+    const [, shown] = within(again).getAllByRole('button', { name: 'Remove reminder' });
+    expect(shown).toHaveFocus();
     await user.keyboard('{Enter}');
 
     expect(removeReminder).toHaveBeenCalledExactlyOnceWith({ ids: thread.notificationIds });
     await waitFor(() => expect(row).toHaveFocus());
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    { state: 'due', reminder: { dueAt: '2026-01-14T09:00:00Z', isDue: true, leavesAt: null } },
+    { state: 'opened', reminder: { dueAt: '2026-01-14T09:00:00Z', isDue: false, leavesAt: '2026-01-21T15:00:00Z' } },
+  ])('should not offer to remove a $state reminder', async ({ reminder }) => {
+    useInboxStore.setState({ threads: [{ ...thread, reminder }] });
+    render(<Harness />);
+
+    act(() => useViewStore.getState().openReminderDialog(thread.rowKey, null));
+
+    const dialog = await screen.findByRole('dialog', { name: 'Change reminder' });
+    expect(within(dialog).queryByRole('button', { name: 'Remove reminder' })).not.toBeInTheDocument();
   });
 
   it('should return focus to More actions after opening from its menu', async () => {

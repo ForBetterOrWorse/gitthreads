@@ -4,10 +4,10 @@ import {
   ClockIcon,
   DotFillIcon,
   DotIcon,
-  EyeIcon,
   FilterIcon,
   GitMergeIcon,
   GitPullRequestIcon,
+  HistoryIcon,
   HubotIcon,
   IssueClosedIcon,
   IssueDraftIcon,
@@ -28,7 +28,7 @@ import styles from './filter-menu.module.css';
 /** The trigger's id. The Shift+S shortcut clicks it to open the menu. */
 export const FILTER_BUTTON_ID = 'filter-menu-button';
 
-export type IconTone = 'muted' | 'open' | 'done' | 'closed' | 'accent' | 'success' | 'danger' | 'attention' | 'severe';
+export type IconTone = 'muted' | 'open' | 'done' | 'closed' | 'accent' | 'success' | 'danger' | 'attention';
 
 export type FilterOption = { value: string; label: string; icon: Icon; tone: IconTone };
 
@@ -105,9 +105,8 @@ const REMINDER_GROUP: FilterGroup = {
   id: 'reminders',
   heading: 'Reminder',
   options: [
-    { value: 'due', label: 'Due', icon: DotFillIcon, tone: 'severe' },
     { value: 'upcoming', label: 'Upcoming', icon: ClockIcon, tone: 'muted' },
-    { value: 'opened', label: 'Opened', icon: EyeIcon, tone: 'muted' },
+    { value: 'past', label: 'Past', icon: HistoryIcon, tone: 'muted' },
   ],
 };
 

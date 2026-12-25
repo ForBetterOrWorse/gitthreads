@@ -83,9 +83,9 @@ export function ThreadList() {
   const items = useMemo(() => selectItems(visible, { nav, filters, query, scope }), [visible, nav, filters, query, scope]);
   const ids = useMemo(() => items.map((item) => item.key), [items]);
   const showRepoName = showsRepoName(nav, scope, query);
-  const heights = useMemo(() => items.map((item) => rowHeight(item.thread, showRepoName)), [items, showRepoName]);
-  const today = useStartOfToday();
   const inReminders = showsReminders(nav, scope, query);
+  const heights = useMemo(() => items.map((item) => rowHeight(item.thread, showRepoName, inReminders)), [items, showRepoName, inReminders]);
+  const today = useStartOfToday();
   // Date headers assume a newest-first list, which Reminders is not.
   const headers = useMemo(() => (inReminders ? items.map(() => null) : sectionStarts(items, new Date(today))), [items, today, inReminders]);
   const noun = listNoun(nav, scope, query);

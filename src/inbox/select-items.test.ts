@@ -440,11 +440,9 @@ describe('the Reminders list', () => {
   ];
 
   it.each<[string, Partial<ListFilters>, string[]]>([
-    ['Due', { reminders: ['due'] }, ['duePr']],
     ['Upcoming', { reminders: ['upcoming'] }, ['upcomingIssue']],
-    ['Opened', { reminders: ['opened'] }, ['openedIssue']],
-    ['Due and Opened', { reminders: ['due', 'opened'] }, ['duePr', 'openedIssue']],
-    ['Issues and Opened', { types: ['issue'], reminders: ['opened'] }, ['openedIssue']],
+    ['Past', { reminders: ['past'] }, ['duePr', 'openedIssue']],
+    ['Issues and Past', { types: ['issue'], reminders: ['past'] }, ['openedIssue']],
     ['an Unread, a status, a check, and an author filter, which are hidden there', { readStates: ['unread'], statuses: ['merged'], checks: ['failing'], authors: ['people'] }, ['duePr', 'upcomingIssue', 'openedIssue']],
   ])('should filter by %s', (_name, filters, expected) => {
     expect(select(byName(), { nav: reminders, filters: { ...NO_FILTERS, ...filters } })).toEqual(expected);
@@ -455,7 +453,7 @@ describe('the Reminders list', () => {
     const newer = makeThread({ title: 'fix b', activityAt: '2026-03-01T00:00:00Z' });
     const pr = makeThread({ title: 'fix c', subjectType: 'PullRequest' });
     const done = makeThread({ title: 'fix d', isDone: true, reminder: due('2026-01-01T09:00:00Z') });
-    const filters: ListFilters = { ...NO_FILTERS, types: ['issue'], readStates: ['unread'], reminders: ['due'] };
+    const filters: ListFilters = { ...NO_FILTERS, types: ['issue'], readStates: ['unread'], reminders: ['past'] };
 
     expect(select([older, newer, pr, done], { nav: reminders, filters, query: 'fix', scope: 'all' })).toEqual([newer.id, older.id]);
   });
@@ -463,7 +461,7 @@ describe('the Reminders list', () => {
   it('should ignore the Reminder filter in other lists', () => {
     const thread = makeThread();
 
-    expect(select([thread], { filters: { ...NO_FILTERS, reminders: ['due'] } })).toEqual([thread.id]);
+    expect(select([thread], { filters: { ...NO_FILTERS, reminders: ['past'] } })).toEqual([thread.id]);
   });
 });
 

@@ -2,11 +2,11 @@ import type { AttentionCategory } from '../ipc/bindings/AttentionCategory';
 import type { Thread } from '../ipc/bindings/Thread';
 import type { ThreadAttention } from '../ipc/bindings/ThreadAttention';
 import type { ThreadReminder } from '../ipc/bindings/ThreadReminder';
-import type { ListFilters, NavKey, ReadFilter, ReminderFilter, StatusFilter, TypeFilter } from '../store/view-store';
+import type { ListFilters, NavKey, ReadFilter, StatusFilter, TypeFilter } from '../store/view-store';
 import { ATTENTION_ORDER } from './build-nav-tree';
 import { shownCheckStatus } from './check-status';
 import { homeOf, isThreadUnread } from './home-of';
-import { reminderState } from './reminder-state';
+import { reminderState, type ReminderState } from './reminder-state';
 
 /**
  * One entry in a list. An attention item (`attention` set) is one thread's uncleared events of one category;
@@ -195,7 +195,7 @@ function threadItems(threads: Thread[], matches: (thread: Thread) => boolean, fi
     .map((thread) => ({ key: itemKey(thread, null), thread, attention: null }));
 }
 
-const REMINDER_ORDER: readonly ReminderFilter[] = ['due', 'upcoming', 'opened'];
+const REMINDER_ORDER: readonly ReminderState[] = ['due', 'upcoming', 'opened'];
 
 /** Due first, the most recently due on top, then upcoming, the soonest on top, then opened, the last to leave on top. */
 function byReminder(a: ThreadReminder, b: ThreadReminder): number {
@@ -216,7 +216,7 @@ function byReminder(a: ThreadReminder, b: ThreadReminder): number {
 
 function reminderItems(threads: Thread[], filters: ListFilters, terms: string[]): ListItem[] {
   const { reminders } = filters;
-  const matches = (thread: Thread) => thread.reminder !== null && (reminders.length === 0 || reminders.includes(reminderState(thread.reminder)));
+  const matches = (thread: Thread) => thread.reminder !== null && (reminders.length === 0 || reminders.includes(reminderState(thread.reminder) === 'upcoming' ? 'upcoming' : 'past'));
   // Every item's thread has a reminder, or it would not have matched.
   return threadItems(threads, matches, filters, terms).sort((a, b) => byReminder(a.thread.reminder as ThreadReminder, b.thread.reminder as ThreadReminder));
 }

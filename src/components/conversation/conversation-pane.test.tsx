@@ -1346,7 +1346,7 @@ describe('ConversationPane', () => {
   });
 
   describe('reminder banner', () => {
-    const banner = /leaves Reminders/;
+    const banner = 'This reminder already went off';
 
     afterEach(() => {
       vi.useRealTimers();

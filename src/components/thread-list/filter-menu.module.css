@@ -40,6 +40,3 @@
 }
 
 /* The same orange as the dot on a due reminder's row. */
-.icon[data-tone='severe'] {
-  color: var(--bgColor-severe-emphasis);
-}

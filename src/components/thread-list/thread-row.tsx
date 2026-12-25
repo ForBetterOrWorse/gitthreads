@@ -139,7 +139,15 @@ export const ThreadRow = memo(function ThreadRow({
       time={time}
       update={updateSummary(updates)}
       layout={layout}
-      tall={rowHeight(thread, showRepoName) > ROW_HEIGHT}
+      tall={rowHeight(thread, showRepoName, reminder !== null) > ROW_HEIGHT}
+      corner={
+        reminder === null ? null : (
+          <>
+            <ClockIcon size={12} />
+            {reminder.text}
+          </>
+        )
+      }
       open={open}
       tabbable={tabbable}
       selected={selected}
@@ -161,14 +169,8 @@ export const ThreadRow = memo(function ThreadRow({
         {thread.number === null ? null : <span className={styles.number}>{`#${thread.number}`}</span>}
       </div>
       {showRepoName ? (
-        <div className={reminder === null ? styles.meta : `${styles.meta} ${styles.reminderLine}`}>
+        <div className={styles.meta}>
           <span className={styles.repo}>{thread.repoFullName}</span>
-          {reminder === null ? null : (
-            <span className={styles.reminder}>
-              <ClockIcon size={12} />
-              {reminder.text}
-            </span>
-          )}
           {badges.map((badge) => (
             <Label key={badge} variant="secondary">
               {badge}
@@ -176,7 +178,12 @@ export const ThreadRow = memo(function ThreadRow({
           ))}
         </div>
       ) : null}
-      {authorLogin === null ? null : (
+      {authorLogin === null ? (
+        // Holds the third line open for the reminder's text beside it.
+        reminder === null ? null : (
+          <div className={styles.author} />
+        )
+      ) : (
         <div className={styles.author}>
           <span className={styles.identity}>
             {thread.authorAvatarUrl === null ? null : <Avatar loading="lazy" src={sizedAvatarUrl(thread.authorAvatarUrl)} size={14} alt="" />}

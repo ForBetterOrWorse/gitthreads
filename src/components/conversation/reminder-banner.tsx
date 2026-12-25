@@ -29,5 +29,12 @@ export function ReminderBanner({ rowKey, reminder, bodyRef }: ReminderBannerProp
     void useInboxStore.getState().setReminder(rowKey, dueAt);
   }
 
-  return <PanelPrompt tile={{ icon: <ClockIcon size={24} />, tone: 'neutral' }} title={`This thread leaves Reminders ${leavesWhen(reminder.leavesAt as string, today)}`} actions={<Button onClick={remindTomorrow}>Remind me tomorrow</Button>} />;
+  return (
+    <PanelPrompt
+      tile={{ icon: <ClockIcon size={24} />, tone: 'severe' }}
+      title="This reminder already went off"
+      description={`The thread will be removed from Reminders ${leavesWhen(reminder.leavesAt as string, today)}.`}
+      actions={<Button onClick={remindTomorrow}>Remind me tomorrow</Button>}
+    />
+  );
 }

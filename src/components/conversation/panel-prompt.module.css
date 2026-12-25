@@ -27,8 +27,8 @@
   background-color: var(--bgColor-danger-emphasis);
 }
 
-.tileNeutral {
-  background-color: var(--bgColor-neutral-emphasis);
+.tileSevere {
+  background-color: var(--bgColor-severe-emphasis);
 }
 
 .box {
