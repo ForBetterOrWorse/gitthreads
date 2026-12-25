@@ -2,7 +2,7 @@ import { Dialog, FormControl, Radio, RadioGroup, Stack, Text, TextInput, type Di
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { flushSync } from 'react-dom';
 import { focusAfterLastInput, focusPane } from '../../hooks/focus-pane';
-import { checkCustomTime, latestReminderTime, presetTime, reminderPresets, toFieldValue, type CustomTimeProblem, type PresetId } from '../../inbox/reminder-times';
+import { checkCustomTime, defaultCustomTime, latestReminderTime, presetTime, reminderPresets, toFieldValue, type CustomTimeProblem, type PresetId } from '../../inbox/reminder-times';
 import type { Thread } from '../../ipc/bindings/Thread';
 import { applyPending, useInboxStore } from '../../store/inbox-store';
 import { useViewStore, type ReminderTarget } from '../../store/view-store';
@@ -14,8 +14,10 @@ const PRESET_LABELS: Record<PresetId, string> = { laterToday: 'Later today', tom
 
 const PROBLEM_MESSAGES: Record<CustomTimeProblem, string> = {
   empty: 'Enter a date and time.',
-  passed: 'Choose a time in the future.',
-  tooFar: 'Choose a time within the next 3 months.',
+  passedDate: 'Choose a date in the future.',
+  passedTime: 'Choose a time in the future.',
+  lateDate: 'Choose a date within the next 3 months.',
+  lateTime: 'Choose a time within the next 3 months.',
 };
 
 function formatPresetTime(time: Date): string {
@@ -73,7 +75,7 @@ function ReminderForm({ thread }: { thread: Thread }) {
     return { presets: reminderPresets(now), openedAt: now };
   });
   const [choice, setChoice] = useState<PresetId | 'custom'>(presets[0].id);
-  const [value, setValue] = useState('');
+  const [value, setValue] = useState(() => toFieldValue(defaultCustomTime(openedAt)));
   const [problem, setProblem] = useState<CustomTimeProblem | null>(null);
   const firstChoiceRef = useRef<HTMLInputElement>(null);
   const fieldRef = useRef<HTMLInputElement>(null);

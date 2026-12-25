@@ -37,9 +37,11 @@ describe('reminder times', () => {
   // 07:00 UTC is 2:00 AM in New York, and the latest allowed time, February 16 at 07:00 UTC, is 2:00 AM there too.
   it.each([
     { value: '', result: { problem: 'empty' } },
-    { value: '2026-11-16T02:00', result: { problem: 'passed' } },
-    { value: '2027-02-16T02:01', result: { problem: 'tooFar' } },
-    { value: '20266-02-01T08:30', result: { problem: 'tooFar' } },
+    { value: '2026-11-15T09:00', result: { problem: 'passedDate' } },
+    { value: '2026-11-16T02:00', result: { problem: 'passedTime' } },
+    { value: '2027-02-16T02:01', result: { problem: 'lateTime' } },
+    { value: '2027-02-17T01:00', result: { problem: 'lateDate' } },
+    { value: '20266-02-01T08:30', result: { problem: 'lateDate' } },
     { value: '2027-02-16T02:00', result: { time: new Date('2027-02-16T07:00:00Z') } },
   ])('should check the custom value "$value"', ({ value, result }) => {
     expect(checkCustomTime(value, new Date('2026-11-16T07:00:00Z'))).toEqual(result);

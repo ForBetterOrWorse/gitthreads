@@ -82,6 +82,9 @@ describe('ReminderDialog', () => {
     const field = within(changeDialog).getByLabelText(/^Date and time/);
     await user.tab();
     expect(field).toHaveFocus();
+    // Three days ahead at 9:00 AM.
+    expect(field).toHaveValue('2026-01-17T09:00');
+    fireEvent.change(field, { target: { value: '' } });
     await user.keyboard('{Enter}');
 
     expect(field).toHaveAccessibleDescription('Enter a date and time.');
