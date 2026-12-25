@@ -44,6 +44,7 @@ function thread(id: string, overrides: Partial<Thread> = {}): Thread {
     activityAt: '2026-01-01T00:00:00Z',
     updates: [],
     bookmarked: false,
+    reminder: null,
     unsubscribed: false,
     isDone: false,
     newSince: null,

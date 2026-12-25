@@ -166,6 +166,7 @@ words! {
         AlertRule => "alert_rule",
         AutoDoneRule => "auto_done_rule",
         OwnerType => "owner_type",
+        ReminderTime => "reminder_time",
         ThreadId => "thread_id",
         RepoName => "repo_name",
         Url => "url",

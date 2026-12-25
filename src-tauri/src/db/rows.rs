@@ -21,6 +21,7 @@ pub struct Standing {
     /// Whether the activity check or the pull request lookup lets it show.
     pub checked: bool,
     pub bookmarked: bool,
+    pub has_reminder: bool,
     /// A CI notification whose run is not loud.
     pub quiet_run: bool,
 }
@@ -29,7 +30,7 @@ pub struct Standing {
 pub enum Part {
     /// In the inbox.
     Live,
-    /// Done, and listed because it is bookmarked.
+    /// Not in the inbox, and listed as Done because it is bookmarked or has a reminder.
     Kept,
     /// Not listed.
     Out,
@@ -37,7 +38,8 @@ pub enum Part {
 
 /// The part of each notification of one row, in the order given. `row` holds every stored
 /// notification of the row, Done ones included. Quiet runs alone don't bring back a pull request
-/// that has a Done notification. A bookmarked notification always lists.
+/// that has a Done notification. A checked notification that is bookmarked and Done, or has a
+/// reminder, always lists.
 pub fn parts(row: &[Standing]) -> Vec<Part> {
     let in_inbox = |standing: &Standing| !standing.done && standing.checked;
     let only_quiet_runs = row
@@ -49,7 +51,9 @@ pub fn parts(row: &[Standing]) -> Vec<Part> {
         .map(|standing| {
             if in_inbox(standing) && (!stays_done || standing.bookmarked) {
                 Part::Live
-            } else if standing.done && standing.checked && standing.bookmarked {
+            } else if standing.checked
+                && (standing.has_reminder || (standing.done && standing.bookmarked))
+            {
                 Part::Kept
             } else {
                 Part::Out
@@ -154,10 +158,20 @@ fn row(mut members: Vec<Member>) -> Option<Thread> {
 
     let listed = || live.iter().chain(&kept).copied();
     let notification_ids = listed().map(|member| member.thread.id.clone()).collect();
-    // With nothing in the inbox, the row is the bookmarked Done notification.
+    let bookmarked = listed().any(|member| member.standing.bookmarked);
+    let reminder = listed()
+        .filter_map(|member| member.thread.reminder.as_ref())
+        .min_by(|a, b| a.due_at.cmp(&b.due_at))
+        .cloned();
+    // With nothing in the inbox, the row is a kept notification, listed as Done.
     if live.is_empty() {
         let mut thread = source.thread.clone();
         thread.notification_ids = notification_ids;
+        thread.bookmarked = bookmarked;
+        thread.reminder = reminder;
+        // A quiet run kept by its reminder is not Done itself.
+        thread.is_done = true;
+        thread.check_status = None;
         thread.can_unsubscribe = false;
         thread.updates = merged_updates(&[source]);
         thread.ci_outcome = None;
@@ -203,7 +217,8 @@ fn row(mut members: Vec<Member>) -> Option<Thread> {
     thread.updated_at = dating.iter().map(|m| &m.thread.updated_at).max()?.clone();
     thread.activity_at = dating.iter().map(|m| &m.thread.activity_at).max()?.clone();
     thread.new_since = new_since;
-    thread.bookmarked = listed().any(|member| member.standing.bookmarked);
+    thread.bookmarked = bookmarked;
+    thread.reminder = reminder;
     thread.is_done = false;
     thread.check_status = live.iter().find_map(|member| member.thread.check_status);
     thread.branch_deletable = live.iter().any(|member| member.thread.branch_deletable);
@@ -241,11 +256,11 @@ mod tests {
     use crate::db::attention_events::{self, NewAttentionEvent};
     use crate::db::test_support::temp_db;
     use crate::db::threads::{
-        alert_rows, list_for_ui, list_for_ui_ids, mark_done_local, mark_read_local,
-        mark_unread_targets, set_bookmarked, set_local_unread, unread_item_count,
+        alert_rows, list_for_ui, list_for_ui_ids, live_row_ids, mark_done_local, mark_read_local,
+        mark_unread_targets, set_bookmarked, set_local_unread, set_reminder, unread_item_count,
     };
     use crate::db::update_events::{self, NewUpdateEvent};
-    use crate::dto::{AttentionCategory, ThreadCheckStatus};
+    use crate::dto::{AttentionCategory, ThreadCheckStatus, ThreadReminder};
 
     fn at(time: &str) -> String {
         format!("2026-11-16T{time}:00Z")
@@ -306,6 +321,10 @@ mod tests {
         set_bookmarked(conn, &[id.to_owned()], true).unwrap();
     }
 
+    fn remind(conn: &Connection, id: &str) {
+        set_reminder(conn, &[id.to_owned()], Timestamp::UNIX_EPOCH).unwrap();
+    }
+
     fn queue_done(conn: &Connection, id: &str) {
         action_queue::set_wanted(conn, id, Wanted::Done, Origin::User, Timestamp::UNIX_EPOCH)
             .unwrap();
@@ -326,7 +345,7 @@ mod tests {
     #[test]
     fn should_make_one_row_per_pull_request() {
         type Setup = fn(&Connection);
-        let cases: [(&str, i64, Setup, Option<Expected>); 15] = [
+        let cases: [(&str, i64, Setup, Option<Expected>); 17] = [
             (
                 "own and CI",
                 1,
@@ -508,6 +527,49 @@ mod tests {
                 }),
             ),
             (
+                "Done with a reminder, then a success",
+                0,
+                |conn| {
+                    own(conn, "06:00");
+                    remind(conn, "own");
+                    done(conn, "own");
+                    run(conn, "r1", "Build", "success", "07:00");
+                },
+                Some(Expected {
+                    id: "own",
+                    notification_ids: &["own"],
+                    title: "Own title",
+                    can_unsubscribe: false,
+                    is_done: true,
+                    unread: true,
+                    activity: "06:00",
+                    failed: &[],
+                    new_since: None,
+                }),
+            ),
+            (
+                "a reminder on a success after a Done",
+                0,
+                |conn| {
+                    own(conn, "06:00");
+                    done(conn, "own");
+                    run(conn, "r1", "Build", "success", "07:00");
+                    set(conn, "r1", "is_author = 1, check_status = 'failing'");
+                    remind(conn, "r1");
+                },
+                Some(Expected {
+                    id: "r1",
+                    notification_ids: &["r1"],
+                    title: "PR as of r1",
+                    can_unsubscribe: false,
+                    is_done: true,
+                    unread: false,
+                    activity: "07:00",
+                    failed: &[],
+                    new_since: None,
+                }),
+            ),
+            (
                 "bookmarked and Done, then a failure",
                 1,
                 |conn| {
@@ -671,6 +733,80 @@ mod tests {
                 "{name}: new since"
             );
             assert_eq!(row.ci_outcome, None, "{name}: outcome");
+            if expected.is_done {
+                assert_eq!(row.check_status, None, "{name}: check status");
+                let live = live_row_ids(&conn, expected.id).unwrap();
+                assert!(live.is_empty(), "{name}: in the inbox {live:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn should_give_a_row_the_whole_earliest_reminder_of_its_notifications() {
+        type Setup = fn(&Connection);
+        let cases: [(&str, Setup, ThreadReminder, bool); 2] = [
+            (
+                "in the inbox, the earliest is a seen one on a run",
+                |conn| {
+                    own(conn, "06:00");
+                    run(conn, "r1", "Build", "failure", "07:00");
+                    set(
+                        conn,
+                        "own",
+                        "reminder_at = '2026-11-12T00:00:00Z', reminder_is_due = 1",
+                    );
+                    set(
+                        conn,
+                        "r1",
+                        "reminder_at = '2026-11-11T00:00:00Z', reminder_is_due = 1,
+                         reminder_seen_at = '2026-11-16T09:00:00Z'",
+                    );
+                },
+                ThreadReminder {
+                    due_at: "2026-11-11T00:00:00Z".to_owned(),
+                    is_due: false,
+                    leaves_at: Some("2026-11-23T09:00:00Z".to_owned()),
+                },
+                false,
+            ),
+            (
+                "all kept, the earliest is a due one and the other member is bookmarked",
+                |conn| {
+                    own(conn, "06:00");
+                    run(conn, "r1", "Build", "success", "07:00");
+                    set(
+                        conn,
+                        "own",
+                        "reminder_at = '2026-11-11T00:00:00Z', reminder_is_due = 1",
+                    );
+                    set(
+                        conn,
+                        "r1",
+                        "reminder_at = '2026-11-12T00:00:00Z', reminder_is_due = 1,
+                         reminder_seen_at = '2026-11-16T09:00:00Z'",
+                    );
+                    bookmark(conn, "r1");
+                    done(conn, "own");
+                    done(conn, "r1");
+                },
+                ThreadReminder {
+                    due_at: "2026-11-11T00:00:00Z".to_owned(),
+                    is_due: true,
+                    leaves_at: None,
+                },
+                true,
+            ),
+        ];
+        for (name, setup, reminder, bookmarked) in cases {
+            let (_dir, conn) = temp_db();
+            setup(&conn);
+
+            let rows = list_for_ui(&conn).unwrap();
+
+            assert_eq!(rows.len(), 1, "{name}");
+            assert_eq!(rows[0].notification_ids.len(), 2, "{name}");
+            assert_eq!(rows[0].reminder, Some(reminder), "{name}");
+            assert_eq!(rows[0].bookmarked, bookmarked, "{name}");
         }
     }
 
