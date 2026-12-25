@@ -11,7 +11,7 @@ import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
 import { describeAutoDoneRule, sentenceText, type SentencePart } from './auto-done-sentence';
 import styles from './auto-done-settings.module.css';
 import { SettingSaveError } from './setting-save-error';
-import { SettingSwitchList } from './setting-switch-list';
+import { TitledBox } from './titled-box';
 
 function moreButton(id: number): HTMLElement | null {
   return document.querySelector<HTMLElement>(`[data-auto-done-rule="${id}"]`);
@@ -60,41 +60,39 @@ function RuleRow({ id, sentence, enabled, saveFailed, deleteFailed, onChange, on
   return (
     <li>
       <Stack gap="none">
-        <Stack direction="horizontal" align="start" gap="condensed">
-          <Stack.Item shrink={false}>
-            <Stack direction="horizontal" align="center" gap="none" className={styles.control}>
-              <ToggleSwitch aria-labelledby={sentenceId} aria-describedby={saveFailed ? saveErrorId : undefined} size="small" checked={enabled} onChange={onChange} />
-            </Stack>
-          </Stack.Item>
+        <Stack direction="horizontal" align="start" justify="space-between" gap={{ narrow: 'condensed', regular: 'spacious' }}>
           <Stack.Item grow className={styles.text}>
             <Text id={sentenceId} size="medium" className={styles.sentence}>
               <RuleSentence parts={sentence} />
             </Text>
           </Stack.Item>
           <Stack.Item shrink={false}>
-            <ActionMenu>
-              <ActionMenu.Anchor>
-                <IconButton
-                  icon={KebabHorizontalIcon}
-                  aria-label={`More actions for ${sentenceText(sentence)}`}
-                  description="More actions"
-                  aria-describedby={deleteFailed ? deleteErrorId : undefined}
-                  data-auto-done-rule={id}
-                  variant="invisible"
-                  size="small"
-                />
-              </ActionMenu.Anchor>
-              <ActionMenu.Overlay align="end" width="small">
-                <ActionList>
-                  <ActionList.Item variant="danger" onSelect={onDelete}>
-                    <ActionList.LeadingVisual>
-                      <TrashIcon />
-                    </ActionList.LeadingVisual>
-                    Delete
-                  </ActionList.Item>
-                </ActionList>
-              </ActionMenu.Overlay>
-            </ActionMenu>
+            <Stack direction="horizontal" align="center" gap="condensed">
+              <ToggleSwitch aria-labelledby={sentenceId} aria-describedby={saveFailed ? saveErrorId : undefined} size="small" checked={enabled} onChange={onChange} />
+              <ActionMenu>
+                <ActionMenu.Anchor>
+                  <IconButton
+                    icon={KebabHorizontalIcon}
+                    aria-label={`More actions for ${sentenceText(sentence)}`}
+                    description="More actions"
+                    aria-describedby={deleteFailed ? deleteErrorId : undefined}
+                    data-auto-done-rule={id}
+                    variant="invisible"
+                    size="small"
+                  />
+                </ActionMenu.Anchor>
+                <ActionMenu.Overlay align="end" width="small">
+                  <ActionList>
+                    <ActionList.Item variant="danger" onSelect={onDelete}>
+                      <ActionList.LeadingVisual>
+                        <TrashIcon />
+                      </ActionList.LeadingVisual>
+                      Delete
+                    </ActionList.Item>
+                  </ActionList>
+                </ActionMenu.Overlay>
+              </ActionMenu>
+            </Stack>
           </Stack.Item>
         </Stack>
         <SettingSaveError id={saveErrorId} failed={saveFailed} />
@@ -120,6 +118,7 @@ export function AutoDoneSettings({ headingRef }: AutoDoneSettingsProps) {
   const [deleteFailed, setDeleteFailed] = useState<ReadonlySet<number>>(new Set());
   const [confirming, setConfirming] = useState<AutoDoneFilter | null>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
+  const rulesTitleId = useId();
 
   useEffect(() => {
     let active = true;
@@ -172,20 +171,22 @@ export function AutoDoneSettings({ headingRef }: AutoDoneSettingsProps) {
         Rules mark issues and pull requests as done on GitHub and hide them in GitThreads. A rule applies only to activity after you turn it on.
       </Text>
       {choices && rules.length > 0 ? (
-        <SettingSwitchList>
-          {rules.map((rule) => (
-            <RuleRow
-              key={rule.id}
-              id={rule.id}
-              sentence={describeAutoDoneRule(rule.conditions, choices)}
-              enabled={rule.enabled}
-              saveFailed={saveFailed.has(rule.id)}
-              deleteFailed={deleteFailed.has(rule.id)}
-              onChange={(enabled) => void change(rule.id, enabled)}
-              onDelete={() => askToDelete(rule)}
-            />
-          ))}
-        </SettingSwitchList>
+        <TitledBox title="Rules" titleId={rulesTitleId}>
+          <ul aria-labelledby={rulesTitleId} className={styles.rules}>
+            {rules.map((rule) => (
+              <RuleRow
+                key={rule.id}
+                id={rule.id}
+                sentence={describeAutoDoneRule(rule.conditions, choices)}
+                enabled={rule.enabled}
+                saveFailed={saveFailed.has(rule.id)}
+                deleteFailed={deleteFailed.has(rule.id)}
+                onChange={(enabled) => void change(rule.id, enabled)}
+                onDelete={() => askToDelete(rule)}
+              />
+            ))}
+          </ul>
+        </TitledBox>
       ) : null}
       {confirming && choices ? (
         <Dialog

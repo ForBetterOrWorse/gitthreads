@@ -1,0 +1,16 @@
+.box {
+  border: var(--borderWidth-thin) solid var(--borderColor-default);
+  border-radius: var(--borderRadius-medium);
+}
+
+.header {
+  padding-inline: var(--base-size-8);
+  border-block-end: var(--borderWidth-thin) solid var(--borderColor-default);
+  border-start-start-radius: var(--borderRadius-medium);
+  border-start-end-radius: var(--borderRadius-medium);
+  background-color: var(--bgColor-muted);
+}
+
+.title {
+  font-size: var(--text-body-size-medium);
+}
