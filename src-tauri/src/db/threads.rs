@@ -7,7 +7,7 @@ use rusqlite::{
 
 use crate::classify::attention::{is_checkable, needs_events};
 use crate::conversation::ci_run::{CiMatch, CiTitle, parse_title};
-use crate::db::rows::{self, Member, Part, ROW_KEY_SQL, Standing};
+use crate::db::rows::{self, Listing, Member, Part, ROW_KEY_SQL, Standing};
 use crate::db::{action_queue, attention_events, update_events};
 use crate::dto::{
     AuthorAssociation, CiRunOutcome, CloseReason, OwnerType, ParseEnumError, SubjectState,
@@ -218,7 +218,7 @@ macro_rules! loud_run_sql {
 pub(crate) const LOUD_RUN_SQL: &str = loud_run_sql!();
 
 /// Whether the thread row aliased `t` is a CI notification whose run is not loud, as SQL.
-const QUIET_RUN_SQL: &str = concat!(
+pub(crate) const QUIET_RUN_SQL: &str = concat!(
     "(t.subject_type = 'CheckSuite' AND NOT ",
     loud_run_sql!(),
     ")"
@@ -226,13 +226,13 @@ const QUIET_RUN_SQL: &str = concat!(
 
 /// Whether the thread row aliased `t`, with its `action_queue` row aliased `q`, is Done or hidden
 /// by a queued Done, as SQL.
-fn done_sql() -> String {
+pub(crate) fn done_sql() -> String {
     format!("(t.is_done OR {})", action_queue::hides_as_done())
 }
 
 /// Reads the `Standing` of a query row with the columns `done`, `checked`, `bookmarked`,
 /// `has_reminder`, and `quiet_run`.
-fn standing(row: &Row) -> rusqlite::Result<Standing> {
+pub(crate) fn standing(row: &Row) -> rusqlite::Result<Standing> {
     Ok(Standing {
         done: row.get("done")?,
         checked: row.get("checked")?,
@@ -295,7 +295,8 @@ pub(crate) const THREAD_UNREAD_SQL: &str = concat!(
 /// has no `activity_at`, and waits until the check tells whether it holds a real update. A live CI
 /// thread also waits for its first pull request lookup, which decides what it shows as. A later
 /// update keeps it showing. No lookup reads a Done row, so a Done one doesn't wait.
-const THREAD_CHECKED_SQL: &str = "(t.activity_at IS NOT NULL AND (t.subject_type <> 'CheckSuite'
+pub(crate) const THREAD_CHECKED_SQL: &str =
+    "(t.activity_at IS NOT NULL AND (t.subject_type <> 'CheckSuite'
     OR t.is_done = 1 OR t.ci_pr_checked_for IS NOT NULL))";
 
 /// The type, title, and number the row aliased `t` shows, as SQL. A CI thread tied to a pull request
@@ -920,13 +921,18 @@ pub fn set_subject_number(conn: &Connection, id: &str, number: i64) -> rusqlite:
 /// takes it. A queued read lists the thread and every item read. A queued subscription change sets
 /// `unsubscribed`. A thread the activity check has not read yet is left out. Newest activity first.
 pub fn list_for_ui(conn: &Connection) -> rusqlite::Result<Vec<Thread>> {
-    list_threads(conn, None)
+    list_threads(conn, None, Listing::Lists)
 }
 
 /// The rows of `list_for_ui` that the notifications `ids` belong to, each whole, in the same order.
 /// An id that does not exist, or whose row does not list, adds nothing.
 pub fn list_for_ui_ids(conn: &Connection, ids: &[String]) -> rusqlite::Result<Vec<Thread>> {
-    list_threads(conn, Some(ids))
+    list_threads(conn, Some(ids), Listing::Lists)
+}
+
+/// `list_for_ui_ids`, with the rows that no list shows as Done rows.
+pub(crate) fn search_rows(conn: &Connection, ids: &[String]) -> rusqlite::Result<Vec<Thread>> {
+    list_threads(conn, Some(ids), Listing::Search)
 }
 
 /// The query for the ids of every stored thread in the rows to list. With `filtered`, those are the
@@ -975,7 +981,11 @@ pub fn one_id_per_row(conn: &Connection) -> rusqlite::Result<Vec<String>> {
     .collect()
 }
 
-fn list_threads(conn: &Connection, ids: Option<&[String]>) -> rusqlite::Result<Vec<Thread>> {
+fn list_threads(
+    conn: &Connection,
+    ids: Option<&[String]>,
+    listing: Listing,
+) -> rusqlite::Result<Vec<Thread>> {
     // The ids go in as one JSON array, so a list of any size uses one parameter.
     let ids_json = ids.map(attention_events::ids_json);
     let member_ids = conn
@@ -1085,7 +1095,7 @@ fn list_threads(conn: &Connection, ids: Option<&[String]>) -> rusqlite::Result<V
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(rows::build(members))
+    Ok(rows::build(members, listing))
 }
 
 /// The row key of each of `ids` that has a stored thread.

@@ -32,6 +32,7 @@ import type { SendQueuedResult } from './bindings/SendQueuedResult';
 import type { Session } from './bindings/Session';
 import type { SignInError } from './bindings/SignInError';
 import type { SignOutError } from './bindings/SignOutError';
+import type { ThreadSearch } from './bindings/ThreadSearch';
 import type { TokenCheck } from './bindings/TokenCheck';
 import type { WebviewErrorReport } from './bindings/WebviewErrorReport';
 
@@ -55,6 +56,7 @@ export type CommandTable = {
   get_github_status: { args: undefined; result: GithubStatusCheck | null };
   refresh_github_status: { args: undefined; result: void };
   get_inbox: { args: undefined; result: Inbox };
+  search_threads: { args: { query: string }; result: ThreadSearch };
   refresh_inbox: { args: undefined; result: void };
   check_now: { args: undefined; result: void };
   mark_read: { args: { ids: string[] }; result: ActionOutcome };
@@ -303,6 +305,11 @@ export function refreshGithubStatus(): Promise<void> {
 /** Rejects with the error message string. */
 export function getInbox(): Promise<Inbox> {
   return call('get_inbox');
+}
+
+/** Searches every stored thread, Done ones included. Reads SQLite only. Rejects with the error message string. */
+export function searchThreads(query: string): Promise<ThreadSearch> {
+  return call('search_threads', { query });
 }
 
 export function refreshInbox(): Promise<void> {

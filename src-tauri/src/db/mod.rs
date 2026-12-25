@@ -7,6 +7,7 @@ pub mod conversations;
 pub mod news;
 pub mod permissions;
 pub mod rows;
+pub mod thread_search;
 pub mod threads;
 pub mod update_events;
 

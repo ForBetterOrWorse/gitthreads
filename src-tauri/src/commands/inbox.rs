@@ -3,12 +3,13 @@ use std::time::Duration;
 use jiff::Timestamp;
 use tauri::{AppHandle, Manager};
 
-use crate::actions::{self, NetworkAction};
+use crate::actions::{self, NetworkAction, in_account};
 use crate::alerts;
-use crate::db::{account, attention_events, log_failure, threads};
+use crate::db::{account, attention_events, log_failure, thread_search, threads};
 use crate::diagnostics::event::DbOp;
 use crate::dto::{
     ActionOutcome, AttentionCategory, Inbox, RateLimitHold, SendQueuedResult, SyncStatus,
+    ThreadSearch,
 };
 use crate::error::AppError;
 use crate::state::{AppState, ClosableDb, lock_db};
@@ -51,6 +52,19 @@ pub async fn get_inbox(app: AppHandle) -> Result<Inbox, AppError> {
         state.github.rate_limit_hold().map(RateLimitHold::new),
         state.action_queue().and_then(|queue| queue.next_sync_at()),
     )
+}
+
+/// Searches every stored thread, Done ones included. Sends no request.
+#[tauri::command]
+pub async fn search_threads(app: AppHandle, query: String) -> Result<ThreadSearch, AppError> {
+    let query = thread_search::Query::parse(&query);
+    let threads = in_account(&app.state::<AppState>().db, DbOp::Read, |conn| {
+        thread_search::search(conn, &query)
+    })?;
+    Ok(ThreadSearch {
+        threads,
+        github: query.github()?,
+    })
 }
 
 #[tauri::command]

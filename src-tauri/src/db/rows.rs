@@ -100,9 +100,139 @@ pub(crate) struct Member {
     pub updates: Vec<(UpdateKind, f64)>,
 }
 
-/// The listed rows of `members`, newest activity first. A row whose key is in `members` needs all
-/// its stored notifications there.
-pub(crate) fn build(members: Vec<Member>) -> Vec<Thread> {
+/// Which rows to make.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Listing {
+    /// The rows the inbox and its lists show.
+    Lists,
+    /// Those, and as Done rows the ones that no list shows, for search to find.
+    Search,
+}
+
+/// What choosing a row's parts reads of one of its notifications.
+pub(crate) trait RowMember {
+    fn id(&self) -> &str;
+    fn activity_at(&self) -> &str;
+    fn is_run(&self) -> bool;
+    fn standing(&self) -> Standing;
+}
+
+impl RowMember for Member {
+    fn id(&self) -> &str {
+        &self.thread.id
+    }
+
+    fn activity_at(&self) -> &str {
+        &self.thread.activity_at
+    }
+
+    fn is_run(&self) -> bool {
+        self.is_run
+    }
+
+    fn standing(&self) -> Standing {
+        self.standing
+    }
+}
+
+/// Which notifications of one row decide what it shows and where it sorts.
+pub(crate) struct Shape<'a, M> {
+    live: Vec<&'a M>,
+    kept: Vec<&'a M>,
+    /// The one whose title and number the row shows.
+    pub source: &'a M,
+}
+
+impl<'a, M: RowMember> Shape<'a, M> {
+    /// The shape of the row made of `members`, or `None` when it is not listed. Puts them in row
+    /// order: the own notification first, then the runs, oldest first.
+    pub fn of(members: &'a mut [M], listing: Listing) -> Option<Self> {
+        members.sort_by(|a, b| {
+            (a.is_run(), a.activity_at(), a.id()).cmp(&(b.is_run(), b.activity_at(), b.id()))
+        });
+        let members: &'a [M] = members;
+        let standings: Vec<Standing> = members.iter().map(RowMember::standing).collect();
+        let mut parts = parts(&standings);
+        if listing == Listing::Search && parts.iter().all(|part| *part == Part::Out) {
+            for (part, standing) in parts.iter_mut().zip(&standings) {
+                if standing.checked {
+                    *part = Part::Kept;
+                }
+            }
+        }
+        let with_part = |wanted: Part| -> Vec<&'a M> {
+            members
+                .iter()
+                .zip(&parts)
+                .filter(|(_, part)| **part == wanted)
+                .map(|(member, _)| member)
+                .collect()
+        };
+        let live = with_part(Part::Live);
+        let kept = with_part(Part::Kept);
+        let live_own = live.iter().copied().find(|member| !member.is_run());
+        let newest_live_run = live.iter().copied().rfind(|member| member.is_run());
+        let kept_first = own_of(&kept).or_else(|| kept.last().copied());
+        let source = live_own.or(newest_live_run).or(kept_first)?;
+        Some(Self { live, kept, source })
+    }
+
+    /// Whether the row has nothing in the inbox.
+    pub fn is_done(&self) -> bool {
+        self.live.is_empty()
+    }
+
+    /// The row's id.
+    pub fn id(&self) -> &'a str {
+        if self.is_done() {
+            return self.source.id();
+        }
+        own_of(&self.live)
+            .or_else(|| own_of(&self.kept))
+            .or_else(|| self.oldest_live_run())
+            .unwrap_or(self.source)
+            .id()
+    }
+
+    /// When the row last had activity, which lists sort it by.
+    pub fn activity_at(&self) -> &'a str {
+        if self.is_done() {
+            return self.source.activity_at();
+        }
+        self.dating()
+            .into_iter()
+            .map(RowMember::activity_at)
+            .max()
+            .expect("a row in the inbox has a notification that dates it")
+    }
+
+    fn oldest_live_run(&self) -> Option<&'a M> {
+        self.live.iter().copied().find(|member| member.is_run())
+    }
+
+    /// The notifications in the inbox that give the row its times. Quiet runs don't move a row, so
+    /// a later success leaves it where it is.
+    fn dating(&self) -> Vec<&'a M> {
+        let mut dating: Vec<&'a M> = self
+            .live
+            .iter()
+            .copied()
+            .filter(|member| !member.standing().quiet_run)
+            .collect();
+        if dating.is_empty() {
+            dating.extend(self.oldest_live_run());
+        }
+        dating
+    }
+}
+
+fn own_of<'a, M: RowMember>(members: &[&'a M]) -> Option<&'a M> {
+    members.iter().copied().find(|member| !member.is_run())
+}
+
+/// The rows of `members` that `listing` makes, newest activity first. A row whose key is in
+/// `members` needs all its stored notifications there.
+pub(crate) fn build(members: Vec<Member>, listing: Listing) -> Vec<Thread> {
     let mut by_key: HashMap<String, Vec<Member>> = HashMap::new();
     for member in members {
         by_key
@@ -110,7 +240,10 @@ pub(crate) fn build(members: Vec<Member>) -> Vec<Thread> {
             .or_default()
             .push(member);
     }
-    let mut rows: Vec<Thread> = by_key.into_values().filter_map(row).collect();
+    let mut rows: Vec<Thread> = by_key
+        .into_values()
+        .filter_map(|members| row(members, listing))
+        .collect();
     rows.sort_by(|a, b| {
         b.activity_at
             .cmp(&a.activity_at)
@@ -119,35 +252,19 @@ pub(crate) fn build(members: Vec<Member>) -> Vec<Thread> {
     rows
 }
 
-/// The row of one key, or `None` when none of its notifications is listed.
-fn row(mut members: Vec<Member>) -> Option<Thread> {
-    // The own notification first, then the runs, oldest first.
-    members.sort_by(|a, b| {
-        (a.is_run, &a.thread.activity_at, &a.thread.id).cmp(&(
-            b.is_run,
-            &b.thread.activity_at,
-            &b.thread.id,
-        ))
-    });
-    let standings: Vec<Standing> = members.iter().map(|member| member.standing).collect();
-    let parts = parts(&standings);
-    let with_part = |wanted: Part| -> Vec<&Member> {
-        members
-            .iter()
-            .zip(&parts)
-            .filter(|(_, part)| **part == wanted)
-            .map(|(member, _)| member)
-            .collect()
-    };
-    let live = with_part(Part::Live);
-    let kept = with_part(Part::Kept);
-    let own = members.iter().find(|member| !member.is_run);
-    let live_own = live.iter().copied().find(|member| !member.is_run);
-    let kept_own = kept.iter().copied().find(|member| !member.is_run);
-    let kept_first = kept_own.or_else(|| kept.last().copied());
-    let oldest_live_run = live.iter().copied().find(|member| member.is_run);
-    let newest_live_run = live.iter().copied().rfind(|member| member.is_run);
-    let source = live_own.or(newest_live_run).or(kept_first)?;
+/// The row of one key, or `None` when it is not listed.
+fn row(mut members: Vec<Member>, listing: Listing) -> Option<Thread> {
+    // Every stored notification, for what the row takes from ones that are not listed.
+    let own_stored = members.iter().find(|member| !member.is_run);
+    let unsubscribed = own_stored.is_some_and(|own| own.thread.unsubscribed);
+    let last_read = members.iter().filter_map(|m| m.read_at.clone()).max();
+    let shape = Shape::of(&mut members, listing)?;
+    let Shape {
+        ref live,
+        ref kept,
+        source,
+    } = shape;
+    let live_own = own_of(live);
 
     // A pull request's key is not a thread id. Every other row is its one notification as it is.
     if source.thread.row_key == source.thread.id {
@@ -156,7 +273,7 @@ fn row(mut members: Vec<Member>) -> Option<Thread> {
         return Some(thread);
     }
 
-    let listed = || live.iter().chain(&kept).copied();
+    let listed = || live.iter().chain(kept).copied();
     let notification_ids = listed().map(|member| member.thread.id.clone()).collect();
     let bookmarked = listed().any(|member| member.standing.bookmarked);
     let reminder = listed()
@@ -164,7 +281,7 @@ fn row(mut members: Vec<Member>) -> Option<Thread> {
         .min_by(|a, b| a.due_at.cmp(&b.due_at))
         .cloned();
     // With nothing in the inbox, the row is a kept notification, listed as Done.
-    if live.is_empty() {
+    if shape.is_done() {
         let mut thread = source.thread.clone();
         thread.notification_ids = notification_ids;
         thread.bookmarked = bookmarked;
@@ -178,21 +295,11 @@ fn row(mut members: Vec<Member>) -> Option<Thread> {
         return Some(thread);
     }
 
-    let id = live_own.or(kept_own).or(oldest_live_run).unwrap_or(source);
-    // Quiet runs don't move a row, so a later success leaves it where it is.
-    let mut dating: Vec<&Member> = live
-        .iter()
-        .copied()
-        .filter(|member| !member.standing.quiet_run)
-        .collect();
-    if dating.is_empty() {
-        dating.extend(oldest_live_run);
-    }
     let unread = live.iter().any(|member| member.thread.unread);
     let new_since = match live_own {
         _ if !unread => None,
         Some(own) if own.thread.unread => own.thread.new_since.clone(),
-        _ => members.iter().filter_map(|m| m.read_at.clone()).max(),
+        _ => last_read,
     };
     let mut failed_workflows: Vec<String> = Vec::new();
     for member in live.iter().rev() {
@@ -207,15 +314,20 @@ fn row(mut members: Vec<Member>) -> Option<Thread> {
     }
 
     let mut thread = source.thread.clone();
-    thread.id = id.thread.id.clone();
+    thread.id = shape.id().to_owned();
     thread.notification_ids = notification_ids;
     thread.can_unsubscribe = live_own.is_some();
-    thread.unsubscribed = own.is_some_and(|own| own.thread.unsubscribed);
+    thread.unsubscribed = unsubscribed;
     thread.unread = unread;
-    thread.updates = merged_updates(&live);
+    thread.updates = merged_updates(live);
     thread.attention = live_own.map_or_else(Vec::new, |own| own.thread.attention.clone());
-    thread.updated_at = dating.iter().map(|m| &m.thread.updated_at).max()?.clone();
-    thread.activity_at = dating.iter().map(|m| &m.thread.activity_at).max()?.clone();
+    thread.updated_at = shape
+        .dating()
+        .iter()
+        .map(|m| &m.thread.updated_at)
+        .max()?
+        .clone();
+    thread.activity_at = shape.activity_at().to_owned();
     thread.new_since = new_since;
     thread.bookmarked = bookmarked;
     thread.reminder = reminder;

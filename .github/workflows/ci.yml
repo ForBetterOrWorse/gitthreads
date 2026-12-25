@@ -101,7 +101,7 @@ jobs:
           systems=(macos-26 windows-latest ubuntu-24.04)
           # What can change a test-rust result. Two Rust tests read the fixture and the log doc.
           # The lockfile counts because the web build's tools ship a separate binary per system.
-          paths=(src-tauri .cargo src/ipc/bindings src/test/ui-rules-fixture.json src/test/auto-done-rules-fixture.json docs/diagnostic-log.md pnpm-lock.yaml .github/workflows/ci.yml)
+          paths=(src-tauri .cargo src/ipc/bindings src/test/ui-rules-fixture.json src/test/auto-done-rules-fixture.json src/test/thread-search-fixture.json docs/diagnostic-log.md pnpm-lock.yaml .github/workflows/ci.yml)
 
           # The release pull request bumps the version in the Cargo files, so its own code never
           # matches a tested pull request. Its first parent is the main it releases.

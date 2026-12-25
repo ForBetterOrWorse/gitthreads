@@ -22,7 +22,7 @@ id: string,
 rowKey: string, 
 /**
  * The notifications the row is made of: each one in the inbox, each bookmarked Done one, and
- * each with a reminder.
+ * each with a reminder. A search result that no list shows is made of all its stored ones.
  */
 notificationIds: Array<string>, 
 /**

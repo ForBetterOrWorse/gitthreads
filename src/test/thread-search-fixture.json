@@ -1,0 +1,19 @@
+[
+  { "title": "Fix login page timeout", "number": 42, "query": "timeout login", "matches": true },
+  { "title": "Fix login page timeout", "number": 42, "query": "  login   fix  ", "matches": true },
+  { "title": "Fix login page timeout", "number": 42, "query": "login signup", "matches": false },
+  { "title": "Fix LOGIN page", "number": 42, "query": "Login PAGE", "matches": true },
+  { "title": "Écran de démarrage", "number": 42, "query": "écran", "matches": true },
+  { "title": "Ajouter un écran", "number": 42, "query": "ÉCRAN", "matches": true },
+  { "title": "Fix login", "number": 123, "query": "123", "matches": true },
+  { "title": "Fix login", "number": 123, "query": "#123", "matches": true },
+  { "title": "Fix login", "number": 123, "query": "#12", "matches": false },
+  { "title": "Fix login", "number": 123, "query": "login #123", "matches": true },
+  { "title": "Return error 123 on timeout", "number": 7, "query": "123", "matches": true },
+  { "title": "Fix login", "number": 7, "query": "+7", "matches": false },
+  { "title": "Fix login", "number": null, "query": "7", "matches": false },
+  { "title": "Coverage is 100% now", "number": 1, "query": "100%", "matches": true },
+  { "title": "Coverage is 100 now", "number": 1, "query": "100%", "matches": false },
+  { "title": "Rename user_id", "number": 1, "query": "user_id", "matches": true },
+  { "title": "Rename userXid", "number": 1, "query": "user_id", "matches": false }
+]

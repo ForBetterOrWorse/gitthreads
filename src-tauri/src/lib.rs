@@ -278,6 +278,7 @@ pub fn run() {
             commands::news::mark_news_done,
             commands::news::refresh_news,
             commands::inbox::get_inbox,
+            commands::inbox::search_threads,
             commands::inbox::refresh_inbox,
             commands::inbox::check_now,
             commands::inbox::mark_read,

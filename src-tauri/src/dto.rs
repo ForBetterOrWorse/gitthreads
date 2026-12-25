@@ -874,7 +874,7 @@ pub struct Thread {
     /// request, else `id`.
     pub row_key: String,
     /// The notifications the row is made of: each one in the inbox, each bookmarked Done one, and
-    /// each with a reminder.
+    /// each with a reminder. A search result that no list shows is made of all its stored ones.
     pub notification_ids: Vec<String>,
     /// Whether the row has a notification whose subscription can change. A pull request row has one
     /// only while its own notification is in the inbox.
@@ -937,6 +937,27 @@ pub struct Thread {
     pub author_association: Option<AuthorAssociation>,
     /// `None` when the pull request has no known check result, and for everything else.
     pub check_status: Option<ThreadCheckStatus>,
+}
+
+/// What a search of the stored threads answers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct ThreadSearch {
+    /// The matching rows, the ones not Done first, then newest first.
+    pub threads: Vec<Thread>,
+    pub github: GithubSearch,
+}
+
+/// Where the same search goes on GitHub.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct GithubSearch {
+    pub url: String,
+    /// `owner/repo#123` when the query names one item, which `url` opens. `None` for a text
+    /// search.
+    pub item: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
