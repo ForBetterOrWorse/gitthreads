@@ -1,0 +1,125 @@
+import type { AutoDoneFilterAuthorValue } from '../../ipc/bindings/AutoDoneFilterAuthorValue';
+import type { AutoDoneFilterChoices } from '../../ipc/bindings/AutoDoneFilterChoices';
+import type { AutoDoneFilterCondition } from '../../ipc/bindings/AutoDoneFilterCondition';
+import type { AutoDoneFilterConditions } from '../../ipc/bindings/AutoDoneFilterConditions';
+import type { AutoDoneFilterGroup } from '../../ipc/bindings/AutoDoneFilterGroup';
+import type { AutoDoneFilterRepository } from '../../ipc/bindings/AutoDoneFilterRepository';
+import type { AutoDoneFilterStatus } from '../../ipc/bindings/AutoDoneFilterStatus';
+import type { AutoDoneFilterType } from '../../ipc/bindings/AutoDoneFilterType';
+
+const TYPE_WORDS: Record<AutoDoneFilterType, string> = { issue: 'issue', 'pull-request': 'pull request' };
+const STATUS_WORDS: Record<AutoDoneFilterStatus, string> = { new: 'newly opened', open: 'open', draft: 'draft', merged: 'merged', closed: 'closed' };
+const GROUP_WORDS: Record<AutoDoneFilterGroup, string> = { you: 'You', people: 'Other people', bots: 'Any bot' };
+
+/** A run of text in a rule's sentence. `chosen` marks a value the user picked, which the page sets apart from the words around it. */
+export type SentencePart = { text: string; chosen: boolean };
+
+function plain(text: string): SentencePart {
+  return { text, chosen: false };
+}
+
+/** The word or comma before the item at `index` in a list that ends in "or". */
+function separator(index: number, count: number): string {
+  if (index < count - 1) {
+    return ', ';
+  }
+  return count === 2 ? ' or ' : ', or ';
+}
+
+/** "a", "a or b", or "a, b, or c". */
+function either(values: string[]): SentencePart[] {
+  return values.flatMap((text, index) => [...(index > 0 ? [plain(separator(index, values.length))] : []), { text, chosen: true }]);
+}
+
+/** Saved names are lowercase, so GitHub's casing comes from the matching choice. */
+function cased(saved: string, known: string[]): string {
+  return known.find((name) => name.toLowerCase() === saved) ?? saved;
+}
+
+function authorName(value: AutoDoneFilterAuthorValue, choices: AutoDoneFilterChoices): string {
+  if ('group' in value) {
+    return GROUP_WORDS[value.group];
+  }
+  const kind = 'bot' in value ? 'bot' : 'person';
+  const login = 'bot' in value ? value.bot : value.person;
+  return cased(
+    login,
+    choices.authors.filter((author) => author.kind === kind).map((author) => author.login)
+  );
+}
+
+function repositoryName(value: AutoDoneFilterRepository, choices: AutoDoneFilterChoices): string {
+  if ('repo' in value) {
+    return cased(value.repo, choices.repositories);
+  }
+  const owners = choices.repositories.map((repository) => repository.split('/')[0]);
+  return `${cased(value.owner, owners)}/*`;
+}
+
+function negatable(field: string, op: 'any' | 'none', names: string[]): SentencePart[] {
+  return [plain(`${field} ${op === 'any' ? 'is' : "isn't"} `), ...either(names)];
+}
+
+/** The sentence as one string, for a name or a label that holds only text. */
+export function sentenceText(parts: SentencePart[]): string {
+  return parts.map((part) => part.text).join('');
+}
+
+/** An Auto-done rule in words, without a period at the end. */
+export function describeAutoDoneRule({ conditions }: AutoDoneFilterConditions, choices: AutoDoneFilterChoices): SentencePart[] {
+  let types: string[] = [];
+  let statuses: string[] = [];
+  const labels: SentencePart[][] = [];
+  const repositories: SentencePart[][] = [];
+  let authors: string[] = [];
+  let exceptAuthors: string[] = [];
+
+  conditions.forEach((condition: AutoDoneFilterCondition) => {
+    switch (condition.field) {
+      case 'type':
+        types = condition.values.map((value) => TYPE_WORDS[value]);
+        break;
+      case 'status':
+        statuses = condition.values.map((value) => STATUS_WORDS[value]);
+        break;
+      case 'label':
+        labels.push(
+          negatable(
+            'label',
+            condition.op,
+            condition.values.map((value) => cased(value, choices.labels))
+          )
+        );
+        break;
+      case 'repository':
+        repositories.push(
+          negatable(
+            'repository',
+            condition.op,
+            condition.values.map((value) => repositoryName(value, choices))
+          )
+        );
+        break;
+      case 'author':
+        if (condition.op === 'any') {
+          authors = condition.values.map((value) => authorName(value, choices));
+        } else {
+          exceptAuthors = condition.values.map((value) => authorName(value, choices));
+        }
+        break;
+    }
+  });
+
+  const clauses: SentencePart[][] = [];
+  if (types.length > 0) {
+    // With a status, the types are the subject of the sentence, so they read as plain words.
+    clauses.push(statuses.length > 0 ? [plain(`${sentenceText(either(types))} is `), ...either(statuses)] : [plain('type is '), ...either(types)]);
+  } else if (statuses.length > 0) {
+    clauses.push([plain('status is '), ...either(statuses)]);
+  }
+  clauses.push(...labels, ...repositories, [plain('author is '), ...either(authors), ...(exceptAuthors.length > 0 ? [plain(' except '), ...either(exceptAuthors)] : [])]);
+
+  // A rule always has something besides its authors, so there are at least two clauses, and each starts with plain words.
+  const [first, ...rest] = clauses.flatMap((clause, index) => (index === 0 ? clause : [plain(index === clauses.length - 1 ? ', and ' : ', '), ...clause]));
+  return [plain(first.text.charAt(0).toUpperCase() + first.text.slice(1)), ...rest];
+}

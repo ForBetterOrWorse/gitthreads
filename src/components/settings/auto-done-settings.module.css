@@ -2,19 +2,35 @@
   margin: 0;
 }
 
-.caption {
+/* The switch, and the sentence's first line, center on the height of the small More actions button. */
+.control {
+  min-block-size: var(--control-small-size);
+}
+
+/* Lets a long label or login wrap instead of pushing the controls out of the row. */
+.text {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.sentence {
+  display: block;
+  padding-block: var(--base-size-4);
+  line-height: var(--base-size-20);
+}
+
+.line {
   margin: 0;
-  color: var(--fgColor-muted);
+  overflow-wrap: anywhere;
 }
 
-/* Primer has no heading size below small, so a heading nested one level under a small one steps down to body size. */
-.subheading {
-  font-size: var(--text-body-size-medium);
-}
-
-/* Primer's Label has no icon slot, so the icon and the text sit in a row. */
-.addedTag {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--base-size-4);
+/* A value moves to the next line whole, and wraps inside its box only when it is longer than a line. */
+.value {
+  display: inline-block;
+  max-inline-size: 100%;
+  padding-inline: var(--base-size-4);
+  border-radius: var(--borderRadius-medium);
+  background-color: var(--bgColor-neutral-muted);
+  font-family: var(--fontStack-monospace);
+  font-size: var(--text-codeInline-size);
 }

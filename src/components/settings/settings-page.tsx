@@ -3,11 +3,11 @@ import { Heading, IconButton, NavList, Stack } from '@primer/react';
 import { useEffect, useRef, type ReactNode } from 'react';
 import { backShortcut } from '../../hooks/use-back-shortcut';
 import { useSessionStore } from '../../store/session-store';
-import { useViewStore, type AlertPage, type AutoDonePage, type SettingsSection } from '../../store/view-store';
+import { useViewStore, type AlertPage, type SettingsSection } from '../../store/view-store';
 import { FadePanel, FadeStack } from '../fade-panel/fade-panel';
 import { AboutHeading, AboutSettings } from './about-settings';
 import { AlertIntro, AlertSettings } from './alert-settings';
-import { AutoDoneIntro, AutoDoneSettings } from './auto-done-settings';
+import { AutoDoneSettings } from './auto-done-settings';
 import { DataSettings } from './data-settings';
 import { GeneralSettings } from './general-settings';
 import { PermissionsIntro, PermissionsSettings } from './permissions-settings';
@@ -16,9 +16,10 @@ import { SidebarIntro, SidebarSettings } from './sidebar-settings';
 import { ConnectionBanner } from './connection-banner';
 import styles from './settings-page.module.css';
 
-type Section = { id: SettingsSection; label: string; rulePage?: { kind: 'alerts' | 'sidebar'; page: AlertPage }; autoDonePage?: AutoDonePage };
+type Section = { id: SettingsSection; label: string; rulePage?: { kind: 'alerts' | 'sidebar'; page: AlertPage } };
 
 const GENERAL: Section = { id: 'general', label: 'General' };
+const AUTO_DONE: Section = { id: 'auto-done', label: 'Auto-done' };
 const PERMISSIONS: Section = { id: 'permissions', label: 'Permissions' };
 const DATA: Section = { id: 'data', label: 'Data' };
 const REPLACE_TOKEN: Section = { id: 'replace-token', label: 'Replace token' };
@@ -31,12 +32,6 @@ const ALERT_SECTIONS: Section[] = [
   { id: 'alerts-viewer', label: 'Your repositories', rulePage: { kind: 'alerts', page: 'viewer' } },
   { id: 'alerts-organizations', label: 'Organizations', rulePage: { kind: 'alerts', page: 'organizations' } },
   { id: 'alerts-people', label: 'People', rulePage: { kind: 'alerts', page: 'people' } },
-];
-
-const AUTO_DONE_SECTIONS: Section[] = [
-  { id: 'auto-done-you', label: 'By you', autoDonePage: 'you' },
-  { id: 'auto-done-people', label: 'By other people', autoDonePage: 'people' },
-  { id: 'auto-done-bots', label: 'By bots', autoDonePage: 'bots' },
 ];
 
 const SIDEBAR_SECTIONS: Section[] = [
@@ -70,9 +65,10 @@ export function SettingsPage({ showTokenForOAuth = false, onBack }: SettingsPage
   const returnScreen = useViewStore((state) => state.settingsReturnScreen);
   const authMethod = useSessionStore((state) => state.session?.authMethod);
   const showToken = authMethod !== 'oauth' || showTokenForOAuth;
-  const sections = [GENERAL, ...SIDEBAR_SECTIONS, ...ALERT_SECTIONS, ...AUTO_DONE_SECTIONS, PERMISSIONS, DATA, ...(showToken ? [REPLACE_TOKEN] : []), ABOUT];
+  const sections = [GENERAL, ...SIDEBAR_SECTIONS, ...ALERT_SECTIONS, AUTO_DONE, PERMISSIONS, DATA, ...(showToken ? [REPLACE_TOKEN] : []), ABOUT];
   const headingRef = useRef<HTMLHeadingElement>(null);
   const contentRef = useRef<HTMLElement>(null);
+  const autoDoneHeadingRef = useRef<HTMLHeadingElement>(null);
 
   // The screen that held focus is hidden behind the page, so focus starts at the page heading.
   useEffect(() => {
@@ -132,17 +128,11 @@ export function SettingsPage({ showTokenForOAuth = false, onBack }: SettingsPage
                 ))}
               </NavList.SubNav>
             </NavList.Item>
-            <NavList.Item>
+            <SectionItem id={AUTO_DONE.id} label={AUTO_DONE.label} current={section}>
               <NavList.LeadingVisual>
                 <CheckIcon />
               </NavList.LeadingVisual>
-              Auto-done
-              <NavList.SubNav>
-                {AUTO_DONE_SECTIONS.map(({ id, label }) => (
-                  <SectionItem key={id} id={id} label={label} current={section} />
-                ))}
-              </NavList.SubNav>
-            </NavList.Item>
+            </SectionItem>
             <SectionItem id={PERMISSIONS.id} label={PERMISSIONS.label} current={section}>
               <NavList.LeadingVisual>
                 <ShieldLockIcon />
@@ -170,7 +160,7 @@ export function SettingsPage({ showTokenForOAuth = false, onBack }: SettingsPage
         </div>
         <main ref={contentRef} className={styles.content}>
           <FadeStack>
-            {sections.map(({ id, label, rulePage, autoDonePage }) => (
+            {sections.map(({ id, label, rulePage }) => (
               <FadePanel key={id} active={section === id} unmountWhenHidden>
                 <Stack gap="spacious" className={styles.section}>
                   <Stack gap="normal">
@@ -178,12 +168,13 @@ export function SettingsPage({ showTokenForOAuth = false, onBack }: SettingsPage
                       {id === 'about' ? (
                         <AboutHeading />
                       ) : (
-                        <Heading as="h2" variant="medium">
-                          {rulePage ? `${rulePage.kind === 'alerts' ? 'Desktop alerts' : 'Sidebar'}: ${label}` : autoDonePage ? `Auto-done: ${label}` : label}
+                        <Heading as="h2" variant="medium" {...(id === 'auto-done' ? { ref: autoDoneHeadingRef, tabIndex: -1, className: styles.heading } : {})}>
+                          {rulePage ? `${rulePage.kind === 'alerts' ? 'Desktop alerts' : 'Sidebar'}: ${label}` : label}
                         </Heading>
                       )}
                     </div>
-                    {rulePage?.kind === 'sidebar' ? <SidebarIntro /> : rulePage?.kind === 'alerts' ? <AlertIntro /> : autoDonePage ? <AutoDoneIntro /> : id === 'permissions' ? <PermissionsIntro /> : null}
+                    {/* Auto-done draws its own intro, so its whole content sits here, at the intro's distance from the title. */}
+                    {rulePage?.kind === 'sidebar' ? <SidebarIntro /> : rulePage?.kind === 'alerts' ? <AlertIntro /> : id === 'auto-done' ? <AutoDoneSettings headingRef={autoDoneHeadingRef} /> : id === 'permissions' ? <PermissionsIntro /> : null}
                   </Stack>
                   {rulePage?.kind === 'alerts' ? (
                     <AlertSettings page={rulePage.page} />
@@ -191,9 +182,7 @@ export function SettingsPage({ showTokenForOAuth = false, onBack }: SettingsPage
                     <SidebarSettings page={rulePage.page} />
                   ) : id === 'replace-token' ? (
                     <ReplaceTokenForm />
-                  ) : autoDonePage ? (
-                    <AutoDoneSettings page={autoDonePage} />
-                  ) : id === 'permissions' ? (
+                  ) : id === 'auto-done' ? null : id === 'permissions' ? (
                     <PermissionsSettings />
                   ) : id === 'data' ? (
                     <DataSettings />

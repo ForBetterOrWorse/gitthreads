@@ -582,33 +582,8 @@ export function describeSignInProblem(problem: SignInProblem, purpose: SignInPur
 /** Shown under a settings switch when saving it fails. The only cause is the local database refusing a write, such as a full disk. */
 export const SETTING_SAVE_FAILED = "Couldn't save this setting. Free up disk space on your computer, then try the switch again.";
 
-/** Shown in the custom rule menu for a name that breaks GitHub's account name rule. The core rejects it with the same text. */
-/** The tag beside a bot's name after it is added. Screen readers hear the sentence from `describeBotAdded`. */
-export const BOT_ADDED_TAG = 'Added';
-
-export function describeBotAdded(login: string): string {
-  return `Added ${login}.`;
-}
-
-/** The success line in the banner above Add custom rule after a bot is removed. */
-export function describeBotRemoved(login: string): string {
-  return `Removed ${login}.`;
-}
-
-/** Shown under the Add custom rule field when the typed bot already has its own section. */
-export function describeBotAlreadyAdded(login: string): string {
-  return `${login} is already added.`;
-}
-
-export const BOT_NAME_INVALID = 'Use only letters, numbers, and hyphens.';
-
-/** Shown in the custom rule menu when the bot lookup couldn't reach GitHub. The name can still be added. */
-export const BOT_LOOKUP_UNAVAILABLE = "Couldn't check this name on GitHub.";
-
-/** Shown in the custom rule menu when GitHub has no bot by that name. The name can still be added, since a private bot may be hidden from the user's token. */
-export function describeBotNotFound(login: string): string {
-  return `No bot named '${login}' on GitHub.`;
-}
+/** Shown under an Auto-done rule when deleting it fails, for the same reason as `SETTING_SAVE_FAILED`. */
+export const AUTO_DONE_RULE_DELETE_FAILED = "Couldn't delete this rule. Free up disk space on your computer, then try again.";
 
 /**
  * The GitHub changelog feed failed and no posts are stored, so the list has nothing to show. The app checks again on its own,

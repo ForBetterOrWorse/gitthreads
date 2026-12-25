@@ -85,6 +85,17 @@ Each entry has a kind:
 - **Recheck:** focus a tree item that isn't current from a button outside the tree, and see which item ends up with focus.
 - **If changed:** only the comment on `navEntry` goes. The app wants the current item either way.
 
+### `ConfirmationDialog` can't say where focus returns
+
+- **Primer:** `ConfirmationDialog` has no `returnFocusRef`, so it returns focus to whatever had it when the dialog opened.
+- **Without the workaround:** in Settings, open Auto-done, choose Delete from a rule's menu, then Cancel. The menu item that had focus is gone, so focus doesn't return to the rule's More actions button.
+- **Workaround:** `src/components/settings/auto-done-settings.tsx` builds the confirmation from `Dialog` with `role="alertdialog"` and `returnFocusRef`.
+- **Kind:** missing option.
+- **Confirmed:** 38.49.0, 2026-12-25.
+- **Upstream:** not searched.
+- **Recheck:** replace the `Dialog` with `ConfirmationDialog`, then run "should keep the rule and return to its button after Cancel" in `src/components/settings/auto-done-settings.test.tsx`.
+- **If fixed:** use `ConfirmationDialog` and pass it the return target.
+
 ## Screen reader names
 
 ### A menu item's counter joins its name
@@ -109,19 +120,6 @@ Each entry has a kind:
 - **Recheck:** set `type="label"`, then run "should name the collapsed menu button by the login and the waiting update" in `src/components/nav-tree/account-menu.test.tsx`.
 - **If changed:** use `type="label"` always.
 
-## Text fields
-
-### Autocomplete finishes the typed text
-
-- **Primer:** `Autocomplete` fills the field with the highlighted item when its `text` starts with what the user typed. No prop turns this off.
-- **Without the workaround:** in Settings, typing "dep" as a bot name turns the field into "dependabot", so a shorter name is hard to enter.
-- **Workaround:** `src/components/settings/add-bot-field.tsx` starts each item's `text` with a zero-width space so it never matches, and shows the real name through `children`.
-- **Kind:** missing option.
-- **Confirmed:** 38.49.0 and 38.50.0, 2026-12-22.
-- **Upstream:** none found.
-- **Recheck:** set `text` to the plain login, then run "should leave typed text as typed instead of completing it into a suggested bot" in `src/components/settings/auto-done-settings.test.tsx`.
-- **If fixed:** turn completion off with the new option and pass the plain login as `text`.
-
 ## Layout and appearance
 
 Confirmed by reading the source of 38.49.0 and 38.50.0 on 2026-12-22. Upstream: none found, except where a link is given. To recheck, remove the override and look at the place named in the second column.
@@ -130,7 +128,6 @@ Confirmed by reading the source of 38.49.0 and 38.50.0 on 2026-12-22. Upstream: 
 | ---------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ |
 | An unavailable `ActionList.Item` puts its reason after the trailing visual, which then gets the margin meant for parts that aren't last. | In a row's More actions menu while offline, the unavailable item's key hint sits left of the others. | The margin rule in `src/components/thread-list/action-menu-items.module.css`.                                                                                                                                                                 | Bug                |
 | `Button` never gets narrower than its content.                                                                                           | A long login pushes the account button's caret out of a narrow sidebar.                              | The `.account` rules for `button`, `buttonContent`, and `text` in `src/components/app-shell/app-shell.module.css`.                                                                                                                            | Missing option     |
-| `Autocomplete` keeps space for a check mark on every row, even in a list where nothing is ever selected.                                 | A gap at the start of each bot suggestion in Settings.                                               | The `ActionList.Selection` rule in `src/components/settings/add-bot-field.module.css`.                                                                                                                                                        | Missing option     |
 | `NavList.SubNav` indents a sub-item by 8px, whether or not its parent has an icon.                                                       | In the Settings sidebar, a sub-page's label starts left of its parent's label.                       | The `NavList.SubNav` rule in `src/components/settings/settings-page.module.css`.                                                                                                                                                              | Missing option     |
 | `TreeView` hides screen reader text with `position: absolute` and leaves containing it to the page.                                      | Focusing a row far down the sidebar scrolls the whole window and leaves a gap at the bottom.         | `position: relative` on `.navBody` in `src/components/app-shell/app-shell.module.css`.                                                                                                                                                        | Intentional design |
 | `Timeline` draws its line past the last badge, and `clipSidebar` trims only the item's padding.                                          | The line runs on beside a long last item in a conversation.                                          | The `.timeline` `::before` rules in `src/components/conversation/conversation-timeline.module.css`. `showTrailingConnector` ([#9122](https://github.com/primer/react/pull/9122)), merged but not in 38.50.0, may replace the last-item rules. | Missing option     |

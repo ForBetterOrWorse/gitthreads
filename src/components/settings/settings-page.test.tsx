@@ -107,19 +107,15 @@ describe('SettingsPage', () => {
     await waitFor(() => expect(screen.queryByRole('combobox', { name: 'Theme', hidden: true })).not.toBeInTheDocument());
   });
 
-  it('should show only the chosen Auto-done page, with Add custom rule on the bots page alone', async () => {
+  it('should open the Auto-done page from the sidebar', async () => {
     const user = userEvent.setup();
-    useViewStore.setState({ settingsSection: 'auto-done-people' });
-    installTauriMocks({ get_auto_done_rules: () => [], get_auto_done_bots: () => [], known_bots: () => [] });
+    installTauriMocks({ get_auto_done_rules: () => [], get_auto_done_choices: () => ({ labels: [], repositories: [], authors: [] }) });
     render(<SettingsPage onBack={closeSettings} />);
 
-    expect(await screen.findByRole('heading', { level: 2, name: 'Auto-done: By other people' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Add custom rule' })).not.toBeInTheDocument();
+    await user.click(within(screen.getByRole('navigation', { name: 'Settings sections' })).getByRole('button', { name: 'Auto-done' }));
 
-    await user.click(screen.getByRole('button', { name: 'By bots' }));
-
-    expect(await screen.findByRole('heading', { level: 2, name: 'Auto-done: By bots' })).toBeInTheDocument();
-    expect(await screen.findByRole('button', { name: 'Add custom rule' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 2, name: 'Auto-done' })).toBeInTheDocument();
+    expect(screen.getByText(/Rules mark issues and pull requests as done/)).toBeInTheDocument();
   });
 
   it('should open the Permissions section from its navigation item', async () => {
