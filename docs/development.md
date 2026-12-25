@@ -177,13 +177,13 @@ Each account's database holds only that account's rows. Sign-out closes the data
 
 ### Reset the mock database
 
-Do this when a change makes cached data stale, such as a new field in a cached conversation. Quit the app first, then move the mock accounts folder and the mock pointer file from the data folder (see "Local data") to the trash, so they can be restored. The parentheses keep the `cd` inside the command, so the terminal stays in the folder you ran it from:
+Do this when a change makes cached data stale, such as a new field in a cached conversation. Quit the app first, then move the mock accounts folder and the mock pointer file from the data folder (see "Local data") to the trash, so they can be restored. The commands skip whichever of the two is missing. The parentheses keep the `cd` inside the command, so the terminal stays in the folder you ran it from:
 
 ```bash
 # macOS
-(cd "$HOME/Library/Application Support/com.forbetterorworse.gitthreads" && trash -v accounts-mock active-account-mock)
+(cd "$HOME/Library/Application Support/com.forbetterorworse.gitthreads" && for item in accounts-mock active-account-mock; do if [ -e "$item" ]; then trash -v "$item"; fi; done)
 # Linux (GNOME and most other desktops)
-(cd "$HOME/.local/share/com.forbetterorworse.gitthreads" && gio trash accounts-mock active-account-mock)
+(cd "$HOME/.local/share/com.forbetterorworse.gitthreads" && gio trash --force accounts-mock active-account-mock)
 ```
 
 On Windows, in PowerShell, this sends both to the Recycle Bin:
@@ -191,8 +191,8 @@ On Windows, in PowerShell, this sends both to the Recycle Bin:
 ```powershell
 Add-Type -AssemblyName Microsoft.VisualBasic
 $data = "$env:APPDATA\com.forbetterorworse.gitthreads"
-[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory("$data\accounts-mock", 'OnlyErrorDialogs', 'SendToRecycleBin')
-[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile("$data\active-account-mock", 'OnlyErrorDialogs', 'SendToRecycleBin')
+if (Test-Path "$data\accounts-mock") { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory("$data\accounts-mock", 'OnlyErrorDialogs', 'SendToRecycleBin') }
+if (Test-Path "$data\active-account-mock") { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile("$data\active-account-mock", 'OnlyErrorDialogs', 'SendToRecycleBin') }
 ```
 
 Start `pnpm dev:mock` again. With no pointer file, the app opens at the sign-in screen. Sign in with `ghp_mainuser`, `ghp_otheruser`, or `ghp_emptyuser` to create that account's folder and sync its mock inbox. The reset deletes every mock account's data. Leave `accounts` and `active-account` alone unless you mean to reset the real accounts' inboxes.
