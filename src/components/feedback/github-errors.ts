@@ -585,6 +585,18 @@ export const SETTING_SAVE_FAILED = "Couldn't save this setting. Free up disk spa
 /** Shown under an Auto-done rule when deleting it fails, for the same reason as `SETTING_SAVE_FAILED`. */
 export const AUTO_DONE_RULE_DELETE_FAILED = "Couldn't delete this rule. Free up disk space on your computer, then try again.";
 
+/** Shown beside the rule form's buttons when saving fails, for the same reason as `SETTING_SAVE_FAILED`. */
+export const AUTO_DONE_RULE_SAVE_FAILED = "Couldn't save this rule. Free up disk space on your computer, then try again.";
+
+export const AUTO_DONE_RULE_EXISTS = 'Another rule already has these conditions. Change at least one condition to save this rule.';
+
+export const AUTO_DONE_RULE_TOO_BROAD = 'This rule would match almost every thread. Add a label or repository, or choose only some of the types or statuses.';
+
+/** Shown on a condition of the rule form that has no value. */
+export function describeEmptyCondition(value: 'author' | 'label' | 'repository' | 'type' | 'status'): string {
+  return `Choose at least one ${value}.`;
+}
+
 /**
  * The GitHub changelog feed failed and no posts are stored, so the list has nothing to show. The app checks again on its own,
  * so there is no action. The offline banner already gives the reason, so under it only the title shows.

@@ -7,8 +7,8 @@ import type { AutoDoneFilterRepository } from '../../ipc/bindings/AutoDoneFilter
 import type { AutoDoneFilterStatus } from '../../ipc/bindings/AutoDoneFilterStatus';
 import type { AutoDoneFilterType } from '../../ipc/bindings/AutoDoneFilterType';
 
-const TYPE_WORDS: Record<AutoDoneFilterType, string> = { issue: 'issue', 'pull-request': 'pull request' };
-const STATUS_WORDS: Record<AutoDoneFilterStatus, string> = { new: 'newly opened', open: 'open', draft: 'draft', merged: 'merged', closed: 'closed' };
+export const TYPE_WORDS: Record<AutoDoneFilterType, string> = { issue: 'issue', 'pull-request': 'pull request' };
+export const STATUS_WORDS: Record<AutoDoneFilterStatus, string> = { new: 'newly opened', open: 'open', draft: 'draft', merged: 'merged', closed: 'closed' };
 const GROUP_WORDS: Record<AutoDoneFilterGroup, string> = { you: 'You', people: 'Other people', bots: 'Any bot' };
 
 /** A run of text in a rule's sentence. `chosen` marks a value the user picked, which the page sets apart from the words around it. */
@@ -32,11 +32,11 @@ function either(values: string[]): SentencePart[] {
 }
 
 /** Saved names are lowercase, so GitHub's casing comes from the matching choice. */
-function cased(saved: string, known: string[]): string {
+export function cased(saved: string, known: string[]): string {
   return known.find((name) => name.toLowerCase() === saved) ?? saved;
 }
 
-function authorName(value: AutoDoneFilterAuthorValue, choices: AutoDoneFilterChoices): string {
+export function authorName(value: AutoDoneFilterAuthorValue, choices: AutoDoneFilterChoices): string {
   if ('group' in value) {
     return GROUP_WORDS[value.group];
   }
@@ -48,7 +48,7 @@ function authorName(value: AutoDoneFilterAuthorValue, choices: AutoDoneFilterCho
   );
 }
 
-function repositoryName(value: AutoDoneFilterRepository, choices: AutoDoneFilterChoices): string {
+export function repositoryName(value: AutoDoneFilterRepository, choices: AutoDoneFilterChoices): string {
   if ('repo' in value) {
     return cased(value.repo, choices.repositories);
   }

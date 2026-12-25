@@ -29,6 +29,12 @@
   line-height: var(--base-size-20);
 }
 
+.empty {
+  margin: 0;
+  padding: var(--stack-padding-normal);
+  border-block-end: var(--borderWidth-thin) solid var(--borderColor-muted);
+}
+
 .line {
   margin: 0;
   overflow-wrap: anywhere;

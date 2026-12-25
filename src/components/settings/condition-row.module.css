@@ -1,0 +1,31 @@
+.row {
+  padding: var(--stack-padding-normal);
+}
+
+.row + .row {
+  border-block-start: var(--borderWidth-thin) solid var(--borderColor-muted);
+}
+
+.shrinkable {
+  min-inline-size: 0;
+}
+
+/* Wraps the values onto their own line once the field and operator leave too little room. */
+.values {
+  min-inline-size: min(12rem, 100%);
+}
+
+/* Lets a long value truncate inside the box. */
+.token {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+/* Fixed widths line the rows up, because a select is otherwise as wide as the longest option it has left. */
+.field {
+  inline-size: 8rem;
+}
+
+.operator {
+  inline-size: 7rem;
+}

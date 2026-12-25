@@ -1,0 +1,241 @@
+import type { AutoDoneFilterAuthorName } from '../../ipc/bindings/AutoDoneFilterAuthorName';
+import type { AutoDoneFilterAuthorValue } from '../../ipc/bindings/AutoDoneFilterAuthorValue';
+import type { AutoDoneFilterCondition } from '../../ipc/bindings/AutoDoneFilterCondition';
+import type { AutoDoneFilterConditions } from '../../ipc/bindings/AutoDoneFilterConditions';
+import type { AutoDoneFilterGroup } from '../../ipc/bindings/AutoDoneFilterGroup';
+import type { AutoDoneFilterOp } from '../../ipc/bindings/AutoDoneFilterOp';
+import type { AutoDoneFilterRepository } from '../../ipc/bindings/AutoDoneFilterRepository';
+import type { AutoDoneFilterStatus } from '../../ipc/bindings/AutoDoneFilterStatus';
+import type { AutoDoneFilterType } from '../../ipc/bindings/AutoDoneFilterType';
+import { AUTO_DONE_RULE_TOO_BROAD, describeEmptyCondition } from '../feedback/github-errors';
+
+/** `except-author` is saved as the author condition with the `none` operator. */
+export type DraftField = 'author' | 'except-author' | 'label' | 'repository' | 'type' | 'status';
+
+/**
+ * One row of the rule form. A value is an id: `group:you`, `person:x`, `bot:x`, `label:x`, `repo:x`, or `owner:x`,
+ * and a type or status is its saved word. The kind prefix keeps a person and a bot with one login apart.
+ */
+export type DraftRow = { key: number; field: DraftField; op: AutoDoneFilterOp; values: string[] };
+
+export const FIELD_NAMES: Record<DraftField, string> = { author: 'Author', 'except-author': 'Except author', label: 'Label', repository: 'Repository', type: 'Type', status: 'Status' };
+
+export const TYPES: AutoDoneFilterType[] = ['issue', 'pull-request'];
+
+export const STATUSES: AutoDoneFilterStatus[] = ['new', 'open', 'draft', 'merged', 'closed'];
+
+/** Every thread has exactly one of these, so choosing all of them narrows nothing. */
+const STATES: AutoDoneFilterStatus[] = ['open', 'draft', 'merged', 'closed'];
+
+export function emptyRow(key: number, field: DraftField = 'label'): DraftRow {
+  return { key, field, op: field === 'except-author' ? 'none' : 'any', values: [] };
+}
+
+export function newDraft(): DraftRow[] {
+  return [{ ...emptyRow(0, 'author'), values: ['group:people', 'group:bots'] }, emptyRow(1)];
+}
+
+/** An id's kind and name, split at the first colon, because a label may hold one. */
+export function splitId(id: string): { kind: string; name: string } {
+  const colon = id.indexOf(':');
+  return { kind: id.slice(0, colon), name: id.slice(colon + 1) };
+}
+
+function authorId(value: AutoDoneFilterAuthorValue): string {
+  if ('group' in value) {
+    return `group:${value.group}`;
+  }
+  return 'bot' in value ? `bot:${value.bot}` : `person:${value.person}`;
+}
+
+export function authorValue(id: string): AutoDoneFilterAuthorValue {
+  const { kind, name } = splitId(id);
+  if (kind === 'group') {
+    return { group: name as AutoDoneFilterGroup };
+  }
+  return kind === 'bot' ? { bot: name } : { person: name };
+}
+
+export function repositoryValue(id: string): AutoDoneFilterRepository {
+  const { kind, name } = splitId(id);
+  return kind === 'owner' ? { owner: name } : { repo: name };
+}
+
+export function draftFromConditions({ conditions }: AutoDoneFilterConditions): DraftRow[] {
+  return conditions.map((condition, key): DraftRow => {
+    switch (condition.field) {
+      case 'author':
+        return { key, field: condition.op === 'any' ? 'author' : 'except-author', op: condition.op, values: condition.values.map(authorId) };
+      case 'label':
+        return { key, field: 'label', op: condition.op, values: condition.values.map((label) => `label:${label}`) };
+      case 'repository':
+        return { key, field: 'repository', op: condition.op, values: condition.values.map((value) => ('repo' in value ? `repo:${value.repo}` : `owner:${value.owner}`)) };
+      case 'type':
+      case 'status':
+        return { key, field: condition.field, op: condition.op, values: [...condition.values] };
+    }
+  });
+}
+
+function toCondition({ field, op, values }: DraftRow): AutoDoneFilterCondition {
+  switch (field) {
+    case 'author':
+      return { field: 'author', op: 'any', values: values.map(authorValue) };
+    case 'except-author':
+      // The picker for this row offers no group.
+      return { field: 'author', op: 'none', values: values.map(authorValue) as AutoDoneFilterAuthorName[] };
+    case 'label':
+      return { field, op, values: values.map((id) => splitId(id).name) };
+    case 'repository':
+      return { field, op, values: values.map(repositoryValue) };
+    case 'type':
+      return { field, op: 'any', values: values as AutoDoneFilterType[] };
+    case 'status':
+      return { field, op: 'any', values: values as AutoDoneFilterStatus[] };
+  }
+}
+
+export function conditionsFromDraft(rows: DraftRow[]): AutoDoneFilterConditions {
+  return { match: 'all', conditions: rows.map(toCondition) };
+}
+
+function coversEveryState(statuses: string[]): boolean {
+  return STATES.every((state) => statuses.includes(state));
+}
+
+function narrows({ field, op, values }: DraftRow): boolean {
+  switch (field) {
+    case 'label':
+    case 'repository':
+      return op === 'any';
+    case 'type':
+      return values.length === 1;
+    case 'status':
+      return !coversEveryState(values);
+    default:
+      return false;
+  }
+}
+
+const VALUE_NOUNS = { author: 'author', 'except-author': 'author', label: 'label', repository: 'repository', type: 'type', status: 'status' } as const;
+
+type DraftProblems = {
+  /** The message for each row with no value, by row key, in row order. */
+  rows: Map<number, string>;
+  /** Set only when every row has a value and none narrows the rule. */
+  tooBroad: string | null;
+};
+
+/** What keeps the draft from being saved. The core refuses the same drafts. */
+export function draftProblems(draft: DraftRow[]): DraftProblems {
+  const rows = new Map(draft.filter((row) => row.values.length === 0).map((row) => [row.key, describeEmptyCondition(VALUE_NOUNS[row.field])]));
+  return { rows, tooBroad: rows.size === 0 && !draft.some(narrows) ? AUTO_DONE_RULE_TOO_BROAD : null };
+}
+
+export function isComplete({ rows, tooBroad }: DraftProblems): boolean {
+  return rows.size === 0 && tooBroad === null;
+}
+
+type Noun = 'issue' | 'pull-request' | 'both';
+
+const PLURALS: Record<Noun, string> = { issue: 'issues', 'pull-request': 'pull requests', both: 'issues and pull requests' };
+
+function valuesOf(draft: DraftRow[], field: DraftField): string[] {
+  return draft.find((row) => row.field === field)?.values ?? [];
+}
+
+function subjectNoun(draft: DraftRow[]): Noun {
+  const statuses = valuesOf(draft, 'status');
+  // Only pull requests can be drafts or merged.
+  if (statuses.length > 0 && statuses.every((status) => status === 'draft' || status === 'merged')) {
+    return 'pull-request';
+  }
+  const types = valuesOf(draft, 'type');
+  return types.length === 1 ? (types[0] as Noun) : 'both';
+}
+
+/** "a", "a and b", or "a, b, and c", with "or" for a choice. */
+function list(items: string[], conjunction: 'and' | 'or'): string {
+  if (items.length < 3) {
+    return items.join(` ${conjunction} `);
+  }
+  return `${items.slice(0, -1).join(', ')}, ${conjunction} ${items[items.length - 1]}`;
+}
+
+/** What a complete draft does, and which of its matches the user still sees. */
+export function describeDraft(draft: DraftRow[]): { effect: string; stillShown: string } {
+  const noun = subjectNoun(draft);
+  const statuses = STATUSES.filter((status) => valuesOf(draft, 'status').includes(status));
+  const authors = valuesOf(draft, 'author');
+  const onlyYou = authors.length === 1 && authors[0] === 'group:you';
+  const onlyNew = statuses.length === 1 && statuses[0] === 'new';
+  const onlyMerged = statuses.length === 1 && statuses[0] === 'merged';
+  const newAndEnded = statuses[0] === 'new' && statuses.length > 1 && statuses.slice(1).every((status) => status === 'merged' || status === 'closed');
+  const comments = noun === 'issue' ? 'comments' : 'comments or reviews';
+
+  // Without a status, the subject alone would read as every issue or pull request.
+  const adjectives = statuses.length === 0 || coversEveryState(statuses) ? ['matching'] : statuses;
+  const subject = [...(onlyYou ? ['your'] : []), list(adjectives, 'and'), PLURALS[noun]].join(' ');
+  let suffix = '';
+  if (onlyNew) {
+    suffix = ` until a person ${comments}`;
+  } else if (onlyYou && onlyMerged) {
+    suffix = ' after their branch is deleted';
+  }
+  const sentences = [`${subject.charAt(0).toUpperCase()}${subject.slice(1)} are marked as done on GitHub and hidden in GitThreads${suffix}.`];
+  if (newAndEnded) {
+    sentences.push(`New ones come back when a person ${comments}.`);
+  }
+  const canMatchYourMerged = authors.includes('group:you') && noun !== 'issue' && (statuses.length === 0 || statuses.includes('merged'));
+  if (canMatchYourMerged && !(onlyYou && onlyMerged)) {
+    sentences.push('Your merged pull requests are hidden only after their branch is deleted.');
+  }
+
+  const one = noun === 'issue' ? 'an issue' : noun === 'pull-request' ? 'a pull request' : 'an issue or pull request';
+  const canMatchOpen = statuses.length === 0 || statuses.some((status) => status === 'new' || status === 'open' || status === 'draft');
+  // Nobody is asked to review an issue, or their own pull request.
+  const reviews = noun !== 'issue' && !onlyYou;
+  const reasons = canMatchOpen ? ['mentions you', ...(reviews ? ['requests your review'] : []), 'is assigned to you'] : ['mentions you'];
+
+  return { effect: sentences.join(' '), stillShown: `You'll still see ${one} that ${list(reasons, 'or')}.` };
+}
+
+/** How many threads in the app a complete draft matches. */
+export function describeMatches(draft: DraftRow[], count: number): string {
+  const noun = subjectNoun(draft);
+  if (count === 0) {
+    return `Matches no ${noun === 'both' ? 'issues or pull requests' : PLURALS[noun]} in GitThreads now.`;
+  }
+  const one = noun === 'both' ? 'issue or pull request' : noun === 'issue' ? 'issue' : 'pull request';
+  return `Matches ${count} ${count === 1 ? one : PLURALS[noun]} in GitThreads now. Saving this rule doesn't hide ${count === 1 ? 'it' : 'them'}.`;
+}
+
+// The typed-name rules below mirror the core's, which refuses a rule holding any other name.
+
+export function labelId(text: string): string | null {
+  const label = text.trim().toLowerCase();
+  return label === '' ? null : `label:${label}`;
+}
+
+function isSafeSegment(segment: string): boolean {
+  return /^[a-z0-9_.-]+$/.test(segment) && segment !== '.' && segment !== '..';
+}
+
+/** `owner/name`, or an owner for all its repositories. */
+export function repositoryId(text: string): string | null {
+  const name = text.trim().toLowerCase();
+  const segments = name.split('/');
+  if (segments.length > 2 || !segments.every(isSafeSegment)) {
+    return null;
+  }
+  return `${segments.length === 2 ? 'repo' : 'owner'}:${name}`;
+}
+
+/** What a typed login can be. A "[bot]" suffix means a bot, and only a person's login can hold an underscore. */
+export function typedLogin(text: string): { login: string; person: boolean; bot: boolean } | null {
+  const typed = text.trim().toLowerCase();
+  const login = typed.replace(/\[bot\]$/, '');
+  const person = typed === login && /^[a-z0-9_-]+$/.test(login);
+  const bot = /^[a-z0-9-]+$/.test(login);
+  return person || bot ? { login, person, bot } : null;
+}

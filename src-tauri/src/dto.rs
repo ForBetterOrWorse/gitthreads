@@ -2667,4 +2667,21 @@ mod tests {
         let again = CanonicalAutoDoneFilter::new(serde_json::from_str(canonical).unwrap()).unwrap();
         assert_eq!(again.to_json(), canonical);
     }
+
+    #[test]
+    fn should_agree_with_the_form_on_which_auto_done_rules_are_complete() {
+        let fixture: serde_json::Value =
+            serde_json::from_str(include_str!("../../src/test/auto-done-rules-fixture.json"))
+                .unwrap();
+        for (list, complete) in [("valid", true), ("refused", false)] {
+            for document in fixture[list].as_array().unwrap() {
+                let parsed = serde_json::from_value(document.clone()).unwrap();
+                assert_eq!(
+                    CanonicalAutoDoneFilter::new(parsed).is_ok(),
+                    complete,
+                    "{document}"
+                );
+            }
+        }
+    }
 }

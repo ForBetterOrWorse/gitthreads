@@ -120,6 +120,17 @@ Each entry has a kind:
 - **Recheck:** set `type="label"`, then run "should name the collapsed menu button by the login and the waiting update" in `src/components/nav-tree/account-menu.test.tsx`.
 - **If changed:** use `type="label"` always.
 
+### A removable token's button can't be named
+
+- **Primer:** `Token` draws its remove button with `aria-label="Remove token"`, after any props, and passes none of its own to that button.
+- **Without the workaround:** in Settings, open Auto-done and edit a rule with two labels. A screen reader calls both buttons "Remove token", so it doesn't say which label each one removes.
+- **Workaround:** a `ref` on each `Token` in `src/components/settings/condition-row.tsx` sets the button's `aria-label`, such as "Remove stale".
+- **Kind:** missing option.
+- **Confirmed:** 38.49.0, 2026-12-25.
+- **Upstream:** not searched.
+- **Recheck:** remove the `ref`, then run "should move focus to the next token, then the previous one, then Choose" in `src/components/settings/auto-done-form.test.tsx`.
+- **If fixed:** pass the name through Primer's option and remove the `ref`.
+
 ## Layout and appearance
 
 Confirmed by reading the source of 38.49.0 and 38.50.0 on 2026-12-22. Upstream: none found, except where a link is given. To recheck, remove the override and look at the place named in the second column.
