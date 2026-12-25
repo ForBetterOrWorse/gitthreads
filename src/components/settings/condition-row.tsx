@@ -5,17 +5,17 @@ import { useId, useRef } from 'react';
 import { focusAfterLastInput } from '../../hooks/focus-pane';
 import type { AutoDoneFilterChoices } from '../../ipc/bindings/AutoDoneFilterChoices';
 import type { AutoDoneFilterOp } from '../../ipc/bindings/AutoDoneFilterOp';
-import { emptyRow, FIELD_NAMES, type DraftField, type DraftRow } from './auto-done-draft';
+import { emptyRow, FIELD_NAMES, isRequired, statusOptions, type DraftField, type DraftRow } from './auto-done-draft';
 import styles from './condition-row.module.css';
 import { ValuePicker, valueName } from './value-picker';
 
-const OPTIONAL_FIELDS: DraftField[] = ['label', 'except-author', 'repository', 'type', 'status'];
+const OPTIONAL_FIELDS: DraftField[] = ['label', 'except-author', 'repository', 'status'];
 
 const PLURALS: Record<DraftField, string> = { author: 'authors', 'except-author': 'excluded authors', label: 'labels', repository: 'repositories', type: 'types', status: 'statuses' };
 
 type ConditionRowProps = {
   row: DraftRow;
-  /** Every row, to leave out the fields the others use and to tell apart two rows of one field. */
+  /** Every row, to leave out the fields the others use, tell apart two rows of one field, and fit the statuses to the types. */
   rows: DraftRow[];
   choices: AutoDoneFilterChoices;
   error: string | undefined;
@@ -30,6 +30,7 @@ export function ConditionRow({ row, rows, choices, error, onChange, onRemove }: 
   const repeated = rows.filter((other) => other.field === row.field).length > 1;
   const fieldName = FIELD_NAMES[row.field].toLowerCase();
   const chooseName = `Choose ${PLURALS[row.field]}${repeated ? ` for condition ${position}` : ''}`;
+  const required = isRequired(row.field);
   const negatable = row.field === 'label' || row.field === 'repository';
 
   // The neighbor takes focus before the token leaves, because it stays in the page.
@@ -46,9 +47,9 @@ export function ConditionRow({ row, rows, choices, error, onChange, onRemove }: 
         <Stack direction="horizontal" align="start" gap="condensed">
           <Stack.Item grow className={styles.shrinkable}>
             <Stack direction="horizontal" align="center" gap="condensed" wrap="wrap">
-              {row.field === 'author' ? (
-                <Text size="medium" weight="semibold">
-                  {FIELD_NAMES.author}
+              {required ? (
+                <Text size="medium" weight="semibold" className={styles.field}>
+                  {FIELD_NAMES[row.field]}
                   <span aria-hidden="true"> *</span>
                   <VisuallyHidden> (required)</VisuallyHidden>
                 </Text>
@@ -67,7 +68,9 @@ export function ConditionRow({ row, rows, choices, error, onChange, onRemove }: 
                   <Select.Option value="none">is none of</Select.Option>
                 </Select>
               ) : (
-                <Text size="medium">is any of</Text>
+                <Text size="medium" className={styles.operator}>
+                  is any of
+                </Text>
               )}
               <Stack.Item grow className={styles.values}>
                 <Stack direction="horizontal" align="center" gap="condensed" wrap="wrap">
@@ -86,12 +89,12 @@ export function ConditionRow({ row, rows, choices, error, onChange, onRemove }: 
                       />
                     );
                   })}
-                  <ValuePicker field={row.field} name={chooseName} describedBy={error ? errorId : undefined} values={row.values} choices={choices} onChange={(values) => onChange({ ...row, values })} />
+                  <ValuePicker field={row.field} name={chooseName} describedBy={error ? errorId : undefined} values={row.values} statuses={statusOptions(rows)} choices={choices} onChange={(values) => onChange({ ...row, values })} />
                 </Stack>
               </Stack.Item>
             </Stack>
           </Stack.Item>
-          {row.field === 'author' ? null : (
+          {required ? null : (
             <Stack.Item shrink={false}>
               <IconButton type="button" icon={TrashIcon} aria-label={`Remove ${fieldName} condition${repeated ? ` ${position}` : ''}`} variant="invisible" size="small" onClick={onRemove} />
             </Stack.Item>

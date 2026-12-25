@@ -528,6 +528,7 @@ mod tests {
         filter(json!([
             { "field": "author", "op": "any", "values": [{ "person": "hubot-fan" }] },
             { "field": "label", "op": "any", "values": [label] },
+            { "field": "type", "op": "any", "values": ["issue", "pull-request"] },
             { "field": "repository", "op": "any", "values": [{ "repo": "octo/repo" }] },
         ]))
     }
@@ -960,10 +961,14 @@ mod tests {
         let (_a, conn) = populated();
         let invalid = [
             // Nothing narrows it.
-            json!([{ "field": "author", "op": "any", "values": [{ "group": "you" }] }]),
+            json!([
+                { "field": "author", "op": "any", "values": [{ "group": "you" }] },
+                { "field": "type", "op": "any", "values": ["issue", "pull-request"] },
+            ]),
             json!([
                 { "field": "author", "op": "any", "values": [{ "person": "bad name" }] },
                 { "field": "label", "op": "any", "values": ["stale"] },
+                { "field": "type", "op": "any", "values": ["issue", "pull-request"] },
             ]),
         ];
         for conditions in invalid {

@@ -7,7 +7,7 @@ import { lookUpBot } from '../../ipc/commands';
 import { useSessionStore } from '../../store/session-store';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
 import { BotLogo, OwnerLogo } from '../nav-icons';
-import { authorValue, labelId, repositoryId, repositoryValue, splitId, STATUSES, typedLogin, TYPES, type DraftField } from './auto-done-draft';
+import { authorValue, labelId, repositoryId, repositoryValue, splitId, typedLogin, TYPES, type DraftField } from './auto-done-draft';
 import { authorName, cased, repositoryName, STATUS_WORDS, TYPE_WORDS } from './auto-done-sentence';
 
 const LOOKUP_DELAY_MS = 400;
@@ -44,9 +44,7 @@ type ChooseProps = {
 };
 
 /** A short, fixed list, so a menu with no search. */
-function ShortListPicker({ field, name, describedBy, values, onChange, choices }: ChooseProps & { field: 'type' | 'status'; choices: AutoDoneFilterChoices }) {
-  const options: string[] = field === 'type' ? TYPES : STATUSES;
-
+function ShortListPicker({ field, name, describedBy, values, options, onChange, choices }: ChooseProps & { field: 'type' | 'status'; options: string[]; choices: AutoDoneFilterChoices }) {
   function toggle(option: string) {
     onChange(values.includes(option) ? values.filter((value) => value !== option) : options.filter((value) => value === option || values.includes(value)));
   }
@@ -249,6 +247,6 @@ function SearchPicker({ field, name, describedBy, values, onChange, choices }: C
 }
 
 /** The "Choose" button of a condition, and the list it opens. Choosing changes only the draft. */
-export function ValuePicker({ field, ...props }: ChooseProps & { field: DraftField; choices: AutoDoneFilterChoices }) {
-  return field === 'type' || field === 'status' ? <ShortListPicker field={field} {...props} /> : <SearchPicker field={field} {...props} />;
+export function ValuePicker({ field, statuses, ...props }: ChooseProps & { field: DraftField; statuses: string[]; choices: AutoDoneFilterChoices }) {
+  return field === 'type' || field === 'status' ? <ShortListPicker field={field} options={field === 'type' ? TYPES : statuses} {...props} /> : <SearchPicker field={field} {...props} />;
 }

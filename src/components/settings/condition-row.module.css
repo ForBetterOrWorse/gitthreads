@@ -21,7 +21,7 @@
   max-inline-size: 100%;
 }
 
-/* Fixed widths line the rows up, because a select is otherwise as wide as the longest option it has left. */
+/* Fixed widths line the rows up, because text is only as wide as its words and a select is as wide as the longest option it has left. */
 .field {
   inline-size: 8rem;
 }

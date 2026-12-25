@@ -18,12 +18,13 @@ function rule(id: number, label: string): AutoDoneFilter {
       conditions: [
         { field: 'author', op: 'any', values: [{ group: 'bots' }] },
         { field: 'label', op: 'any', values: [label] },
+        { field: 'type', op: 'any', values: ['issue', 'pull-request'] },
       ],
     },
   };
 }
 
-const sentence = (label: string) => `Label is ${label}, and author is Any bot`;
+const sentence = (label: string) => `Type is issue or pull request, label is ${label}, and author is Any bot`;
 const moreName = (label: string) => `More actions for ${sentence(label)}`;
 
 describe('AutoDoneSettings', () => {

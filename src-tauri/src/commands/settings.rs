@@ -578,6 +578,7 @@ mod tests {
                 {"field": "author", "op": "any", "values": [{"group": "people"}]},
                 {"field": "repository", "op": "any", "values": [{"repo": "Acme/Web"}]},
                 {"field": "label", "op": "any", "values": ["Bug"]},
+                {"field": "type", "op": "any", "values": ["issue", "pull-request"]},
             ],
         }))
         .unwrap();

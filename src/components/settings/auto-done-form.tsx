@@ -11,7 +11,7 @@ import type { AutoDoneFilterSave } from '../../ipc/bindings/AutoDoneFilterSave';
 import { countAutoDoneMatches, saveAutoDoneRule } from '../../ipc/commands';
 import { AUTO_DONE_RULE_EXISTS, AUTO_DONE_RULE_SAVE_FAILED } from '../feedback/github-errors';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
-import { conditionsFromDraft, describeDraft, describeMatches, draftProblems, emptyRow, isComplete, type DraftRow } from './auto-done-draft';
+import { conditionsFromDraft, describeDraft, describeMatches, draftProblems, emptyRow, isComplete, replaceRow, type DraftRow } from './auto-done-draft';
 import styles from './auto-done-form.module.css';
 import { ConditionRow } from './condition-row';
 import { TitledBox } from './titled-box';
@@ -153,15 +153,7 @@ export function AutoDoneForm({ ruleId, initialRows, choices, onSaved, onCancel }
         >
           <ul aria-labelledby={titleId} className={styles.rows}>
             {rows.map((row, index) => (
-              <ConditionRow
-                key={row.key}
-                row={row}
-                rows={rows}
-                choices={choices}
-                error={submitted ? problems.rows.get(row.key) : undefined}
-                onChange={(next) => change(rows.map((other) => (other.key === next.key ? next : other)))}
-                onRemove={() => removeRow(index)}
-              />
+              <ConditionRow key={row.key} row={row} rows={rows} choices={choices} error={submitted ? problems.rows.get(row.key) : undefined} onChange={(next) => change(replaceRow(rows, next))} onRemove={() => removeRow(index)} />
             ))}
           </ul>
         </TitledBox>

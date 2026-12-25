@@ -1411,21 +1411,22 @@ mod tests {
     fn should_judge_a_stored_thread_by_its_labels_repository_and_author() {
         let author = json!({"field": "author", "op": "any", "values": [{"person": "octocat"}]});
         let label = json!({"field": "label", "op": "any", "values": ["bug"]});
+        let kind = json!({"field": "type", "op": "any", "values": ["issue"]});
         let repo = |value: Value| json!({"field": "repository", "op": "any", "values": [value]});
         let cases = [
             (
                 "all match",
-                json!([author, label, repo(json!({"repo": "acme/widgets"}))]),
+                json!([author, kind, label, repo(json!({"repo": "acme/widgets"}))]),
                 true,
                 true,
             ),
             (
                 "owner matches",
-                json!([author, repo(json!({"owner": "acme"}))]),
+                json!([author, kind, repo(json!({"owner": "acme"}))]),
                 true,
                 true,
             ),
-            ("rule Off", json!([author, label]), false, false),
+            ("rule Off", json!([author, kind, label]), false, false),
         ];
         for (name, all, enabled, expected) in cases {
             let (_dir, conn) = temp_db();

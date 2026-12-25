@@ -19,11 +19,12 @@ const STORED: AutoDoneFilter = {
     conditions: [
       { field: 'author', op: 'any', values: [{ group: 'bots' }] },
       { field: 'label', op: 'any', values: ['deps', 'stale'] },
+      { field: 'type', op: 'any', values: ['issue', 'pull-request'] },
     ],
   },
 };
 
-const moreName = 'More actions for Label is Deps or stale, and author is Any bot';
+const moreName = 'More actions for Type is issue or pull request, label is Deps or stale, and author is Any bot';
 
 // Under Node, Primer's list announcer finds no `live-region` element class, so this stands in for the browser's.
 customElements.define(
@@ -102,7 +103,7 @@ describe('the Auto-done rule form', () => {
     await user.click(screen.getByRole('button', { name: moreName }));
     await user.click(await screen.findByRole('menuitem', { name: item }));
     // The form moves focus a frame after it opens, so wait for that before pressing anything in it.
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Choose authors' })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Choose types' })).toHaveFocus());
   }
 
   async function search(user: User, button: string, text: string) {
@@ -120,18 +121,48 @@ describe('the Auto-done rule form', () => {
   it.each([
     ['Label', 'Choose at least one label.', 'Choose labels'],
     ['Repository', 'Choose at least one repository.', 'Choose repositories'],
-    ['Type', 'Choose at least one type.', 'Choose types'],
     ['Status', 'Choose at least one status.', 'Choose statuses'],
     ['Except author', 'Choose at least one author.', 'Choose excluded authors'],
   ])('should name an empty %s condition on Save and move focus to it', async (field, message, button) => {
     const user = await addRule();
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Field for condition 2' }), field);
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Field for condition 3' }), field);
     await save(user);
 
     const choose = screen.getByRole('button', { name: button });
     expect(choose).toHaveFocus();
     expect(choose).toHaveAccessibleDescription(message);
     expect(saves).toEqual([]);
+  });
+
+  it('should require a type, and choose both for a new rule', async () => {
+    const user = await addRule();
+    await user.click(screen.getByRole('button', { name: 'Remove Issue' }));
+    await user.click(screen.getByRole('button', { name: 'Remove Pull request' }));
+    await user.click(screen.getByRole('button', { name: 'Remove label condition' }));
+    await save(user);
+
+    const types = screen.getByRole('button', { name: 'Choose types' });
+    expect(types).toHaveFocus();
+    expect(types).toHaveAccessibleDescription('Choose at least one type.');
+    expect(saves).toEqual([]);
+  });
+
+  it('should offer only the statuses an issue can have once Type is Issue alone, and drop the others', async () => {
+    const user = await addRule();
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Field for condition 3' }), 'Status');
+    await user.click(screen.getByRole('button', { name: 'Choose statuses' }));
+    await user.click(await screen.findByRole('menuitemcheckbox', { name: 'Merged' }));
+    await user.click(screen.getByRole('menuitemcheckbox', { name: 'Closed' }));
+    await user.keyboard('{Escape}');
+    await user.click(screen.getByRole('button', { name: 'Remove Pull request' }));
+
+    await user.click(screen.getByRole('button', { name: 'Choose statuses' }));
+    expect((await screen.findAllByRole('menuitemcheckbox')).map((option) => option.textContent)).toEqual(['Newly opened', 'Open', 'Closed']);
+    await user.keyboard('{Escape}');
+    await save(user);
+
+    expect(conditionsOf('type')).toEqual([{ field: 'type', op: 'any', values: ['issue'] }]);
+    expect(conditionsOf('status')).toEqual([{ field: 'status', op: 'any', values: ['closed'] }]);
   });
 
   it('should name a missing author, then a rule that matches almost everything, as the draft changes', async () => {
@@ -301,7 +332,9 @@ describe('the Auto-done rule form', () => {
     expect(await screen.findByText(AUTO_DONE_RULE_EXISTS)).toBeInTheDocument();
     expect(spoken).toEqual([AUTO_DONE_RULE_EXISTS]);
     expect(screen.getByRole('button', { name: 'Save rule' })).toHaveFocus();
-    expect(saves[0]).toEqual({ id: null, conditions: STORED.conditions });
+    expect(saves[0].id).toBeNull();
+    expect(saves[0].conditions.conditions).toHaveLength(STORED.conditions.conditions.length);
+    expect(saves[0].conditions.conditions).toEqual(expect.arrayContaining(STORED.conditions.conditions));
 
     await user.click(screen.getByRole('button', { name: 'Remove stale' }));
     expect(screen.queryByText(AUTO_DONE_RULE_EXISTS)).not.toBeInTheDocument();
@@ -325,13 +358,13 @@ describe('the Auto-done rule form', () => {
     await user.keyboard('{Enter}');
     (await screen.findByRole('menuitem', { name: 'Edit' })).focus();
     await user.keyboard('{Enter}');
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Choose authors' })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Choose types' })).toHaveFocus());
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Remove stale' }));
     await save(user);
 
-    const updated = 'Label is Deps, and author is Any bot';
+    const updated = 'Type is issue or pull request, label is Deps, and author is Any bot';
     await waitFor(() => expect(screen.getByRole('button', { name: `More actions for ${updated}` })).toHaveFocus());
     expect(saves).toEqual([expect.objectContaining({ id: 7 })]);
     expect(screen.getByRole('button', { name: updated })).toHaveAttribute('aria-pressed', 'true');
@@ -393,10 +426,10 @@ describe('the Auto-done rule form', () => {
   it('should move focus to a neighbor after a condition is added or removed', async () => {
     const user = await addRule();
     await user.click(screen.getByRole('button', { name: 'Add condition' }));
-    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Field for condition 3' })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Field for condition 4' })).toHaveFocus());
 
-    await user.click(screen.getByRole('button', { name: 'Remove label condition 2' }));
-    expect(screen.getByRole('combobox', { name: 'Field for condition 2' })).toHaveFocus();
+    await user.click(screen.getByRole('button', { name: 'Remove label condition 3' }));
+    expect(screen.getByRole('combobox', { name: 'Field for condition 3' })).toHaveFocus();
 
     await user.click(screen.getByRole('button', { name: 'Remove label condition' }));
     expect(screen.getByRole('button', { name: 'Choose authors' })).toHaveFocus();
@@ -404,7 +437,7 @@ describe('the Auto-done rule form', () => {
 
   it('should keep a short list open while choosing', async () => {
     const user = await addRule();
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Field for condition 2' }), 'Status');
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Field for condition 3' }), 'Status');
     await user.click(screen.getByRole('button', { name: 'Choose statuses' }));
     await user.click(await screen.findByRole('menuitemcheckbox', { name: 'Closed' }));
     await user.click(screen.getByRole('menuitemcheckbox', { name: 'Merged' }));

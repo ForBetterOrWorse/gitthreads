@@ -11,6 +11,11 @@ export const TYPE_WORDS: Record<AutoDoneFilterType, string> = { issue: 'issue', 
 export const STATUS_WORDS: Record<AutoDoneFilterStatus, string> = { new: 'newly opened', open: 'open', draft: 'draft', merged: 'merged', closed: 'closed' };
 const GROUP_WORDS: Record<AutoDoneFilterGroup, string> = { you: 'You', people: 'Other people', bots: 'Any bot' };
 
+/** An issue is never a draft or merged. */
+export function isPullRequestOnly(status: string): boolean {
+  return status === 'draft' || status === 'merged';
+}
+
 /** A run of text in a rule's sentence. `chosen` marks a value the user picked, which the page sets apart from the words around it. */
 export type SentencePart = { text: string; chosen: boolean };
 
@@ -67,8 +72,8 @@ export function sentenceText(parts: SentencePart[]): string {
 
 /** An Auto-done rule in words, without a period at the end. */
 export function describeAutoDoneRule({ conditions }: AutoDoneFilterConditions, choices: AutoDoneFilterChoices): SentencePart[] {
-  let types: string[] = [];
-  let statuses: string[] = [];
+  let types: AutoDoneFilterType[] = [];
+  let statuses: AutoDoneFilterStatus[] = [];
   const labels: SentencePart[][] = [];
   const repositories: SentencePart[][] = [];
   let authors: string[] = [];
@@ -77,10 +82,10 @@ export function describeAutoDoneRule({ conditions }: AutoDoneFilterConditions, c
   conditions.forEach((condition: AutoDoneFilterCondition) => {
     switch (condition.field) {
       case 'type':
-        types = condition.values.map((value) => TYPE_WORDS[value]);
+        types = condition.values;
         break;
       case 'status':
-        statuses = condition.values.map((value) => STATUS_WORDS[value]);
+        statuses = condition.values;
         break;
       case 'label':
         labels.push(
@@ -111,15 +116,16 @@ export function describeAutoDoneRule({ conditions }: AutoDoneFilterConditions, c
   });
 
   const clauses: SentencePart[][] = [];
-  if (types.length > 0) {
-    // With a status, the types are the subject of the sentence, so they read as plain words.
-    clauses.push(statuses.length > 0 ? [plain(`${sentenceText(either(types))} is `), ...either(statuses)] : [plain('type is '), ...either(types)]);
-  } else if (statuses.length > 0) {
-    clauses.push([plain('status is '), ...either(statuses)]);
+  if (statuses.length > 0) {
+    // The types are the subject of the sentence, so they read as plain words.
+    const subjects = statuses.every(isPullRequestOnly) ? ['pull request'] : types.map((type) => TYPE_WORDS[type]);
+    clauses.push([plain(`${sentenceText(either(subjects))} is `), ...either(statuses.map((status) => STATUS_WORDS[status]))]);
+  } else {
+    clauses.push([plain('type is '), ...either(types.map((type) => TYPE_WORDS[type]))]);
   }
   clauses.push(...labels, ...repositories, [plain('author is '), ...either(authors), ...(exceptAuthors.length > 0 ? [plain(' except '), ...either(exceptAuthors)] : [])]);
 
-  // A rule always has something besides its authors, so there are at least two clauses, and each starts with plain words.
+  // A rule always has a type and an author, so there are at least two clauses, and each starts with plain words.
   const [first, ...rest] = clauses.flatMap((clause, index) => (index === 0 ? clause : [plain(index === clauses.length - 1 ? ', and ' : ', '), ...clause]));
   return [plain(first.text.charAt(0).toUpperCase() + first.text.slice(1)), ...rest];
 }

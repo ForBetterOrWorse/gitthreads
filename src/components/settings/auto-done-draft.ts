@@ -8,6 +8,7 @@ import type { AutoDoneFilterRepository } from '../../ipc/bindings/AutoDoneFilter
 import type { AutoDoneFilterStatus } from '../../ipc/bindings/AutoDoneFilterStatus';
 import type { AutoDoneFilterType } from '../../ipc/bindings/AutoDoneFilterType';
 import { AUTO_DONE_RULE_TOO_BROAD, describeEmptyCondition } from '../feedback/github-errors';
+import { isPullRequestOnly } from './auto-done-sentence';
 
 /** `except-author` is saved as the author condition with the `none` operator. */
 export type DraftField = 'author' | 'except-author' | 'label' | 'repository' | 'type' | 'status';
@@ -20,9 +21,16 @@ export type DraftRow = { key: number; field: DraftField; op: AutoDoneFilterOp; v
 
 export const FIELD_NAMES: Record<DraftField, string> = { author: 'Author', 'except-author': 'Except author', label: 'Label', repository: 'Repository', type: 'Type', status: 'Status' };
 
+/** Every rule has these, so their rows come first and can't be removed. */
+const REQUIRED_FIELDS: DraftField[] = ['type', 'author'];
+
+export function isRequired(field: DraftField): boolean {
+  return REQUIRED_FIELDS.includes(field);
+}
+
 export const TYPES: AutoDoneFilterType[] = ['issue', 'pull-request'];
 
-export const STATUSES: AutoDoneFilterStatus[] = ['new', 'open', 'draft', 'merged', 'closed'];
+const STATUSES: AutoDoneFilterStatus[] = ['new', 'open', 'draft', 'merged', 'closed'];
 
 /** Every thread has exactly one of these, so choosing all of them narrows nothing. */
 const STATES: AutoDoneFilterStatus[] = ['open', 'draft', 'merged', 'closed'];
@@ -32,7 +40,25 @@ export function emptyRow(key: number, field: DraftField = 'label'): DraftRow {
 }
 
 export function newDraft(): DraftRow[] {
-  return [{ ...emptyRow(0, 'author'), values: ['group:people', 'group:bots'] }, emptyRow(1)];
+  return [{ ...emptyRow(0, 'type'), values: [...TYPES] }, { ...emptyRow(1, 'author'), values: ['group:people', 'group:bots'] }, emptyRow(2)];
+}
+
+function valuesOf(draft: DraftRow[], field: DraftField): string[] {
+  return draft.find((row) => row.field === field)?.values ?? [];
+}
+
+/** The statuses that fit the draft's types. An issue is never a draft or merged. */
+export function statusOptions(draft: DraftRow[]): AutoDoneFilterStatus[] {
+  const types = valuesOf(draft, 'type');
+  const issuesOnly = types.length === 1 && types[0] === 'issue';
+  return issuesOnly ? STATUSES.filter((status) => !isPullRequestOnly(status)) : STATUSES;
+}
+
+/** Puts a changed row in the draft, and drops the chosen statuses that its types rule out. */
+export function replaceRow(draft: DraftRow[], changed: DraftRow): DraftRow[] {
+  const next = draft.map((row) => (row.key === changed.key ? changed : row));
+  const options: string[] = statusOptions(next);
+  return next.map((row) => (row.field === 'status' ? { ...row, values: row.values.filter((status) => options.includes(status)) } : row));
 }
 
 /** An id's kind and name, split at the first colon, because a label may hold one. */
@@ -62,7 +88,7 @@ export function repositoryValue(id: string): AutoDoneFilterRepository {
 }
 
 export function draftFromConditions({ conditions }: AutoDoneFilterConditions): DraftRow[] {
-  return conditions.map((condition, key): DraftRow => {
+  const rows = conditions.map((condition, key): DraftRow => {
     switch (condition.field) {
       case 'author':
         return { key, field: condition.op === 'any' ? 'author' : 'except-author', op: condition.op, values: condition.values.map(authorId) };
@@ -75,6 +101,8 @@ export function draftFromConditions({ conditions }: AutoDoneFilterConditions): D
         return { key, field: condition.field, op: condition.op, values: [...condition.values] };
     }
   });
+  const required = REQUIRED_FIELDS.map((field) => rows.find((row) => row.field === field) ?? emptyRow(0, field));
+  return [...required, ...rows.filter((row) => !isRequired(row.field))].map((row, key) => ({ ...row, key }));
 }
 
 function toCondition({ field, op, values }: DraftRow): AutoDoneFilterCondition {
@@ -140,14 +168,9 @@ type Noun = 'issue' | 'pull-request' | 'both';
 
 const PLURALS: Record<Noun, string> = { issue: 'issues', 'pull-request': 'pull requests', both: 'issues and pull requests' };
 
-function valuesOf(draft: DraftRow[], field: DraftField): string[] {
-  return draft.find((row) => row.field === field)?.values ?? [];
-}
-
 function subjectNoun(draft: DraftRow[]): Noun {
   const statuses = valuesOf(draft, 'status');
-  // Only pull requests can be drafts or merged.
-  if (statuses.length > 0 && statuses.every((status) => status === 'draft' || status === 'merged')) {
+  if (statuses.length > 0 && statuses.every(isPullRequestOnly)) {
     return 'pull-request';
   }
   const types = valuesOf(draft, 'type');

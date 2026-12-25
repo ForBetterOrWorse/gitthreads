@@ -445,13 +445,14 @@ mod tests {
         let you = json!({"field": "author", "op": "any", "values": [{"group": "you"}]});
         let people = json!({"field": "author", "op": "any", "values": [{"group": "people"}]});
         let label = json!({"field": "label", "op": "any", "values": ["bug"]});
-        let issue = json!({"field": "type", "op": "any", "values": ["issue"]});
+        let types = |values: &[&str]| json!({"field": "type", "op": "any", "values": values});
+        let both = types(&["issue", "pull-request"]);
         let closed = json!({"field": "status", "op": "any", "values": ["closed"]});
         let cases = [
-            ("no type or status", json!([you, label]), true),
-            ("without You", json!([people, label]), false),
-            ("issues only", json!([you, issue]), false),
-            ("closed only", json!([you, closed]), false),
+            ("both types, no status", json!([you, both, label]), true),
+            ("without You", json!([people, both, label]), false),
+            ("issues only", json!([you, types(&["issue"])]), false),
+            ("closed only", json!([you, both, closed]), false),
         ];
         for (name, conditions, asked) in cases {
             let (_dir, conn) = temp_db();

@@ -177,6 +177,7 @@ mod tests {
             "conditions": [
                 {"field": "author", "op": "any", "values": [{"group": "people"}]},
                 {"field": "label", "op": "any", "values": [label]},
+                {"field": "type", "op": "any", "values": ["issue", "pull-request"]},
             ],
         }))
         .unwrap();

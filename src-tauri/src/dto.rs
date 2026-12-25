@@ -473,7 +473,7 @@ pub enum AutoDoneFilterStatus {
 pub struct CanonicalAutoDoneFilter(AutoDoneFilterConditions);
 
 impl CanonicalAutoDoneFilter {
-    /// Fails for a rule that names no author, that nothing else narrows, that has an empty
+    /// Fails for a rule that names no type or no author, that nothing narrows, that has an empty
     /// condition or a repeated one other than labels, or that holds a malformed name.
     pub fn new(mut document: AutoDoneFilterConditions) -> Result<Self, AppError> {
         for condition in &mut document.conditions {
@@ -482,6 +482,7 @@ impl CanonicalAutoDoneFilter {
         let conditions = &mut document.conditions;
         conditions.sort();
 
+        let mut types_included = false;
         let mut authors_included = false;
         let mut narrowed = false;
         for (index, condition) in conditions.iter().enumerate() {
@@ -500,7 +501,10 @@ impl CanonicalAutoDoneFilter {
                 | AutoDoneFilterCondition::Repository { op, .. } => {
                     narrowed |= *op == AutoDoneFilterOp::Any;
                 }
-                AutoDoneFilterCondition::Type { values, .. } => narrowed |= values.len() == 1,
+                AutoDoneFilterCondition::Type { values, .. } => {
+                    types_included = true;
+                    narrowed |= values.len() == 1;
+                }
                 AutoDoneFilterCondition::Status { values, .. } => {
                     narrowed |= [
                         AutoDoneFilterStatus::Open,
@@ -513,7 +517,7 @@ impl CanonicalAutoDoneFilter {
                 }
             }
         }
-        if !authors_included || !narrowed {
+        if !types_included || !authors_included || !narrowed {
             return Err(AppError::InvalidAutoDoneFilter);
         }
         conditions.dedup();
@@ -2569,28 +2573,30 @@ mod tests {
     }
 
     const PEOPLE: &str = r#"{"field":"author","op":"any","values":[{"group":"people"}]}"#;
+    const BOTH_TYPES: &str = r#"{"field":"type","op":"any","values":["issue","pull-request"]}"#;
 
     #[test]
-    fn should_accept_only_a_well_formed_auto_done_rule_that_names_authors_and_narrows() {
+    fn should_accept_only_a_well_formed_auto_done_rule_that_names_types_and_authors_and_narrows() {
         let valid = [
             r#"{"field":"label","op":"any","values":["stale"]}"#,
             r#"{"field":"repository","op":"any","values":[{"repo":"o/r.js"},{"owner":"o"}]}"#,
-            r#"{"field":"type","op":"any","values":["issue"]}"#,
             r#"{"field":"status","op":"any","values":["new"]}"#,
             r#"{"field":"status","op":"any","values":["new","merged","closed"]}"#,
             r#"{"field":"label","op":"any","values":["a"]},{"field":"label","op":"none","values":["b"]}"#,
-            r#"{"field":"type","op":"any","values":["issue"]},{"field":"author","op":"none","values":[{"person":"mona_corp"},{"bot":"renovate"}]}"#,
+            r#"{"field":"label","op":"any","values":["a"]},{"field":"author","op":"none","values":[{"person":"mona_corp"},{"bot":"renovate"}]}"#,
         ];
         for narrowing in valid {
-            let conditions = format!("{PEOPLE},{narrowing}");
+            let conditions = format!("{PEOPLE},{BOTH_TYPES},{narrowing}");
             assert!(canonical_rule(&conditions).is_some(), "{conditions}");
         }
+        let one_type = r#"{"field":"type","op":"any","values":["issue"]}"#;
+        assert!(canonical_rule(&format!("{PEOPLE},{one_type}")).is_some());
 
         // Each is added to a rule that is otherwise valid.
         let invalid = [
             r#"{"field":"label","op":"any","values":[]}"#,
             r#"{"field":"label","op":"any","values":["  "]}"#,
-            r#"{"field":"type","op":"any","values":["issue"]},{"field":"type","op":"any","values":["issue"]}"#,
+            r#"{"field":"type","op":"any","values":["issue"]}"#,
             r#"{"field":"status","op":"any","values":["new"]},{"field":"status","op":"any","values":["open"]}"#,
             r#"{"field":"repository","op":"any","values":[{"owner":"a"}]},{"field":"repository","op":"none","values":[{"owner":"b"}]}"#,
             r#"{"field":"author","op":"any","values":[{"group":"you"}]}"#,
@@ -2608,27 +2614,31 @@ mod tests {
             r#"{"field":"author","op":"none","values":[{"bot":"a","person":"b"}]}"#,
         ];
         for extra in invalid {
-            let conditions =
-                format!(r#"{PEOPLE},{{"field":"label","op":"any","values":["x"]}},{extra}"#);
+            let conditions = format!(
+                r#"{PEOPLE},{BOTH_TYPES},{{"field":"label","op":"any","values":["x"]}},{extra}"#
+            );
             assert_eq!(canonical_rule(&conditions), None, "{extra}");
         }
 
-        let no_author = r#"{"field":"label","op":"any","values":["x"]}"#;
-        assert_eq!(canonical_rule(no_author), None);
-        let only_excluded = r#"{"field":"author","op":"none","values":[{"bot":"a"}]},{"field":"label","op":"any","values":["x"]}"#;
-        assert_eq!(canonical_rule(only_excluded), None);
+        let label = r#"{"field":"label","op":"any","values":["x"]}"#;
+        assert_eq!(canonical_rule(&format!("{BOTH_TYPES},{label}")), None);
+        assert_eq!(canonical_rule(&format!("{PEOPLE},{label}")), None);
+        let only_excluded = r#"{"field":"author","op":"none","values":[{"bot":"a"}]}"#;
+        assert_eq!(
+            canonical_rule(&format!("{only_excluded},{BOTH_TYPES},{label}")),
+            None
+        );
 
         let not_narrowing = [
             r#"{"field":"label","op":"none","values":["a"]}"#,
             r#"{"field":"repository","op":"none","values":[{"owner":"o"}]}"#,
             r#"{"field":"author","op":"none","values":[{"bot":"a"}]}"#,
-            r#"{"field":"type","op":"any","values":["issue","pull-request"]}"#,
             r#"{"field":"status","op":"any","values":["open","draft","merged","closed"]}"#,
             r#"{"field":"status","op":"any","values":["new","open","draft","merged","closed"]}"#,
         ];
-        assert_eq!(canonical_rule(PEOPLE), None);
+        assert_eq!(canonical_rule(&format!("{PEOPLE},{BOTH_TYPES}")), None);
         for extra in not_narrowing {
-            let conditions = format!("{PEOPLE},{extra}");
+            let conditions = format!("{PEOPLE},{BOTH_TYPES},{extra}");
             assert_eq!(canonical_rule(&conditions), None, "{extra}");
         }
 
