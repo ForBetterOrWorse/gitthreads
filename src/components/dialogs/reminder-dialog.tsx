@@ -7,6 +7,7 @@ import type { Thread } from '../../ipc/bindings/Thread';
 import { applyPending, useInboxStore } from '../../store/inbox-store';
 import { useViewStore, type ReminderTarget } from '../../store/view-store';
 import { formatDateTime } from '../app-shell/format-time';
+import { SubjectIcon } from '../thread-list/subject-icon';
 import styles from './reminder-dialog.module.css';
 
 const PRESET_LABELS: Record<PresetId, string> = { laterToday: 'Later today', tomorrow: 'Tomorrow', nextWeek: 'Next week' };
@@ -78,6 +79,12 @@ function ReminderForm({ thread }: { thread: Thread }) {
   const fieldRef = useRef<HTMLInputElement>(null);
   const formId = useId();
   const title = reminder ? 'Change reminder' : 'Set reminder';
+  const subtitle = (
+    <Stack as="span" direction="horizontal" gap="condensed" align="start">
+      <SubjectIcon thread={thread} />
+      <span>{thread.title}</span>
+    </Stack>
+  );
 
   function submit() {
     const now = new Date();
@@ -122,7 +129,7 @@ function ReminderForm({ thread }: { thread: Thread }) {
   ];
 
   return (
-    <Dialog title={title} subtitle={thread.title} width="large" position={{ narrow: 'fullscreen', regular: 'center' }} initialFocusRef={firstChoiceRef} onClose={close} footerButtons={footerButtons}>
+    <Dialog title={title} subtitle={subtitle} width="large" position={{ narrow: 'fullscreen', regular: 'center' }} initialFocusRef={firstChoiceRef} onClose={close} footerButtons={footerButtons}>
       {/* The field's own message replaces the browser's, which `min` and `max` would otherwise show. */}
       <form id={formId} noValidate onSubmit={handleSubmit}>
         <Stack gap="normal">
