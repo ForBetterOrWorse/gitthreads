@@ -23,7 +23,7 @@ type ListRowProps = {
   time: string;
   /** What changed since the user last read it, shown under the time. The accessible name in `label` lists it in full. */
   update?: string | null;
-  /** Ends a tall row's third line. It stays while the row's actions cover the time. */
+  /** Ends a tall row's third line. Like the time, it gives way to the row's actions. */
   corner?: ReactNode;
   open: boolean;
   /** The one row (and its controls) in the tab order. */

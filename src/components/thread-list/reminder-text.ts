@@ -10,8 +10,8 @@ function daysUntil(iso: string, today: number): number {
   return Math.round((startOfDay(new Date(iso)).getTime() - today) / DAY_MS);
 }
 
-/** When a thread with an opened reminder leaves Reminders. A removal that is running late still says today. */
-export function leavesWhen(leavesAt: string, today: number): string {
+/** When an opened reminder is removed, which takes its thread out of Reminders. A removal that is running late still says today. */
+function clearsWhen(leavesAt: string, today: number): string {
   const days = daysUntil(leavesAt, today);
   if (days <= 0) {
     return 'today';
@@ -25,7 +25,7 @@ export function reminderText(reminder: ThreadReminder, today: number): string {
     case 'due':
       return 'Reminder due';
     case 'opened':
-      return `Leaves ${leavesWhen(reminder.leavesAt as string, today)}`;
+      return `Past due, clears ${clearsWhen(reminder.leavesAt as string, today)}`;
     case 'upcoming': {
       const days = daysUntil(reminder.dueAt, today);
       const date = days === 0 ? 'Today' : days === 1 ? 'Tomorrow' : new Date(reminder.dueAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });

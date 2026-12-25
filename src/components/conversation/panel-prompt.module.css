@@ -27,10 +27,6 @@
   background-color: var(--bgColor-danger-emphasis);
 }
 
-.tileSevere {
-  background-color: var(--bgColor-severe-emphasis);
-}
-
 .box {
   position: relative;
   min-inline-size: 0;

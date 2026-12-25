@@ -1,5 +1,6 @@
 import { BellIcon, BellSlashIcon, BookmarkFillIcon, BookmarkIcon, CheckIcon, ClockIcon, DotFillIcon, ReadIcon, type Icon } from '@primer/octicons-react';
 import { isThreadUnread } from '../../inbox/home-of';
+import { upcomingReminder } from '../../inbox/reminder-state';
 import type { Thread } from '../../ipc/bindings/Thread';
 import type { ThreadAttention } from '../../ipc/bindings/ThreadAttention';
 import type { TriageKind } from '../../store/inbox-store';
@@ -13,7 +14,7 @@ export function threadActions(thread: Thread, attention: ThreadAttention | null 
   const marking = thread.isDone ? [] : [triage('done', 'Mark as done', CheckIcon), unread ? triage('read', 'Mark as read', ReadIcon) : triage('unread', 'Mark as unread', DotFillIcon)];
   const bookmark = thread.bookmarked ? triage('unbookmark', 'Remove bookmark', BookmarkFillIcon) : triage('bookmark', 'Bookmark', BookmarkIcon);
   const subscription = thread.isDone || !thread.canUnsubscribe ? [] : [thread.unsubscribed ? triage('subscribe', 'Subscribe', BellIcon) : triage('unsubscribe', 'Unsubscribe', BellSlashIcon)];
-  const reminder: ThreadAction = { type: 'reminder', label: thread.reminder ? 'Change reminder' : 'Set reminder', icon: ClockIcon };
+  const reminder: ThreadAction = { type: 'reminder', label: upcomingReminder(thread) ? 'Change reminder' : 'Set reminder', icon: ClockIcon };
   return [...marking, { type: 'openOnGithub' }, reminder, bookmark, ...subscription, { type: 'copyLink' }];
 }
 

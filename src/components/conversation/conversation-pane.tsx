@@ -23,7 +23,6 @@ import type { HeadCommit } from './conversation-timeline';
 import { DeleteBranchBanner } from './delete-branch-banner';
 import { NewUpdatesBanner } from './new-updates-banner';
 import { PrChecks } from './pr-checks';
-import { ReminderBanner } from './reminder-banner';
 import { useAttentionExpansion } from './use-attention-expansion';
 import { useConversation } from './use-conversation';
 import type { FetchError } from '../../hooks/use-github-fetch';
@@ -303,7 +302,6 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
         <div ref={bodyRef} role="region" aria-labelledby={titleId} tabIndex={0} data-pane-body className={styles.body} onErrorCapture={handleImageError}>
           <MessageBanner className={styles.errorBox} message={paneError === null ? null : messageFor(paneError)} />
           {eventCategory !== null && <AttentionPrompt thread={thread} category={eventCategory} expansion={expansion} unavailableReason={unavailableReason} />}
-          <ReminderBanner rowKey={thread.rowKey} reminder={thread.reminder} bodyRef={bodyRef} />
           <DeleteBranchBanner threadId={thread.id} conversation={conversation} unavailableReason={unavailableReason} />
           {body}
           {showsWholeThread && (conversation?.kind === 'issue' || conversation?.kind === 'pullRequest') && conversation.projectEvents?.kind === 'hidden' && conversation.projectEvents.count > 0 && <ProjectChangesFooter kind={conversation.kind} />}

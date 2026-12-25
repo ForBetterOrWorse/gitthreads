@@ -20,3 +20,13 @@ describe('splitActions of threadActions', () => {
     expect(split.menu.map(name)).toEqual(menu);
   });
 });
+
+describe('threadActions', () => {
+  it.each([
+    { state: 'upcoming', reminder: { dueAt: '2026-06-09T09:00:00Z', isDue: false, leavesAt: null }, label: 'Change reminder' },
+    { state: 'due', reminder: { dueAt: '2026-06-01T09:00:00Z', isDue: true, leavesAt: null }, label: 'Set reminder' },
+    { state: 'opened', reminder: { dueAt: '2026-06-01T09:00:00Z', isDue: false, leavesAt: '2026-06-08T09:00:00Z' }, label: 'Set reminder' },
+  ])('should offer "$label" for a reminder that is $state', ({ reminder, label }) => {
+    expect(threadActions(makeThread({ reminder })).find((action) => action.type === 'reminder')).toMatchObject({ label });
+  });
+});

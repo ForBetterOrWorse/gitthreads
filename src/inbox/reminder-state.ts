@@ -14,6 +14,11 @@ export function reminderState({ isDue, leavesAt }: ThreadReminder): ReminderStat
   return leavesAt === null ? 'upcoming' : 'opened';
 }
 
+/** The reminder still ahead, or `null`. One that already went off counts as none wherever the user sets reminders, because nothing is left to change. */
+export function upcomingReminder({ reminder }: Thread): ThreadReminder | null {
+  return reminder !== null && reminderState(reminder) === 'upcoming' ? reminder : null;
+}
+
 export function hasReminder(threads: Thread[]): boolean {
   return threads.some((thread) => thread.reminder !== null);
 }

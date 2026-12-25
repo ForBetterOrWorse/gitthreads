@@ -17,10 +17,10 @@ describe('reminderText', () => {
     ['an upcoming one later today', upcoming(10), `Today, ${time(10)}`],
     ['an upcoming one just past midnight', upcoming(11), `Tomorrow, ${time(11)}`],
     ['an upcoming one further off', upcoming(15), `${new Date(2026, 5, 15).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}, ${time(15)}`],
-    ['an opened one, counting calendar days', opened(17, 1), 'Leaves in 7 days'],
-    ['an opened one that leaves just past midnight', opened(11, 0), 'Leaves tomorrow'],
-    ['an opened one that leaves today', opened(10, 23), 'Leaves today'],
-    ['an opened one whose removal is late', opened(9, 23), 'Leaves today'],
+    ['an opened one, counting calendar days', opened(17, 1), 'Past due, clears in 7 days'],
+    ['an opened one that clears just past midnight', opened(11, 0), 'Past due, clears tomorrow'],
+    ['an opened one that clears today', opened(10, 23), 'Past due, clears today'],
+    ['an opened one whose removal is late', opened(9, 23), 'Past due, clears today'],
   ])('should say when for %s', (_, reminder, expected) => {
     expect(reminderText(reminder, today)).toBe(expected);
   });

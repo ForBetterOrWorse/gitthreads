@@ -106,7 +106,7 @@ const REMINDER_GROUP: FilterGroup = {
   heading: 'Reminder',
   options: [
     { value: 'upcoming', label: 'Upcoming', icon: ClockIcon, tone: 'muted' },
-    { value: 'past', label: 'Past', icon: HistoryIcon, tone: 'muted' },
+    { value: 'past', label: 'Past due', icon: HistoryIcon, tone: 'muted' },
   ],
 };
 

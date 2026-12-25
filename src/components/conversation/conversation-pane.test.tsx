@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { StrictMode } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { formatTime } from '../app-shell/format-time';
 import type { Conversation } from '../../ipc/bindings/Conversation';
 import type { ConversationEntry } from '../../ipc/bindings/ConversationEntry';
@@ -1342,43 +1342,6 @@ describe('ConversationPane', () => {
       const divider = await screen.findByRole('separator', { name: 'PR checks changed since you last read' });
 
       expect(divider.compareDocumentPosition(screen.getByRole('region', { name: 'PR checks' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    });
-  });
-
-  describe('reminder banner', () => {
-    const banner = 'This reminder already went off';
-
-    afterEach(() => {
-      vi.useRealTimers();
-    });
-
-    it.each([
-      ['no reminder', null],
-      ['an upcoming reminder', { dueAt: '2026-06-09T09:00:00Z', isDue: false, leavesAt: null }],
-      ['a due reminder', { dueAt: '2026-06-01T09:00:00Z', isDue: true, leavesAt: null }],
-    ])('should show nothing for %s', (_, reminder) => {
-      installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => new Promise<Conversation>(() => undefined) });
-      open([makeThread({ reminder })]);
-      render(<ConversationPane />);
-
-      expect(screen.queryByRole('heading', { name: banner })).not.toBeInTheDocument();
-    });
-
-    it('should set a reminder for 9:00 AM tomorrow and leave focus on the pane body', async () => {
-      vi.useFakeTimers({ toFake: ['Date'] });
-      vi.setSystemTime(new Date(2026, 5, 10, 15, 30));
-      const user = userEvent.setup();
-      const command = vi.fn((_args: { ids: string[]; dueAt: string }) => new Promise<never>(() => undefined));
-      installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => new Promise<Conversation>(() => undefined), set_reminder: command });
-      open([makeThread({ reminder: { dueAt: new Date(2026, 5, 10, 9).toISOString(), isDue: false, leavesAt: new Date(2026, 5, 17, 9).toISOString() } })]);
-      render(<ConversationPane />);
-      expect(screen.getByRole('heading', { name: banner })).toBeInTheDocument();
-
-      await user.click(screen.getByRole('button', { name: 'Remind me tomorrow' }));
-
-      expect(command).toHaveBeenCalledWith(expect.objectContaining({ dueAt: new Date(2026, 5, 11, 9).toISOString() }));
-      expect(screen.queryByRole('heading', { name: banner })).not.toBeInTheDocument();
-      expect(screen.getByRole('region', { name: 'Fix the flaky test #42' })).toHaveFocus();
     });
   });
 });

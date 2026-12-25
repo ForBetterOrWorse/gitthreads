@@ -1,4 +1,4 @@
-import { CheckIcon, ClockIcon, DotFillIcon, XIcon, type Icon } from '@primer/octicons-react';
+import { CheckIcon, ClockIcon, DotFillIcon, HistoryIcon, XIcon, type Icon } from '@primer/octicons-react';
 import { Avatar, Label } from '@primer/react';
 import { memo, type KeyboardEvent } from 'react';
 import { ATTENTION_LABELS, ATTENTION_ORDER } from '../../inbox/build-nav-tree';
@@ -103,8 +103,8 @@ export const ThreadRow = memo(function ThreadRow({
   const updateNames = updates.map((kind) => UPDATE_LABELS[kind]);
   const { authorLogin, authorAssociation } = thread;
   const reminder = reminderDay === undefined || thread.reminder === null ? null : { state: reminderState(thread.reminder), text: reminderText(thread.reminder, reminderDay) };
-  // A bare time would sound like the row's activity time, so an upcoming one is named as a reminder.
-  const stateName = reminder === null ? (unread ? 'Unread' : null) : reminder.state === 'upcoming' ? `Reminder: ${reminder.text}` : reminder.text;
+  // The text alone doesn't say that it is about a reminder. On screen, the icon does.
+  const stateName = reminder === null ? (unread ? 'Unread' : null) : reminder.state === 'due' ? reminder.text : `Reminder: ${reminder.text}`;
   // As GitHub's lists write it. The stored login is the bare name.
   const authorName = authorLogin !== null && thread.openedByBot ? `${authorLogin}[bot]` : authorLogin;
   const status = authorLogin === null ? null : shownCheckStatus(thread);
@@ -143,7 +143,7 @@ export const ThreadRow = memo(function ThreadRow({
       corner={
         reminder === null ? null : (
           <>
-            <ClockIcon size={12} />
+            {reminder.state === 'opened' ? <HistoryIcon size={12} /> : <ClockIcon size={12} />}
             {reminder.text}
           </>
         )

@@ -1084,7 +1084,7 @@ describe('ThreadList', () => {
     const upcoming = { dueAt: '2026-06-09T09:00:00Z', isDue: false, leavesAt: null };
 
     it.each<[string, 'view' | 'all', string, string[]]>([
-      ['the Reminders list', 'view', '', ['Upcoming', 'Past', 'Pull requests', 'Issues', 'Other']],
+      ['the Reminders list', 'view', '', ['Upcoming', 'Past due', 'Pull requests', 'Issues', 'Other']],
       ['a search of all repositories from Reminders', 'all', 'thread', ['Pull requests', 'Issues', 'Other']],
     ])('should offer the choices that apply to %s', async (_, scope, query, choices) => {
       const user = userEvent.setup();

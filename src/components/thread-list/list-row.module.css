@@ -275,7 +275,7 @@
 }
 
 /*
- * The time, the update label, and the row actions share the trailing cell. At rest the cell is as wide as the time and label,
+ * The time, the update label, the corner text, and the row actions share the trailing cell. At rest the cell is as wide as the time and label,
  * so the title uses the space up to it. On hover or focus, and while the action menu is open (its
  * overlay renders outside the row), it widens to fit the row's actions (`--action-count`, four unless a row kind sets fewer)
  * and the title ends in an ellipsis earlier, so the actions never cover it. Both stay on their
@@ -298,6 +298,7 @@
 }
 
 .stamp,
+.corner,
 .actions {
   will-change: opacity;
 }
@@ -312,7 +313,7 @@
 /*
  * The time lines up with the centered text block's title line, with or without a metadata line. The
  * update label sits under it, centered on the second line (a pill's line when it holds one).
- * The time and the label fade as one element.
+ * The time and the label fade as one element, and the corner text fades with them.
  */
 .stamp {
   display: grid;
@@ -346,6 +347,7 @@
   color: var(--fgColor-muted);
   font-size: var(--text-body-size-small);
   white-space: nowrap;
+  transition: opacity var(--motion-duration-short) var(--motion-easing-enter);
 }
 
 .actions {
@@ -366,9 +368,9 @@
   transition-delay: 0s;
 }
 
-.row:hover .stamp,
-.row:focus-within .stamp,
-.row:has([aria-expanded='true']) .stamp {
+.row:hover :is(.stamp, .corner),
+.row:focus-within :is(.stamp, .corner),
+.row:has([aria-expanded='true']) :is(.stamp, .corner) {
   opacity: 0;
 }
 
