@@ -414,6 +414,8 @@ When a newer GitThreads saved the local data, the app opens on an out-of-date sc
 
 ## Data
 
+GitThreads keeps a thread for as long as GitHub lists it, Done or not. Once GitHub drops the thread, the app deletes it too, so the local data doesn't grow without end. GitHub keeps notifications for 3 months unless the user saves them there ([About notifications](https://docs.github.com/en/subscriptions-and-notifications/concepts/about-notifications), checked 2026-12-25). A bookmarked thread, or one with a reminder, is never deleted this way, because the bookmark or reminder is the user's own choice to keep it. Done also deletes a thread's cached conversation, unless the thread is bookmarked or has a reminder.
+
 Export saves a backup of the signed-in account's user-owned data: threads, bookmarks, read and cleared state, and settings. It holds no token and no cached conversations. A backup made for another account is refused.
 
 Import merges a backup into the local data and deletes nothing:
