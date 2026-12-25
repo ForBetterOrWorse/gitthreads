@@ -214,12 +214,25 @@ export function describeDraft(draft: DraftRow[]): { effect: string; stillShown: 
     sentences.push('Your merged pull requests are hidden only after their branch is deleted.');
   }
 
-  const canMatchOpen = statuses.length === 0 || statuses.some((status) => status === 'new' || status === 'open' || status === 'draft');
+  return { effect: sentences.join(' '), stillShown: describeStillShown(noun, statuses, onlyYou) };
+}
+
+/** Which matches stay: open ones that ask something of the user, and ended ones with a listed mention. */
+function describeStillShown(noun: Noun, statuses: string[], onlyYou: boolean): string {
+  const canBe = (status: string) => statuses.length === 0 || statuses.includes(status);
+  const ended = [...(noun !== 'issue' && canBe('merged') ? ['merged'] : []), ...(canBe('closed') ? ['closed'] : [])];
+  const canBeOpen = ['new', 'open', 'draft'].some(canBe);
+  if (!canBeOpen) {
+    return "Matches stay in GitThreads while they're listed in Mentioned you.";
+  }
   // Nobody is asked to review an issue, or their own pull request.
   const reviews = noun !== 'issue' && !onlyYou;
-  const reasons = canMatchOpen ? ['mention you', ...(reviews ? ['request your review'] : []), 'are assigned to you'] : ['mention you'];
-
-  return { effect: sentences.join(' '), stillShown: `Matches that ${orList(reasons)} stay in GitThreads.` };
+  const reasons = orList(['mention you', ...(reviews ? ['request your review'] : []), 'are assigned to you']);
+  if (ended.length === 0) {
+    return `Matches that ${reasons} stay in GitThreads.`;
+  }
+  const endedMatches = ended.join(' and ');
+  return `Open matches that ${reasons} stay in GitThreads. ${endedMatches[0].toUpperCase()}${endedMatches.slice(1)} matches stay while they're listed in Mentioned you.`;
 }
 
 /** How many threads in the app a complete draft matches. */

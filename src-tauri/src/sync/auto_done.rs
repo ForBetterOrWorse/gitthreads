@@ -321,7 +321,9 @@ pub struct Asked {
     pub personal_request: bool,
 }
 
-/// `apply` after a full check of the thread, which also holds the row back for what it `asked`.
+/// `apply` after a full check of the thread, which also holds an open thread back for what it `asked`.
+/// On a merged or closed one, a mention counts only when it is stored, because Need attention lists
+/// that one and the user can clear it.
 pub fn apply_after_full_check(
     conn: &Connection,
     thread_id: &str,
@@ -332,8 +334,10 @@ pub fn apply_after_full_check(
     let Some(mut row) = live_row(conn, thread_id)? else {
         return Ok(false);
     };
-    row.facts.has_uncleared_mention |= asked.mention;
-    row.facts.has_uncleared_personal_request |= asked.personal_request;
+    if row.facts.subject_state == Some(SubjectState::Open) {
+        row.facts.has_uncleared_mention |= asked.mention;
+        row.facts.has_uncleared_personal_request |= asked.personal_request;
+    }
     queue_row(conn, &row, rules, Trigger::Sync, now)
 }
 
@@ -353,21 +357,44 @@ fn queue_row(
     Ok(true)
 }
 
-/// Whether a rule could mark the thread's row Done, going by what a state check stored. Only a full
-/// check can tell when the thread was opened, whether a person replied, and what it asks of the
-/// user, so an unknown opening counts as recent here.
-pub fn may_mark_done(
+/// What a state check settled for the thread's row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AfterStateCheck {
+    /// It stays in the inbox.
+    Kept,
+    /// It was queued as Done.
+    Queued,
+    /// It is open and a rule may cover it, which only a full check can settle.
+    NeedsFullCheck,
+}
+
+/// `apply` after a state check of the thread, which reads no events. That settles a merged or closed
+/// thread. For an open one, only a full check can tell when it was opened, whether a person replied,
+/// and what it asks of the user, so an unknown opening counts as recent here.
+pub fn apply_after_state_check(
     conn: &Connection,
     thread_id: &str,
     rules: &AutoDoneRules,
-) -> rusqlite::Result<bool> {
+    now: Timestamp,
+) -> rusqlite::Result<AfterStateCheck> {
     let Some(mut row) = live_row(conn, thread_id)? else {
-        return Ok(false);
+        return Ok(AfterStateCheck::Kept);
     };
-    if row.facts.opened_at.is_none() {
-        row.facts.opened_at = Some(row.facts.updated_at.clone());
+    if row.facts.subject_state == Some(SubjectState::Open) {
+        if row.facts.opened_at.is_none() {
+            row.facts.opened_at = Some(row.facts.updated_at.clone());
+        }
+        return Ok(if should_mark_done(&row.facts, rules, Trigger::Sync) {
+            AfterStateCheck::NeedsFullCheck
+        } else {
+            AfterStateCheck::Kept
+        });
     }
-    Ok(should_mark_done(&row.facts, rules, Trigger::Sync))
+    Ok(if queue_row(conn, &row, rules, Trigger::Sync, now)? {
+        AfterStateCheck::Queued
+    } else {
+        AfterStateCheck::Kept
+    })
 }
 
 /// How many inbox rows the conditions match now, whatever their activity and whatever would keep

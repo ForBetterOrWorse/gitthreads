@@ -14,7 +14,8 @@ const HIDDEN = 'Saving this rule only affects later matches, which are marked as
 const BRANCH = 'Your merged pull requests are hidden only after their branch is deleted.';
 const PR_OPEN = 'Matches that mention you, request your review, or are assigned to you stay in GitThreads.';
 const ISSUE_OPEN = 'Matches that mention you or are assigned to you stay in GitThreads.';
-const ENDED = 'Matches that mention you stay in GitThreads.';
+const ENDED = "Matches stay in GitThreads while they're listed in Mentioned you.";
+const openAnd = (ended: string, open: string) => `${open.replace('Matches', 'Open matches')} ${ended} matches stay while they're listed in Mentioned you.`;
 
 describe('the Auto-done rule draft', () => {
   it('should agree with the core on which rules are complete', () => {
@@ -36,11 +37,11 @@ describe('the Auto-done rule draft', () => {
     ['your merged', draft(['you'], BOTH, ['status', 'merged']), `${HIDDEN} after their branch is deleted.`, ENDED],
     ['your merged and closed', draft(['you'], ['type', 'pull-request'], ['status', 'closed', 'merged']), `${HIDDEN}. ${BRANCH}`, ENDED],
     ['your open', draft(['you'], ['type', 'pull-request'], ['status', 'open']), `${HIDDEN}.`, ISSUE_OPEN],
-    ['three statuses of both types', draft(['people'], BOTH, ['status', 'new', 'open', 'closed']), `${HIDDEN}.`, PR_OPEN],
-    ['new and closed issues', draft(['people'], ['type', 'issue'], ['status', 'new', 'closed']), `${HIDDEN}. Newly opened matches come back when a person comments.`, ISSUE_OPEN],
-    ['your new and merged', draft(['you', 'people'], ['type', 'pull-request'], ['status', 'new', 'merged']), `${HIDDEN}. Newly opened matches come back when a person comments or reviews. ${BRANCH}`, PR_OPEN],
-    ['any status, you among the authors', draft(['you', 'bots'], BOTH, ['label', 'label:stale']), `${HIDDEN}. ${BRANCH}`, PR_OPEN],
-    ['every state chosen', draft(['people'], ['type', 'pull-request'], ['status', 'open', 'draft', 'merged', 'closed']), `${HIDDEN}.`, PR_OPEN],
+    ['three statuses of both types', draft(['people'], BOTH, ['status', 'new', 'open', 'closed']), `${HIDDEN}.`, openAnd('Closed', PR_OPEN)],
+    ['new and closed issues', draft(['people'], ['type', 'issue'], ['status', 'new', 'closed']), `${HIDDEN}. Newly opened matches come back when a person comments.`, openAnd('Closed', ISSUE_OPEN)],
+    ['your new and merged', draft(['you', 'people'], ['type', 'pull-request'], ['status', 'new', 'merged']), `${HIDDEN}. Newly opened matches come back when a person comments or reviews. ${BRANCH}`, openAnd('Merged', PR_OPEN)],
+    ['any status, you among the authors', draft(['you', 'bots'], BOTH, ['label', 'label:stale']), `${HIDDEN}. ${BRANCH}`, openAnd('Merged and closed', PR_OPEN)],
+    ['every state chosen', draft(['people'], ['type', 'pull-request'], ['status', 'open', 'draft', 'merged', 'closed']), `${HIDDEN}.`, openAnd('Merged and closed', PR_OPEN)],
     ['closed of both types', draft(['people'], BOTH, ['status', 'closed']), `${HIDDEN}.`, ENDED],
   ])('should describe %s', (_, rows, effect, stillShown) => {
     expect(describeDraft(rows)).toEqual({ effect, stillShown });
