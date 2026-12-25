@@ -1,28 +1,32 @@
-import { BellIcon, BellSlashIcon, BookmarkFillIcon, BookmarkIcon, CheckIcon, DotFillIcon, KebabHorizontalIcon, ReadIcon, type Icon } from '@primer/octicons-react';
+import { CopyIcon, KebabHorizontalIcon } from '@primer/octicons-react';
 import { ActionList, ActionMenu, IconButton, Stack, type IconButtonProps } from '@primer/react';
 import { forwardRef } from 'react';
 import { reasonFor } from '../../inbox/github-availability';
-import { isThreadUnread } from '../../inbox/home-of';
 import { itemKey } from '../../inbox/select-items';
 import type { Thread } from '../../ipc/bindings/Thread';
 import type { ThreadAttention } from '../../ipc/bindings/ThreadAttention';
 import type { TriageKind } from '../../store/inbox-store';
-import { copyItemLink } from '../conversation/open-on-github';
+import { copyItemLink, openItemOnGithub } from '../conversation/open-on-github';
 import { OpenOnGithubButton } from '../external-button';
 import { ShortcutIconButton } from '../shortcut-icon-button';
-import { ActionMenuItem, CopyLinkMenuItem } from './action-menu-items';
+import { ActionMenuItem, CopyLinkMenuItem, OpenOnGithubMenuItem } from './action-menu-items';
+import { splitActions, threadActions, type ThreadAction } from './thread-actions';
 
-type RowActionsProps = {
+type ThreadActionButtonsProps = {
   thread: Thread;
   /** Set on an attention item, whose read state is its own. */
-  attention?: ThreadAttention | null;
+  attention: ThreadAttention | null;
   /** Why GitHub is unavailable (offline or a rate limit), or `null`. Only the actions that need GitHub become unavailable. */
   unavailableReason: string | null;
   /** Receives the list item key. */
   onAction: (kind: TriageKind, key: string) => void;
+  /** The most buttons to show, counting More actions. */
+  limit: number;
+  /** Set inside an `ActionBar`, which manages focus. Otherwise the buttons are a list row's, outside the tab order. */
+  inActionBar?: boolean;
 };
 
-export type RowAction = { kind: TriageKind; label: string; icon: Icon };
+type RowActionsProps = Pick<ThreadActionButtonsProps, 'thread' | 'unavailableReason' | 'onAction'> & { attention?: ThreadAttention | null };
 
 /** The single-key shortcut for each triage action, in the format Primer's `keybindingHint` takes. */
 export const SHORTCUT_KEYS: Record<TriageKind, string> = {
@@ -35,34 +39,24 @@ export const SHORTCUT_KEYS: Record<TriageKind, string> = {
   subscribe: 'Shift+M',
 };
 
-/** The triage actions an item offers: `main` goes before Open on GitHub, and `secondary`, used less often, after it. Done bookmarked threads offer only the bookmark toggle. A thread with no subscription to change offers neither Subscribe nor Unsubscribe. An attention item toggles its own read state. */
-export function actionsFor(thread: Thread, attention: ThreadAttention | null = null): { main: RowAction[]; secondary: RowAction[] } {
-  const bookmark: RowAction = thread.bookmarked ? { kind: 'unbookmark', label: 'Remove bookmark', icon: BookmarkFillIcon } : { kind: 'bookmark', label: 'Bookmark', icon: BookmarkIcon };
-  if (thread.isDone) {
-    return { main: [], secondary: [bookmark] };
-  }
-  const subscription: RowAction[] = thread.canUnsubscribe ? [thread.unsubscribed ? { kind: 'subscribe', label: 'Subscribe', icon: BellIcon } : { kind: 'unsubscribe', label: 'Unsubscribe', icon: BellSlashIcon }] : [];
-  return {
-    main: [{ kind: 'done', label: 'Mark as done', icon: CheckIcon }, (attention ? attention.unread : isThreadUnread(thread)) ? { kind: 'read', label: 'Mark as read', icon: ReadIcon } : { kind: 'unread', label: 'Mark as unread', icon: DotFillIcon }],
-    secondary: [...subscription, bookmark],
-  };
-}
+type MoreActionsButtonProps = Omit<IconButtonProps, 'icon' | 'aria-label' | 'aria-labelledby'> & { inActionBar: boolean };
 
 /**
  * The More actions button. Primer's menu anchor always sets `tabIndex={0}` on its button, which would put every row's button in the
- * tab order. Row controls are reached with Left and Right, so this applies `tabIndex={-1}` after Primer's props.
+ * tab order. Row controls are reached with Left and Right, so outside an `ActionBar` this applies `tabIndex={-1}` after Primer's props.
  */
-const MoreActionsButton = forwardRef<HTMLButtonElement, Omit<IconButtonProps, 'icon' | 'aria-label' | 'aria-labelledby'>>(function MoreActionsButton(props, ref) {
-  return <IconButton {...props} ref={ref} icon={KebabHorizontalIcon} aria-label="More actions" variant="invisible" size="small" tabIndex={-1} />;
+const MoreActionsButton = forwardRef<HTMLButtonElement, MoreActionsButtonProps>(function MoreActionsButton({ inActionBar, ...props }, ref) {
+  return <IconButton {...props} ref={ref} icon={KebabHorizontalIcon} aria-label="More actions" variant="invisible" size="small" tabIndex={inActionBar ? props.tabIndex : -1} />;
 });
 
 /**
- * At most four buttons fit the row, so the secondary actions and Copy link sit in a More actions menu.
- * A done thread's only triage action is its bookmark toggle, which is a button because there is room for it.
+ * A thread's actions as icon buttons, with those past `limit` in a More actions menu. The caller supplies the container. A list row
+ * can't use `ActionBar`: its focus handling conflicts with the row's Left and Right.
  */
-export function RowActions({ thread, attention = null, unavailableReason, onAction }: RowActionsProps) {
+export function ThreadActionButtons({ thread, attention, unavailableReason, onAction, limit, inActionBar = false }: ThreadActionButtonsProps) {
   const key = itemKey(thread, attention?.category);
-  const { main, secondary } = actionsFor(thread, attention);
+  const { buttons, menu } = splitActions(threadActions(thread, attention), limit);
+  const buttonProps = inActionBar ? { inActionBar } : ({ variant: 'invisible', size: 'small', tabIndex: -1 } as const);
 
   function run(kind: TriageKind, reason: string | null) {
     if (reason === null) {
@@ -70,35 +64,55 @@ export function RowActions({ thread, attention = null, unavailableReason, onActi
     }
   }
 
-  function renderButton({ kind, label, icon }: RowAction) {
-    const reason = reasonFor(kind, unavailableReason);
-    return (
-      <ShortcutIconButton key={kind} icon={icon} aria-label={label} description={reason ?? undefined} shortcut={SHORTCUT_KEYS[kind]} aria-disabled={reason !== null} variant="invisible" size="small" tabIndex={-1} onClick={() => run(kind, reason)} />
-    );
+  function renderButton(action: ThreadAction) {
+    switch (action.type) {
+      case 'openOnGithub':
+        return <OpenOnGithubButton key={action.type} {...buttonProps} link={{ itemKey: key }} />;
+      case 'copyLink':
+        return <ShortcutIconButton key={action.type} {...buttonProps} icon={CopyIcon} aria-label="Copy link" shortcut="Mod+Shift+C" onClick={() => copyItemLink(key)} />;
+      case 'triage': {
+        const { kind, label, icon } = action;
+        const reason = reasonFor(kind, unavailableReason);
+        return <ShortcutIconButton key={kind} {...buttonProps} icon={icon} aria-label={label} description={reason ?? undefined} shortcut={SHORTCUT_KEYS[kind]} aria-disabled={reason !== null} onClick={() => run(kind, reason)} />;
+      }
+    }
+  }
+
+  function renderMenuItem(action: ThreadAction) {
+    switch (action.type) {
+      case 'openOnGithub':
+        return <OpenOnGithubMenuItem key={action.type} onSelect={() => openItemOnGithub(key)} />;
+      case 'copyLink':
+        return <CopyLinkMenuItem key={action.type} onSelect={() => copyItemLink(key)} />;
+      case 'triage': {
+        const { kind, label, icon } = action;
+        const reason = reasonFor(kind, unavailableReason);
+        return <ActionMenuItem key={kind} label={label} icon={icon} shortcut={SHORTCUT_KEYS[kind]} reason={reason} onSelect={() => run(kind, reason)} />;
+      }
+    }
   }
 
   return (
-    <Stack direction="horizontal" align="center" gap="tight">
-      {main.map(renderButton)}
-      <OpenOnGithubButton link={{ itemKey: key }} variant="invisible" size="small" tabIndex={-1} />
-      {thread.isDone ? (
-        secondary.map(renderButton)
-      ) : (
+    <>
+      {buttons.map(renderButton)}
+      {menu.length > 0 ? (
         <ActionMenu>
           <ActionMenu.Anchor>
-            <MoreActionsButton />
+            <MoreActionsButton inActionBar={inActionBar} />
           </ActionMenu.Anchor>
           <ActionMenu.Overlay align="end" width="small">
-            <ActionList>
-              {secondary.map(({ kind, label, icon }) => {
-                const reason = reasonFor(kind, unavailableReason);
-                return <ActionMenuItem key={kind} label={label} icon={icon} shortcut={SHORTCUT_KEYS[kind]} reason={reason} onSelect={() => run(kind, reason)} />;
-              })}
-              <CopyLinkMenuItem onSelect={() => copyItemLink(key)} />
-            </ActionList>
+            <ActionList>{menu.map(renderMenuItem)}</ActionList>
           </ActionMenu.Overlay>
         </ActionMenu>
-      )}
+      ) : null}
+    </>
+  );
+}
+
+export function RowActions({ attention = null, ...props }: RowActionsProps) {
+  return (
+    <Stack direction="horizontal" align="center" gap="tight">
+      <ThreadActionButtons {...props} attention={attention} limit={4} />
     </Stack>
   );
 }

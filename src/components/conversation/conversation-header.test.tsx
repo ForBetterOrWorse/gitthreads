@@ -54,7 +54,7 @@ describe('ConversationHeader', () => {
     expect(screen.getByRole('heading', { name: 'Fix the flaky test' })).toBeInTheDocument();
   });
 
-  it('should offer only the bookmark toggle on a Done bookmarked thread', () => {
+  it('should offer no marking or subscription action on a Done bookmarked thread', () => {
     render(<ConversationHeader thread={makeThread({ isDone: true, bookmarked: true })} conversation={null} unavailableReason={null} />);
 
     expect(screen.getByRole('button', { name: 'Remove bookmark' })).toBeInTheDocument();
