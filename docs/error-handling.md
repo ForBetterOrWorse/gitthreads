@@ -95,7 +95,7 @@ A login typed in a rule's author picker that the app doesn't know is looked up o
 
 Mark as read, Mark as done, Unsubscribe, and Subscribe change the screen at once and reach GitHub through a saved queue (`docs/adr/2026-11-28-action-queue.md`, `docs/adr/2026-12-12-queued-change-retries.md`). The queue is a third kind of work: neither a read nor an action whose result the user waits for.
 
-- **These actions are unavailable offline and during a rate limit.** Done and Read cover the whole GitHub thread. While the app can't see new activity, a Done sent later could hide a comment the user never saw. Changes queued before the pause still send afterward. Bookmark and Mark as unread never reach GitHub, so they always work.
+- **These actions are unavailable offline and during a rate limit.** Done and Read cover the whole GitHub thread. While the app can't see new activity, a Done sent later could hide a comment the user never saw. Changes queued before the pause still send afterward. Bookmark, reminders, and Mark as unread never reach GitHub, so they always work.
 - **A thread opened while GitHub can't be reached** is marked read after the first good sync, if it is still open. Activity that arrived meanwhile then reaches the inbox before the read is sent.
 - **Offline, a rate limit, or a sign-in problem pauses the queue.** Nothing fails, and the screen keeps the change.
 - **A thread GitHub no longer has drops its change quietly,** because there is nothing left to change.
@@ -121,6 +121,7 @@ Mark as read, Mark as done, Unsubscribe, and Subscribe change the screen at once
 | Conversation and PR checks         | Open       | The app for passing failures, the user for fixable ones | Error in place of the content, or a warning above the saved copy                                         |
 | Comment image that doesn't load    | App        | The app asks once for a fresh link to an upload         | A placeholder in the image's place. No warning when asking fails                                         |
 | Triage actions, read on open       | User       | The app. For a local save failure, the user             | App banner. The pane banner when new updates on the open thread block the press                          |
+| Set, remove, or open a reminder    | User       | The user. Only a local save can fail                    | App banner                                                                                               |
 | Delete branch                      | User       | The user, for a limited number of presses               | Box in place of the prompt                                                                               |
 | Delete merged branches             | User       | The user                                                | Results in the dialog, or an app banner when it is closed                                                |
 | Replace token, backup, erase data  | User       | The user                                                | Beside the control                                                                                       |

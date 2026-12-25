@@ -8,24 +8,25 @@ This doc is the behavior spec. For each core feature it says what the feature is
 
 GitThreads reads the same notification threads as GitHub's web inbox. The GitHub column follows GitHub's notification docs and web inbox (checked 2026-12-04).
 
-| Aspect                                | GitHub                                                                                                                 | GitThreads                                                                                                                |
-| ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| Label on a thread                     | One `reason`, picked by a fixed priority order. An issue that assigns and mentions the user has the reason `assign`.   | One category per kind of event since the user last read the thread, so a thread can have none or several.                 |
-| Lists                                 | One list, with filters by reason and repository.                                                                       | Inbox, Need attention with a sub-list per category, Bookmarked, Your PRs, Your issues, and a list per repository.         |
-| Narrowing a list                      | Select by checks the matching rows for a bulk action. All and Unread narrow the list.                                  | Filter hides the rows that don't match, in every list.                                                                    |
-| Times a thread appears                | Once.                                                                                                                  | Once in Inbox and once in its home list, plus once in Need attention per category, and in Bookmarked when bookmarked.     |
-| Workflow runs of a pull request       | One thread per run.                                                                                                    | One row for the pull request, which its CI notifications join.                                                            |
-| Checks on a pull request              | On the pull request page.                                                                                              | In the conversation and, for some pull requests, on the list row. GitHub's public API does not identify conflicted files. |
-| Author's tie to the repository        | Labels owners, members, collaborators, contributors, and first-time contributors (2017 announcement, read 2026-12-22). | The same tags without the first-time contributor one.                                                                     |
-| Project changes in a conversation     | Always shown.                                                                                                          | Shown only while Read project changes is On (see "Read project changes").                                                 |
-| Read state                            | One per thread.                                                                                                        | One per thread, and one per Need attention item of an event category.                                                     |
-| Mark as unread                        | Changes the thread on GitHub.                                                                                          | Changes the thread in GitThreads only. GitHub's API has no call for it.                                                   |
-| Done on a thread                      | Removes it from the inbox until new activity brings it back.                                                           | Marks it Done on GitHub too. Only a real update brings it back. A bookmarked thread stays in Bookmarked.                  |
-| Done on a Need attention item         | No such item.                                                                                                          | Clears the item in GitThreads only.                                                                                       |
-| Closed and merged threads             | Stay until the user marks them Done.                                                                                   | Auto-done marks them Done when they match a rule the user built. A rule can cover open threads too.                       |
-| Housekeeping updates, such as a label | Mark the thread unread and move it up.                                                                                 | Stay quiet (see "Read, unread, and Done").                                                                                |
-| Keeping a thread                      | Save, stored with the GitHub account.                                                                                  | Bookmark, stored on the user's computer. The app does not read or change GitHub's Saved.                                  |
-| Alerts                                | Web, email, and GitHub Mobile, decided by watch and subscription settings.                                             | Desktop alerts, with a switch per list, category, owner, and repository.                                                  |
+| Aspect                                | GitHub                                                                                                                 | GitThreads                                                                                                                                                  |
+| ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Label on a thread                     | One `reason`, picked by a fixed priority order. An issue that assigns and mentions the user has the reason `assign`.   | One category per kind of event since the user last read the thread, so a thread can have none or several.                                                   |
+| Lists                                 | One list, with filters by reason and repository.                                                                       | Inbox, Need attention with a sub-list per category, Bookmarked, Reminders, Your PRs, Your issues, and a list per repository.                                |
+| Narrowing a list                      | Select by checks the matching rows for a bulk action. All and Unread narrow the list.                                  | Filter hides the rows that don't match, in every list.                                                                                                      |
+| Times a thread appears                | Once.                                                                                                                  | Once in Inbox and once in its home list, plus once in Need attention per category, in Bookmarked when bookmarked, and in Reminders while it has a reminder. |
+| Workflow runs of a pull request       | One thread per run.                                                                                                    | One row for the pull request, which its CI notifications join.                                                                                              |
+| Checks on a pull request              | On the pull request page.                                                                                              | In the conversation and, for some pull requests, on the list row. GitHub's public API does not identify conflicted files.                                   |
+| Author's tie to the repository        | Labels owners, members, collaborators, contributors, and first-time contributors (2017 announcement, read 2026-12-22). | The same tags without the first-time contributor one.                                                                                                       |
+| Project changes in a conversation     | Always shown.                                                                                                          | Shown only while Read project changes is On (see "Read project changes").                                                                                   |
+| Read state                            | One per thread.                                                                                                        | One per thread, and one per Need attention item of an event category.                                                                                       |
+| Mark as unread                        | Changes the thread on GitHub.                                                                                          | Changes the thread in GitThreads only. GitHub's API has no call for it.                                                                                     |
+| Done on a thread                      | Removes it from the inbox until new activity brings it back.                                                           | Marks it Done on GitHub too. Only a real update brings it back. A bookmarked thread stays in Bookmarked, and one with a reminder in Reminders.              |
+| Done on a Need attention item         | No such item.                                                                                                          | Clears the item in GitThreads only.                                                                                                                         |
+| Closed and merged threads             | Stay until the user marks them Done.                                                                                   | Auto-done marks them Done when they match a rule the user built. A rule can cover open threads too.                                                         |
+| Housekeeping updates, such as a label | Mark the thread unread and move it up.                                                                                 | Stay quiet (see "Read, unread, and Done").                                                                                                                  |
+| Keeping a thread                      | Save, stored with the GitHub account.                                                                                  | Bookmark, stored on the user's computer. The app does not read or change GitHub's Saved.                                                                    |
+| Coming back to a thread later         | No reminder among the inbox's triage options (checked 2026-12-26).                                                     | A reminder brings the thread up again at a time the user picks.                                                                                             |
+| Alerts                                | Web, email, and GitHub Mobile, decided by watch and subscription settings.                                             | Desktop alerts, with a switch per list, category, owner, and repository.                                                                                    |
 
 Each Need attention category, and the rule that gives a thread that category:
 
@@ -48,7 +49,7 @@ Approval requests, Security alerts, and mentions on commits and releases come fr
 
 A list holds rows. A row is one notification thread, or a pull request's own thread together with its CI notifications (see "CI notifications"). This doc says thread where the difference doesn't matter.
 
-The sidebar is Inbox and Bookmarked, then the Priority lists (Your PRs, Your issues, Need attention), then repositories grouped by owner into Your repositories, Organizations, and People. Bookmarked sits beside Inbox, as Saved does on GitHub, because it is a collection the user keeps, not work waiting on them. The sidebar is one tree, so it reads and moves like a desktop app's sidebar: the arrow keys move through every section, and Tab leaves it.
+The sidebar is Inbox, Bookmarked, and Reminders, then the Priority lists (Your PRs, Your issues, Need attention), then repositories grouped by owner into Your repositories, Organizations, and People. Bookmarked and Reminders sit beside Inbox, as Saved does on GitHub, because they are collections the user keeps, not work waiting on them. Reminders shows only while a thread has a reminder, and a user who has it open when the last one goes lands in Inbox. The sidebar is one tree, so it reads and moves like a desktop app's sidebar: the arrow keys move through every section, and Tab leaves it.
 
 Each thread has one home list, so the user can tell where it went:
 
@@ -57,9 +58,9 @@ Each thread has one home list, so the user can tell where it went:
 - A workflow run of one of the user's pull requests lives in Your PRs (see "CI notifications").
 - Every other thread lives under its repository. A repository whose threads all live elsewhere is hidden.
 
-Need attention and Bookmarked also list threads that live elsewhere. Inbox lists every non-Done thread once, newest first, and is the view the app opens with. An Inbox entry is the whole thread, and Done there marks the thread Done. Inbox rows carry no category labels, because the categories have their own lists. The parent Need attention list keeps the labels, because there the label says why each row is in the list.
+Need attention, Bookmarked, and Reminders also list threads that live elsewhere. Inbox lists every non-Done thread once, newest first, and is the view the app opens with. An Inbox entry is the whole thread, and Done there marks the thread Done. Inbox rows carry no category labels, because the categories have their own lists. The parent Need attention list keeps the labels, because there the label says why each row is in the list.
 
-Counts work like an email app's. A badge counts unread list items, where a list item is an attention item in Need attention and a row everywhere else, so a pull request counts once. A thread is unread, in every list, while the thread or one of its attention items is. Inbox counts each unread thread once, and its count is the dock badge's number.
+Counts work like an email app's. A badge counts unread list items, where a list item is an attention item in Need attention and a row everywhere else, so a pull request counts once. A thread is unread, in every list, while the thread or one of its attention items is. Inbox counts each unread thread once, and its count is the dock badge's number. Reminders is the exception: its badge counts due reminders, whether or not their threads are unread.
 
 Search filters the open list by title and by pull request or issue number. A number matches only when it is complete, because a short prefix would match hundreds of threads in a busy repository. Repository names don't match, because a short word such as "ui" would bring up every thread of a repository with it in its name. Search does not cover conversation text (`docs/adr/2026-11-30-conversation-content-search.md`).
 
@@ -72,6 +73,7 @@ Filters narrow the open list, so the user can work through one kind of thread at
 - **Author is its own group, not a choice in Type.** Inside Type, Bots would turn Pull requests with Bots into every pull request plus every bot thread. As its own group, the same choice shows only pull requests a bot opened.
 - **An attention item filters by its thread's facts and its own read state.** A thread can be read while one of its attention items is not.
 - **Opening another list clears every filter but the read state.** A type or author picked in Inbox could otherwise empty Your issues, where those groups are hidden. Unread is a reading mode the user keeps across lists, as in an email app.
+- **Reminders filters only by reminder and type.** The list is about when to come back to a thread, and the other filters are about the state of the work. An Unread choice carried over from another list doesn't apply there, because the user couldn't see or clear it. Past due covers due and opened reminders alike, so opening a thread doesn't drop it from the filtered list.
 - **Counts ignore filters.** A badge counts the list, not the current view of it.
 
 Known gap: a bot is a GitHub App account, such as Dependabot or Renovate. A machine user, a normal account run by a script, is a person to GitHub, so its threads count as People.
@@ -107,6 +109,7 @@ Settings, Sidebar, lets the user choose which rows the sidebar shows. A row show
 
 - **The switches change only the sidebar.** Inbox, Need attention, the counts, the dock badge, and desktop alerts treat a row that is Off as if it were On. Leaving threads out of the app is a different feature, and it would belong in the Rust core, because the counts and alerts come from there.
 - **Inbox has no switch.** The app opens there, and lands there when the open list's row is turned off or a clicked alert's thread is gone.
+- **Reminders has no switch.** Its row shows only while the user has a reminder, so setting and removing reminders already decides it.
 - **The switches are a preference of the webview, not a database table,** because only the sidebar reads them. The webview keeps one data store per account (`docs/adr/2026-12-02-webview-data-folders.md`), so each account keeps its own choices.
 
 ### Update types
@@ -209,7 +212,7 @@ A CI notification (GitHub's `CheckSuite` subject) reports one workflow run. When
 - **A settled failure counts as read.** A failure is settled when every check on the newest commit passes, or the pull request is merged or closed. Passing checks don't settle a run that failed at startup, because such a run adds no check to the commit. A settled failure loses its label, and the row keeps its place. A failure the user marked unread stays unread. A newer update of the same CI notification counts again, because GitHub doesn't document whether a re-run reuses its notification.
 - **A row's time is its newest real update,** from its own notification or a loud run. A later success therefore doesn't move it. A row of only quiet runs is read, and takes the time of its oldest run.
 - **Done, then a failure** brings the row back with the new failure only. The pull request's own notification stays Done. A quiet run doesn't bring such a row back.
-- **An action reaches what the row shows.** Opening, Mark as read, Mark as done, and Bookmark cover every notification the row showed, never one the user hasn't seen. Mark as unread marks only the one with the newest real update, so old failures don't return. A Need attention item acts on the events of the pull request's own notification.
+- **An action reaches what the row shows.** Opening, Mark as read, Mark as done, Bookmark, and a reminder cover every notification the row showed, never one the user hasn't seen. Mark as unread marks only the one with the newest real update, so old failures don't return. A Need attention item acts on the events of the pull request's own notification.
 - **Subscribe and Unsubscribe need the pull request's own notification.** A CI notification's subscription covers one run, so a row without its own notification offers neither, and a bulk action skips it.
 - **GitHub decides which runs notify.** Its "Only notify for failed workflows" setting already does that, so the app adds no switch of its own.
 
@@ -240,6 +243,26 @@ Known gaps:
 
 Bookmarks are local to the user's computer and outlive Done, so a bookmarked thread stays reachable after the user clears it from GitHub (`docs/adr/2026-11-18-local-bookmarks.md`).
 
+## Reminders
+
+A reminder brings a thread up again at a time the user picks, such as a pull request to look at on Monday. It is local to the user's computer, like a bookmark, and any thread in the app can have one, Done or not.
+
+A reminder is upcoming until its time comes. It is then due until the user opens the thread, and opened for some days after that (`SEEN_REMINDER_LIFETIME`), when the app removes it. A due or opened reminder is past. Setting a new time makes it upcoming again.
+
+- **It changes nothing else about the thread.** The thread keeps its place in every list, its read state, and its Done state, both when the reminder is set and when it comes due. It is not a snooze: the user asked to be reminded, not to stop seeing the thread, and hiding it could hide an update.
+- **Done keeps the reminder,** whether the user marks the thread Done in the app or on GitHub. Finishing with a thread now doesn't mean the user no longer wants it brought up at the time they chose. The thread leaves Inbox, stays in Reminders, and still comes due.
+- **Coming due sends a desktop alert, if the setting is On, and adds one to the Reminders count.** The dock badge doesn't change, because it counts unread threads.
+- **Opening the thread marks a due reminder as opened, and showing it doesn't.** When a reminder comes due on the thread already on screen, it stays due until the user clicks the row or the alert, because the window may be in the background. One the user never opens stays due.
+- **An opened reminder stays for some days** because removing it at once could lose a thread the user opened but hasn't dealt with. Keeping it for good would turn Reminders into a second Bookmarked. Done and new activity don't change when it goes.
+- **Only the Reminders list shows reminders.** In every other list they would add noise to rows about other things. The list puts due reminders first, then upcoming ones, then opened ones, and says when an opened one clears.
+- **Everywhere else, a past reminder looks like none.** The action, in Reminders too, offers to set a reminder and not to change one, because nothing is left to change. The conversation says nothing about it, because a reminder button beside the date it clears would read as an offer to be reminded of that date. Until it clears, a past reminder still keeps its thread from Auto-done and from deletion (see "Data").
+- **One dialog sets, changes, and removes a reminder,** so every way in works the same and the user sees the current time before changing it. It is for one thread at a time.
+- **A reminder can be as far ahead as GitHub keeps notifications.** The limit also stops a mistyped year from putting a reminder out of sight.
+- **A custom date shows the month as a name.** The field takes the order of its parts from the user's language, not from their system's date format, so a date such as 05/06 could be read both ways. The user can type the month as a name or a number.
+- **Return in the custom date moves to the next part and never saves.** A part can still be waiting for a second digit, so saving there could take a half-typed date.
+- **It works offline and during a rate limit,** and on a thread with held updates, because it never reaches GitHub and hides nothing.
+- **Nothing comes due while the screen is locked or the app is closed.** It comes due at the unlock or the next launch.
+
 ## Read, unread, and Done
 
 - **Only a real update makes a thread unread.** GitHub marks a thread unread for every event that notifies the user, and many ask nothing of them. A real update is a comment, a review, a push, a merge, close, or reopen, a review request or assignment that names the user, or a failed workflow run. Everything else is housekeeping, such as a label, a title edit, or a review request for someone else. Housekeeping never marks a thread unread, moves it up, brings it back from Done, alerts, or counts in the badge. When the app can't tell, it counts a real update, because missing one costs more than showing a stale thread (`docs/adr/2026-12-19-quiet-housekeeping-updates.md`).
@@ -250,7 +273,7 @@ Bookmarks are local to the user's computer and outlive Done, so a bookmarked thr
 - **The app knows a thread's subscription state only for changes made in the app** (`docs/adr/2026-11-26-local-subscription-state.md`).
 - **Open on GitHub** opens the thread at its first new comment or review when the app knows one, and at the top otherwise (`docs/adr/2026-11-26-open-at-event-anchors.md`). Copy link copies the same address, and a right-click on any control that opens a page copies that page's link, as a right-click on a link does in a browser.
 
-Actions change the screen at once and reach GitHub through a saved queue, one request at a time. A short wait before sending lets a toggle cancel out (`docs/adr/2026-11-28-action-queue.md`). Offline and during a rate limit, the actions that reach GitHub are unavailable, because one sent later could hide activity the app can't see yet. Bookmarks and Mark as unread stay local and keep working. `docs/error-handling.md`, "Queued actions", covers what happens when a change can't be sent.
+Actions change the screen at once and reach GitHub through a saved queue, one request at a time. A short wait before sending lets a toggle cancel out (`docs/adr/2026-11-28-action-queue.md`). Offline and during a rate limit, the actions that reach GitHub are unavailable, because one sent later could hide activity the app can't see yet. Bookmarks, reminders, and Mark as unread stay local and keep working. `docs/error-handling.md`, "Queued actions", covers what happens when a change can't be sent.
 
 The app learns Done from GitHub's listing of done threads, not from a thread missing from the inbox, because GitHub's API keeps listing done threads with the rest. A done thread stays on the user's computer, hidden, so the app can tell new activity from a thread it already cleared (`docs/adr/2026-12-04-done-from-done-listing.md`).
 
@@ -292,6 +315,7 @@ A rule for newly opened threads marks one Done as soon as the app checks it, so 
 ### What keeps a matching thread
 
 - **A personal mention that Need attention lists keeps any thread.** Team mentions don't, and neither does a bookmark.
+- **A reminder keeps any thread until it clears,** because the user made an explicit choice about that one thread.
 - **On an open thread, a personal mention, review request, or assignment keeps it even when the user has read it,** because it may still wait for them. Clearing it in the app lets the thread go. Team requests don't count: code owners are usually teams, so otherwise every Dependabot pull request in a repository the user's team owns would stay listed.
 - **On a merged or closed thread, only a mention that Need attention lists counts.** The work is finished, and the user can see why the thread stays and clear it (`docs/adr/2026-12-25-rules-on-read-threads.md`).
 - **The user's own merged pull request waits for its branch.** A merged pull request whose branch still exists is unfinished work, and Your PRs is where Delete branch lives. Other authors' pull requests have no such wait, because the user rarely owns those branches.
@@ -302,7 +326,7 @@ A rule for newly opened threads marks one Done as soon as the app checks it, so 
 - The thread shows on github.com until the app's next poll sends Done.
 - A thread that keeps matching costs one Done request per real update, so a rule that covers busy open threads sends many.
 - A mention the activity check misses (see "Need attention") doesn't keep the thread, and it is marked Done anyway.
-- A mention the user reads on github.com doesn't keep the thread once it is merged or closed, so a user who meant to reply later gets no reminder.
+- A mention the user reads on github.com doesn't keep the thread once it is merged or closed, so a user who meant to reply later can lose track of it.
 - An open thread kept only for a request the user read on github.com has no item in Need attention to clear, so it stays until the user marks it Done.
 - On an open, unread thread, the app reads back only to the last read. A request the user read on github.com before that can be missed, and a rule then marks the thread Done.
 - A label added after the thread was listed applies when GitHub updates the thread for it. Until then the thread shows and can alert. Removing a label brings a Done thread back only on its next real update.
@@ -320,6 +344,7 @@ While the window is focused, a sync doesn't move what the user is reading. The a
 - **Mark as read and Mark as done on a whole thread with held updates are blocked,** because GitHub would apply them to activity the user hasn't seen. Opening such a thread doesn't mark it read until the user loads the updates. A held failed run blocks them too.
 - **A change that only takes something away is never held:** a thread that left the inbox (Auto-done, or Done on github.com), a thread read on github.com, or a Need attention item that went away or was read. It gives the user nothing to read, so no button would offer to load it, and the Inbox count would differ from the dock badge. The open thread or item stays in the list until the user opens something else, so the conversation doesn't vanish under the reader.
 - **A check status and a draft change are never held,** because the row would show something that is no longer true. A row can enter or leave a list filtered by status or checks when one changes.
+- **A reminder that comes due is never held.** It moves no row outside Reminders, and the user asked for it at that time.
 - **A settled failure, and a merge or close that brings no new activity, update the row in place.** Neither gives the user anything to read, so no button would offer to load them, and the row would keep saying something that is no longer true. When the row also has new activity held, they wait and load with it.
 - **Updates skip the hold when they can't disturb the user:** while the window is unfocused or another screen shows, after a Refresh click or an import, and during the first sync after sign-in.
 - **The dock badge and desktop alerts are never held.**
@@ -336,11 +361,12 @@ A new CI notification likewise stays out until the app has looked up its pull re
 
 ## Desktop alerts
 
-Settings has a switch for every list, Need attention category, owner, and repository. A row alerts only while it and every row above it are On. By default only Need attention alerts, so a new install alerts on what asks something of the user and nothing else.
+Settings has a switch for every list, Need attention category, owner, and repository. A row alerts only while it and every row above it are On. By default only Need attention and Reminders alert, so a new install alerts on what asks something of the user or what the user asked for, and nothing else.
 
 - Need attention alerts on a new event in an enabled category, except Requested your team's review.
 - Your PRs and Your issues alert on a merge or close, and on a real update while the thread is unread. A failed run of the user's pull request follows the Your PRs switch.
 - Bookmarked, owners, and repositories alert on a real update on an unread thread that lives there, like Watching a repository on GitHub.
+- Reminders alerts when a reminder comes due. No other switch affects it, so turning off a repository's alerts doesn't silence a reminder on one of its threads. A click opens the thread in Reminders.
 
 The user's own merge raises no alert when the check status request reports it. Known gap: when that request learns of someone else's merge before the activity check does, the alert says "Your pull request" instead of "Pull request merged".
 
@@ -396,7 +422,7 @@ Known gaps:
 
 One account is signed in at a time, and each account's data lives in its own folder on the user's computer (`docs/adr/2026-11-29-per-account-storage.md`). Signing in as a different account while one is signed in is refused. Sign-in methods are in `docs/adr/2026-11-17-sign-in-methods.md`.
 
-- **Sign out** keeps the account's local data, so signing back in restores the inbox, bookmarks, and settings. It first tries to send the changes still waiting to reach GitHub.
+- **Sign out** keeps the account's local data, so signing back in restores the inbox, bookmarks, reminders, and settings. It first tries to send the changes still waiting to reach GitHub.
 - **Erase account data** deletes the signed-in account's data from the user's computer and signs out. Other accounts are untouched (`docs/adr/2026-11-26-local-data-retention.md`). It sits in Settings, Data beside the backup controls, not next to Sign out, because signing out is frequent and reversible and erasing is neither.
 
 ## Closing the window
@@ -407,20 +433,21 @@ Closing the window hides it, and the app keeps checking GitHub and sending alert
 
 GitThreads updates itself on every supported system, with no setting to turn it off. It looks for and downloads a new version in the background, and installs only a version signed with the GitThreads release key. It never restarts on its own: a ready version installs when the user asks for it in the account menu, or when the user quits, unless that install would ask for a password (`docs/adr/2026-12-02-app-updates.md`).
 
-- **The reminder grows more prominent the longer a ready version waits, and never turns red.** Red means an error or a destructive action, and a red Restart item would read as destructive.
+- **The notice grows more prominent the longer a ready version waits, and never turns red.** Red means an error or a destructive action, and a red Restart item would read as destructive.
 - **The wait counts from the first ready version, across newer releases and relaunches.** The app clears its downloaded packages at every launch, and a user whose install needs a password quits without installing. A clock kept only in memory would start them over at every launch.
 
 When a newer GitThreads saved the local data, the app opens on an out-of-date screen that offers the update directly (`docs/adr/2026-11-23-out-of-date-launch.md`).
 
 ## Data
 
-GitThreads keeps a thread for as long as GitHub lists it, Done or not. Once GitHub drops the thread, the app deletes it too, so the local data doesn't grow without end. GitHub keeps notifications for 3 months unless the user saves them there ([About notifications](https://docs.github.com/en/subscriptions-and-notifications/concepts/about-notifications), checked 2026-12-25). A bookmarked thread, or one with a reminder, is never deleted this way, because the bookmark or reminder is the user's own choice to keep it. Done also deletes a thread's cached conversation, unless the thread is bookmarked or has a reminder.
+GitThreads keeps a thread for as long as GitHub lists it, Done or not. Once GitHub drops the thread, the app deletes it too, so the local data doesn't grow without end. GitHub keeps notifications for 3 months unless the user saves them there ([About notifications](https://docs.github.com/en/subscriptions-and-notifications/concepts/about-notifications), checked 2026-12-25). A bookmarked thread, or one with a reminder, is never deleted this way, because the bookmark or reminder is the user's own choice to keep it. It leaves Inbox and stays in Bookmarked or Reminders, and the app deletes it once it has neither. Done also deletes a thread's cached conversation, unless the thread is bookmarked or has a reminder.
 
-Export saves a backup of the signed-in account's user-owned data: threads, bookmarks, read and cleared state, and settings. It holds no token and no cached conversations. A backup made for another account is refused.
+Export saves a backup of the signed-in account's user-owned data: threads, bookmarks, reminders, read and cleared state, and settings. It holds no token and no cached conversations. A backup made for another account is refused.
 
 Import merges a backup into the local data and deletes nothing:
 
 - A bookmark in either place stays a bookmark, and an event read or cleared in either place stays that way.
+- A reminder is added to a thread that has none, and the local one wins when both exist. One the user already opened doesn't alert again.
 - For a thread's read state, Mark as unread, Done, and unsubscribe, the side with newer activity wins, and the local data wins a tie.
 - The backup's alert settings, sidebar choices, theme, and shortcuts setting replace the local ones. Read project changes comes back On only while the current sign-in has the scope.
 - An Auto-done rule the user doesn't have is added. For a rule with equal conditions, the backup's On or Off state wins. A rule that Import adds or turns On counts activity from the import time. The On switches of an older backup become rules.

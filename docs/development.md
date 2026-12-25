@@ -173,7 +173,7 @@ Mock mode keeps its sign-ins in files in the data folder, so it needs no credent
 
 On Windows, the `webview` folder is in local app data instead, `%LOCALAPPDATA%\com.forbetterorworse.gitthreads\webview\`, where WebView2 keeps browser data by default. On Linux both folders are the same.
 
-Each account's database holds only that account's rows. Sign-out closes the database and deletes the `active-account` file but keeps the account's folder, so signing back in as that account finds its bookmarks, unread marks, and alert settings again. Signing in as another account opens that account's own folder.
+Each account's database holds only that account's rows. Sign-out closes the database and deletes the `active-account` file but keeps the account's folder, so signing back in as that account finds its bookmarks, reminders, unread marks, and alert settings again. Signing in as another account opens that account's own folder.
 
 ### Reset the mock database
 

@@ -25,6 +25,7 @@ Rust core, `src-tauri/src/`:
 | `backup/`              | Backup file format, export, validation and merge                                                                              |
 | `actions.rs`           | Action queue worker and local triage writes                                                                                   |
 | `alerts.rs`            | Desktop alert triggers, posting, clicks, the dock badge                                                                       |
+| `reminders.rs`         | The loop that makes reminders come due, raises their alerts, and removes opened ones                                          |
 | `links.rs`             | GitHub page URLs for threads and event fragments                                                                              |
 | `timestamp.rs`         | The text formats for times in the database and the types the UI sees                                                          |
 | `clipboard.rs`         | The system clipboard, held open while the app runs                                                                            |
@@ -120,7 +121,8 @@ The inbox lists rows, and `thread` stores one row per GitHub notification. `db/r
 - **Two times.** `activity_at` is the last real update. Lists sort by it. `updated_at` stays GitHub's value, because the conversation cache and the check queue key on it.
 - **A thread with no `activity_at` is hidden.** It is a thread that is not Done and waits for its first activity check. A subject the check can't read gets the value when its row is stored. A new CI notification also stays hidden until its first pull request lookup.
 - **Anchor.** The time the user last read the thread. Marking a thread read in the app saves the old time in `unread_since`, so marking it unread again keeps the same anchor. The activity check, the unread rule, and the conversation's divider all use it. A row of several notifications picks one anchor for the divider (`db/rows.rs`).
-- **Done rows stay, hidden.** A row with `is_done` set shows only when bookmarked. It always has an `activity_at`: no check reads it, so whatever makes a row Done fills an empty one from `updated_at`. It stays so that a later listing of the thread is recognized as done, not taken for a new thread. A newer listing revives it at once only for a subject the activity check can't read. Any other waits in `revive_pending` for its check. After a complete walk, the app deletes rows GitHub no longer lists, which bounds the hidden rows (`docs/adr/2026-12-04-done-from-done-listing.md`).
+- **Done rows stay, hidden.** A row with `is_done` set shows only when it is bookmarked or has a reminder. It always has an `activity_at`: no check reads it, so whatever makes a row Done fills an empty one from `updated_at`. It stays so that a later listing of the thread is recognized as done, not taken for a new thread. A newer listing revives it at once only for a subject the activity check can't read. Any other waits in `revive_pending` for its check. After a complete walk, the app deletes rows GitHub no longer lists, which bounds the hidden rows (`docs/adr/2026-12-04-done-from-done-listing.md`). One that is bookmarked or has a reminder is marked Done instead.
+- **Reminders are user-owned columns,** like `bookmarked`, so no sync writes them: `reminder_at`, `reminder_is_due`, and `reminder_seen_at`. A command writes them to every notification the row shows, and the row takes the earliest reminder among its notifications. `reminder_is_due` is stored, not worked out from the clock on each read, so the count and the alert change together, once, and both wait for the unlock.
 - **Queue overlay.** Readers join `action_queue` and show the wanted state without writing the thread row, so deleting a queue row reverts the screen.
 - **Upsert preserves local state and activity-check results.** Only an activity check changes the activity-check columns.
 - **Subscription.** GitHub's listing carries no subscription state, so the app stores the answer to its own last change. Newer activity resets it (`docs/adr/2026-11-26-local-subscription-state.md`).
@@ -181,7 +183,11 @@ One poll loop runs per signed-in session. It checks a stopped flag under the dat
 
 Rust owns one signal, `screen_locked` on `AppState`, that says whether the screen is locked. `screen_lock` sets it from what the system reports, and a focus of the main window clears it, because a lost unlock message must not stop fetching for good. It starts unlocked and stays so on a system that reports nothing, so the app fetches as usual when it can't tell (`docs/adr/2026-12-24-pause-while-locked.md`).
 
-Each scheduled loop holds its own receiver. The poll loop starts no unit while the signal is set, and still takes commands. The GitHub status, news, and app update loops wait for the unlock before a check. The action queue and the fetches the user starts don't read it.
+Each scheduled loop holds its own receiver. The poll loop starts no unit while the signal is set, and still takes commands. The GitHub status, news, and app update loops wait for the unlock before a check, and the reminder loop before a pass. The action queue and the fetches the user starts don't read it.
+
+### Reminders
+
+One loop runs per signed-in session, started and stopped with the poll loop, and sends no request (`reminders.rs`). Each pass marks passed reminders due, removes opened ones whose time in the list is over, emits `inbox-changed`, and raises the alerts. Then it sleeps until the next reminder is due or a command changes one. The sleep has a cap (`MAX_WAIT`), because macOS doesn't tell the app about a wake from sleep, and a long timer would fire late after one.
 
 ### Activity checks
 
@@ -218,7 +224,7 @@ The activity check reads a pull request only when its thread's `updated_at` move
 
 ## Actions
 
-Mark as read, Mark as done, Unsubscribe, and Subscribe change GitHub, so they go through a persistent queue. Mark as unread, Bookmark, and the attention-item commands write only locally. The decision is `docs/adr/2026-11-28-action-queue.md`, and how failures retry is in `docs/adr/2026-12-12-queued-change-retries.md`.
+Mark as read, Mark as done, Unsubscribe, and Subscribe change GitHub, so they go through a persistent queue. Mark as unread, Bookmark, the reminder commands, and the attention-item commands write only locally. `set_reminder` checks the time it gets, because the webview is a trust boundary. The decision is `docs/adr/2026-11-28-action-queue.md`, and how failures retry is in `docs/adr/2026-12-12-queued-change-retries.md`.
 
 - **The queue stores the wanted state, not requests.** One row per thread holds what the user wants and the state GitHub had, and the worker sends the difference. A toggle back sends nothing.
 - **Retries follow the sync.** A held entry waits for the poller's next good sync, so the queue has no timer of its own and never sends while the sync is failing.
@@ -306,6 +312,7 @@ Rust sends every alert, so Rust owns the rules. What alerts is in `docs/behavior
 - **Baseline.** Before a tick's first write that can change an alert, the poller captures the state alerts compare against. After a good tick it compares before and after. A failed tick keeps the baseline for the next one, so its alerts are late, not lost. A good tick that leaves threads queued for their activity check or CI lookup also keeps one: it refreshes the rows and events, so nothing alerts twice, and holds the earlier success time, so what the remaining checks find still counts as new. A check status run takes no baseline, because a merge it reports is one no notification announced, and a failure it settles is read. During the first sync, a good tick always drops the baseline. A quiet tick with no baseline reads nothing.
 - **First sync.** It raises no alerts, and it ends after the first good tick that leaves no thread waiting for its first activity check and no CI notification waiting for its first lookup.
 - **A thread queued as Done raises no alert,** whether the user or Auto-done queued it.
+- **Reminder alerts take no baseline.** The reminder loop raises them in the pass that marks the reminder due, so each alerts once.
 - **Alert data holds ids only,** never a title or URL. A click whose data isn't a valid alert of the active account opens Inbox.
 - **The click handler is registered before sync starts,** because the plugin tracks only alerts shown after a handler exists.
 
@@ -319,11 +326,13 @@ Zustand stores in `src/store/` hold the UI's state, and components read them thr
 
 ### Held changes
 
-The list must not move while the user reads it, so `inbox-store` keeps two snapshots: what the screen shows and the newest data. A held sync copies onto the shown snapshot only what brings nothing new to read, such as a check status or a row that left the inbox (`takeSilentChanges`). Why the app holds changes, and what it blocks, is in `docs/behavior.md`, "New notifications and posts".
+The list must not move while the user reads it, so `inbox-store` keeps two snapshots: what the screen shows and the newest data. A held sync copies onto the shown snapshot only what brings nothing new to read, such as a check status, a reminder that came due, or a row that left the inbox (`takeSilentChanges`). Why the app holds changes, and what it blocks, is in `docs/behavior.md`, "New notifications and posts".
 
 ### Optimistic actions
 
 `applyAction` writes a pending patch first, by row key, so the screen changes at once, then calls the command. A success applies the returned rows to both snapshots, but only the fields that action owns, so held changes stay held. A command gets the ids of the notifications the screen shows for the row, so it never reaches one the user hasn't seen. A rejection clears the patch. `runTriageAction` is the one entry point for row buttons, the bulk bar, and keys, so every way in is blocked and announced alike.
+
+Setting and removing a reminder patch and roll back the same way, through `setReminder` and `removeReminder` in the store, because a triage action carries no value such as a time. Marking one opened waits for Rust, which works out when it clears.
 
 ### Derivations
 
@@ -344,7 +353,7 @@ The inbox sidebar and the news screen's left pane are each one Primer `TreeView`
 
 `src/hooks/use-keyboard-shortcuts.ts` installs two listeners. The capture-phase one owns the keys that work from anywhere, because `TreeView` type-ahead stops every printable key on a focused tree item. The bubble-phase one owns `Escape` and the keys that act on list items, and skips keys a component already handled, so type-ahead keeps working. It listens on `window`, after every `document` listener, so an open Primer tooltip takes `Escape` before the open thread does.
 
-- **The letter keys act on the selection, else the current row, else the open thread.** While focus is in the conversation pane, they act on the open thread only, so a key does what the pane header's button with that key hint does.
+- **The letter keys act on the selection, else the current row, else the open thread.** While focus is in the conversation pane, they act on the open thread only, so a key does what the pane header's button with that key hint does. The reminder key never acts on a selection, because the dialog is for one thread.
 - **The two-key screen sequence has no time limit,** because a timed reply would need a setting to lift it under WCAG 2.2.1.
 - **Focus the app moves goes through `focusWithRing`** when the ring must show, because WebKit draws no focus ring for script focus after a mouse click (`docs/platform-notes.md`, "Keyboard").
 
@@ -362,7 +371,7 @@ Primer's `Banner` has no live role, so the polite live region (`src/components/l
 
 - **Boundary.** `mcp` imports only modules with no network or credential code, and a test in `mcp/mod.rs` enforces the list. New tools must stay read-only.
 - **Database.** Each call resolves the active-account pointer and opens that account's database read-only, so the server follows account switches in the app. A schema version that differs from the server's own is an error that asks the user to restart the stale side.
-- **Same rules as the app.** The tools filter the same query as the thread list, so counts and unread state match, a pull request is one entry, and a Done thread that is not bookmarked is not found. `get_thread` takes the id of any notification on a row.
+- **Same rules as the app.** The tools filter the same query as the thread list, so counts and unread state match, a pull request is one entry, and a Done thread with neither a bookmark nor a reminder is not found. `get_thread` takes the id of any notification on a row.
 - **Saved conversations.** The tools read them as they are, without checking `CONVERSATION_FORMAT`. This is safe because the app deletes copies in another format when it opens the database (see "Conversations").
 - **Untrusted text.** Tool descriptions tell the agent that titles, comments, and author names come from other GitHub users and are data.
 

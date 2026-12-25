@@ -2,7 +2,7 @@
 
 How the webview, desktop alerts, the badge, and the window behave on each system, and the rule each fact sets for the code. These are facts about systems outside the repo, so each can go stale when they update. Recheck a fact after upgrading the component it names.
 
-Every section but "Connection report" and the last describes macOS, observed in November 2026 on macOS 26.6 with Tauri 2.12.5 (tauri-runtime-wry 2.12.3, wry 0.57.2, tao 0.37.2) and tauri-plugin-window-state 2.5.0. "Windows and Linux" comes from reading sources, not from running the app on those systems.
+Every section but "Date field", "Connection report", and the last describes macOS, observed in November 2026 on macOS 26.6 with Tauri 2.12.5 (tauri-runtime-wry 2.12.3, wry 0.57.2, tao 0.37.2) and tauri-plugin-window-state 2.5.0. "Windows and Linux" comes from reading sources, not from running the app on those systems.
 
 ## Keyboard
 
@@ -14,6 +14,16 @@ Every section but "Connection report" and the last describes macOS, observed in 
 | Can `focus()` reach an element whose `visibility` is transitioning from `hidden`? | No. The element still computes `visibility: hidden` at the start of the transition, as the CSS spec defines, so `focus()` does nothing and focus falls to `body`. Primer's focus trap also skips hidden elements.                                               | An element that must take focus as it appears gets no `visibility` transition on the way in (`transition-delay: 0s` on the open state). Delay `visibility: hidden` only on the way out.                                              |
 | Does `inert` on everything behind an overlay keep Tab inside it?                  | No. Tab past the overlay's last control moves focus to `body` before wrapping back in.                                                                                                                                                                          | An overlay that holds focus uses Primer's `useFocusTrap`. `inert` still keeps pointers and assistive technology off the content behind it.                                                                                           |
 | Does clicking a button focus it?                                                  | Not established.                                                                                                                                                                                                                                                | Never rely on a click having focused the clicked button. Code that must restore focus after an action stores the target and calls `focus()` on it.                                                                                   |
+
+## Date field
+
+The reminder dialog's custom date and time is a React Aria `DateField` (`src/components/dialogs/date-time-field.tsx`), not the webview's own `datetime-local` input.
+
+- **macOS.** Checked in the app on macOS 26.6.2 in December 2026. Each part can be typed and changed with the arrow keys, and a cleared part shows its placeholder. Return moves to the next part, and Escape closes the dialog. VoiceOver reads each part's name and value, and the message after a failed submit.
+- **Windows and Linux.** Not checked in the app.
+- **Why not `datetime-local`.** In WebKit on macOS, a cleared part shows a stand-in number, such as the current month, that CSS can't remove. Its calendar can't be styled and never takes focus, so when a click opened it, Escape closes the whole dialog (observed December 2026).
+- **Order of the parts.** React Aria takes it from `navigator.language`. WebKit fills that from the user's preferred languages, not from the region or the date format setting (WebKit source, read 2026-12-26). So a user with US English and a day-first region sees the month first.
+- **Rule:** show the month as a name, so that order can't be misread.
 
 ## Connection report
 
