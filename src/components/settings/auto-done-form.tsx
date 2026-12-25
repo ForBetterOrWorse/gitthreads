@@ -84,7 +84,7 @@ export function AutoDoneForm({ ruleId, initialRows, choices, onSaved, onCancel }
 
   useEffect(() => {
     if (addedKey !== null) {
-      focusAfterLastInput(rowElement(rows.findIndex((row) => row.key === addedKey))?.querySelector<HTMLElement>('select'));
+      focusAfterLastInput(rowElement(rows.findIndex((row) => row.key === addedKey))?.querySelector<HTMLElement>('button'));
       setAddedKey(null);
     }
   }, [addedKey, rows]);
@@ -102,7 +102,7 @@ export function AutoDoneForm({ ruleId, initialRows, choices, onSaved, onCancel }
 
   // The neighbor takes focus before the row leaves, because it stays in the page.
   function removeRow(index: number) {
-    const next = rowElement(index + 1)?.querySelector<HTMLElement>('select, button');
+    const next = rowElement(index + 1)?.querySelector<HTMLElement>('button');
     focusAfterLastInput(next ?? rowElement(index - 1)?.querySelector<HTMLElement>('[data-choose]'));
     change(rows.filter((_, other) => other !== index));
   }
@@ -178,11 +178,11 @@ export function AutoDoneForm({ ruleId, initialRows, choices, onSaved, onCancel }
           </Stack>
         ) : null}
         <Stack direction="horizontal" align="center" gap="condensed" wrap="wrap">
-          <Button type="button" onClick={onCancel}>
-            Cancel
-          </Button>
           <Button type="submit" variant="primary">
             Save rule
+          </Button>
+          <Button type="button" onClick={onCancel}>
+            Cancel
           </Button>
           {saveError ? <InlineMessage variant="critical">{saveError}</InlineMessage> : null}
         </Stack>

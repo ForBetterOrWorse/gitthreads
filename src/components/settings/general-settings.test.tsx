@@ -33,7 +33,8 @@ describe('GeneralSettings', () => {
     usePreferencesStore.setState({ colorMode: colorMode === 'dark' ? 'light' : 'dark' });
     render(<GeneralSettings />);
 
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Theme' }), label);
+    await user.click(screen.getByRole('button', { name: /^Theme: / }));
+    await user.click(await screen.findByRole('menuitemradio', { name: label }));
 
     expect(usePreferencesStore.getState().colorMode).toBe(colorMode);
   });

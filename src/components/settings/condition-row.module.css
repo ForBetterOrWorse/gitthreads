@@ -10,22 +10,33 @@
   min-inline-size: 0;
 }
 
-/* Wraps the values onto their own line once the field and operator leave too little room. */
+/* Fills the row, and moves to its own line once the field and operator leave too little room. */
 .values {
-  min-inline-size: min(12rem, 100%);
-}
-
-/* Lets a long value truncate inside the box. */
-.token {
+  flex-basis: 12rem;
   min-inline-size: 0;
-  max-inline-size: 100%;
 }
 
-/* Fixed widths line the rows up, because text is only as wide as its words and a select is as wide as the longest option it has left. */
+/* Fixed widths line the rows up, whatever text each one holds. */
 .field {
   inline-size: 8rem;
 }
 
 .operator {
   inline-size: 7rem;
+}
+
+/* Centers plain text on the first line of the controls beside it. */
+.fieldText {
+  composes: field;
+  line-height: var(--control-small-size);
+}
+
+.operatorText {
+  composes: operator;
+  line-height: var(--control-small-size);
+}
+
+/* Keeps its width in a row that can't be removed, so the values end at the same place in every row. */
+.remove {
+  inline-size: var(--control-small-size);
 }

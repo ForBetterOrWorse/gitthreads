@@ -227,7 +227,8 @@ describe('App', () => {
 
     await user.click(await screen.findByRole('button', { name: 'octocat' }));
     await user.click(screen.getByRole('menuitem', { name: 'Settings' }));
-    await user.selectOptions(await screen.findByRole('combobox', { name: 'Theme' }), option);
+    await user.click(await screen.findByRole('button', { name: /^Theme: / }));
+    await user.click(await screen.findByRole('menuitemradio', { name: option }));
 
     expect(document.documentElement.dataset.colorMode).toBe(colorMode);
     expect(document.documentElement.dataset.darkTheme).toBe(darkTheme);

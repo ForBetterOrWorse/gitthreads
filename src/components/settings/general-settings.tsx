@@ -1,6 +1,6 @@
-import { Select, Stack, Text, ToggleSwitch } from '@primer/react';
-import { useId } from 'react';
+import { Stack, Text, ToggleSwitch } from '@primer/react';
 import { usePreferencesStore, type ColorModePreference } from '../../store/preferences-store';
+import { ChoiceMenu } from '../choice-menu';
 
 const COLOR_MODE_OPTIONS: { value: ColorModePreference; label: string }[] = [
   { value: 'auto', label: 'System' },
@@ -10,23 +10,16 @@ const COLOR_MODE_OPTIONS: { value: ColorModePreference; label: string }[] = [
 ];
 
 export function GeneralSettings() {
-  const themeId = useId();
   const colorMode = usePreferencesStore((state) => state.colorMode);
   const singleKeyShortcuts = usePreferencesStore((state) => state.singleKeyShortcuts);
 
   return (
     <Stack gap="spacious">
       <Stack direction="horizontal" align="center" justify="space-between" gap="spacious">
-        <Text as="label" htmlFor={themeId} size="medium" weight="semibold">
+        <Text size="medium" weight="semibold">
           Theme
         </Text>
-        <Select id={themeId} value={colorMode} onChange={(event) => usePreferencesStore.getState().setColorMode(event.target.value as ColorModePreference)}>
-          {COLOR_MODE_OPTIONS.map((option) => (
-            <Select.Option key={option.value} value={option.value}>
-              {option.label}
-            </Select.Option>
-          ))}
-        </Select>
+        <ChoiceMenu label="Theme" value={colorMode} options={COLOR_MODE_OPTIONS} onChange={(value) => usePreferencesStore.getState().setColorMode(value)} />
       </Stack>
       <Stack direction="horizontal" align="center" justify="space-between" gap="spacious">
         <Text id="keyboard-shortcuts-label" size="medium" weight="semibold">

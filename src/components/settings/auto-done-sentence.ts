@@ -16,11 +16,13 @@ export function isPullRequestOnly(status: string): boolean {
   return status === 'draft' || status === 'merged';
 }
 
-/** A run of text in a rule's sentence. `chosen` marks a value the user picked, which the page sets apart from the words around it. */
-export type SentencePart = { text: string; chosen: boolean };
+export type ValueField = AutoDoneFilterCondition['field'];
+
+/** A run of text in a rule's sentence. `chosen` is the field of a value the user picked, which the page sets apart from the words around it. */
+export type SentencePart = { text: string; chosen: ValueField | null };
 
 function plain(text: string): SentencePart {
-  return { text, chosen: false };
+  return { text, chosen: null };
 }
 
 /** The word or comma before the item at `index` in a list that ends in "or". */
@@ -32,8 +34,8 @@ function separator(index: number, count: number): string {
 }
 
 /** "a", "a or b", or "a, b, or c". */
-function either(values: string[]): SentencePart[] {
-  return values.flatMap((text, index) => [...(index > 0 ? [plain(separator(index, values.length))] : []), { text, chosen: true }]);
+function either(field: ValueField, values: string[]): SentencePart[] {
+  return values.flatMap((text, index) => [...(index > 0 ? [plain(separator(index, values.length))] : []), { text, chosen: field }]);
 }
 
 /** Saved names are lowercase, so GitHub's casing comes from the matching choice. */
@@ -61,8 +63,8 @@ export function repositoryName(value: AutoDoneFilterRepository, choices: AutoDon
   return `${cased(value.owner, owners)}/*`;
 }
 
-function negatable(field: string, op: 'any' | 'none', names: string[]): SentencePart[] {
-  return [plain(`${field} ${op === 'any' ? 'is' : "isn't"} `), ...either(names)];
+function negatable(field: 'label' | 'repository', op: 'any' | 'none', names: string[]): SentencePart[] {
+  return [plain(`${field} ${op === 'any' ? 'is' : "isn't"} `), ...either(field, names)];
 }
 
 /** The sentence as one string, for a name or a label that holds only text. */
@@ -119,11 +121,23 @@ export function describeAutoDoneRule({ conditions }: AutoDoneFilterConditions, c
   if (statuses.length > 0) {
     // The types are the subject of the sentence, so they read as plain words.
     const subjects = statuses.every(isPullRequestOnly) ? ['pull request'] : types.map((type) => TYPE_WORDS[type]);
-    clauses.push([plain(`${sentenceText(either(subjects))} is `), ...either(statuses.map((status) => STATUS_WORDS[status]))]);
+    clauses.push([
+      plain(`${sentenceText(either('type', subjects))} is `),
+      ...either(
+        'status',
+        statuses.map((status) => STATUS_WORDS[status])
+      ),
+    ]);
   } else {
-    clauses.push([plain('type is '), ...either(types.map((type) => TYPE_WORDS[type]))]);
+    clauses.push([
+      plain('type is '),
+      ...either(
+        'type',
+        types.map((type) => TYPE_WORDS[type])
+      ),
+    ]);
   }
-  clauses.push(...labels, ...repositories, [plain('author is '), ...either(authors), ...(exceptAuthors.length > 0 ? [plain(' except '), ...either(exceptAuthors)] : [])]);
+  clauses.push(...labels, ...repositories, [plain('author is '), ...either('author', authors), ...(exceptAuthors.length > 0 ? [plain(' except '), ...either('author', exceptAuthors)] : [])]);
 
   // A rule always has a type and an author, so there are at least two clauses, and each starts with plain words.
   const [first, ...rest] = clauses.flatMap((clause, index) => (index === 0 ? clause : [plain(index === clauses.length - 1 ? ', and ' : ', '), ...clause]));

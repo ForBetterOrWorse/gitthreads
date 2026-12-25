@@ -96,6 +96,30 @@ Each entry has a kind:
 - **Recheck:** replace the `Dialog` with `ConfirmationDialog`, then run "should keep the rule and return to its button after Cancel" in `src/components/settings/auto-done-settings.test.tsx`.
 - **If fixed:** use `ConfirmationDialog` and pass it the return target.
 
+## Lists and pickers
+
+### `SelectPanel` lists chosen values first only behind a flag
+
+- **Primer:** its guidelines ask for the chosen items at the top when the panel opens, and `showSelectedOptionsFirst` is on by default, but nothing moves unless the feature flag `primer_react_select_panel_order_selected_at_top` is on too.
+- **Without the workaround:** in Settings, open Auto-done and edit a rule with labels. Its labels are scattered through a long list, so the user has to search for one to uncheck it.
+- **Workaround:** `CHOSEN_FIRST` in `src/components/settings/value-picker.tsx` turns the flag on around the panel.
+- **Kind:** missing option.
+- **Confirmed:** 38.49.0, 2026-12-25.
+- **Upstream:** not searched.
+- **Recheck:** remove `FeatureFlags`, then run "should list the chosen values first, and not reorder them while the list is open" in `src/components/settings/auto-done-form.test.tsx`.
+- **If fixed:** remove `FeatureFlags` and `CHOSEN_FIRST`.
+
+### An open list doesn't follow a button that grows
+
+- **Primer:** `SelectPanel` and `ActionMenu` place the open list again when the page, the list, or the scroll position changes, not when their button changes size.
+- **Without the workaround:** in a rule's Label condition, choosing enough labels to fill a second line would grow the button under its open list, which then covers the new line.
+- **Workaround:** `ValuePicker` in `src/components/settings/value-picker.tsx` keeps the changes to itself and applies them when the list closes.
+- **Kind:** missing option.
+- **Confirmed:** 38.49.0, 2026-12-25, by reading the source.
+- **Upstream:** not searched.
+- **Recheck:** look for the button in the size observers of Primer's `useAnchoredPosition`.
+- **If fixed:** choices can apply at once, if that reads better.
+
 ## Screen reader names
 
 ### A menu item's counter joins its name
@@ -120,17 +144,6 @@ Each entry has a kind:
 - **Recheck:** set `type="label"`, then run "should name the collapsed menu button by the login and the waiting update" in `src/components/nav-tree/account-menu.test.tsx`.
 - **If changed:** use `type="label"` always.
 
-### A removable token's button can't be named
-
-- **Primer:** `Token` draws its remove button with `aria-label="Remove token"`, after any props, and passes none of its own to that button.
-- **Without the workaround:** in Settings, open Auto-done and edit a rule with two labels. A screen reader calls both buttons "Remove token", so it doesn't say which label each one removes.
-- **Workaround:** a `ref` on each `Token` in `src/components/settings/condition-row.tsx` sets the button's `aria-label`, such as "Remove stale".
-- **Kind:** missing option.
-- **Confirmed:** 38.49.0, 2026-12-25.
-- **Upstream:** not searched.
-- **Recheck:** remove the `ref`, then run "should move focus to the next token, then the previous one, then Choose" in `src/components/settings/auto-done-form.test.tsx`.
-- **If fixed:** pass the name through Primer's option and remove the `ref`.
-
 ## Layout and appearance
 
 Confirmed by reading the source of 38.49.0 and 38.50.0 on 2026-12-22. Upstream: none found, except where a link is given. To recheck, remove the override and look at the place named in the second column.
@@ -139,6 +152,8 @@ Confirmed by reading the source of 38.49.0 and 38.50.0 on 2026-12-22. Upstream: 
 | ---------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ |
 | An unavailable `ActionList.Item` puts its reason after the trailing visual, which then gets the margin meant for parts that aren't last. | In a row's More actions menu while offline, the unavailable item's key hint sits left of the others. | The margin rule in `src/components/thread-list/action-menu-items.module.css`.                                                                                                                                                                 | Bug                |
 | `Button` never gets narrower than its content.                                                                                           | A long login pushes the account button's caret out of a narrow sidebar.                              | The `.account` rules for `button`, `buttonContent`, and `text` in `src/components/app-shell/app-shell.module.css`.                                                                                                                            | Missing option     |
+| `IssueLabel` stays on one line.                                                                                                          | A label longer than its button in the Auto-done rule form runs past the edge.                        | `.value` in `src/components/settings/chosen-value.module.css`.                                                                                                                                                                                | Missing option     |
+| `IssueLabel` has near-black fills in dark themes, the same in Dark and Dark dimmed.                                                      | The values of an Auto-done rule look like dark holes in the page, unlike labels on github.com.       | The dark rules in `src/components/settings/chosen-value.module.css`, which follow the formula of the deprecated `IssueLabelToken`.                                                                                                            | Intentional design |
 | `NavList.SubNav` indents a sub-item by 8px, whether or not its parent has an icon.                                                       | In the Settings sidebar, a sub-page's label starts left of its parent's label.                       | The `NavList.SubNav` rule in `src/components/settings/settings-page.module.css`.                                                                                                                                                              | Missing option     |
 | `TreeView` hides screen reader text with `position: absolute` and leaves containing it to the page.                                      | Focusing a row far down the sidebar scrolls the whole window and leaves a gap at the bottom.         | `position: relative` on `.navBody` in `src/components/app-shell/app-shell.module.css`.                                                                                                                                                        | Intentional design |
 | `Timeline` draws its line past the last badge, and `clipSidebar` trims only the item's padding.                                          | The line runs on beside a long last item in a conversation.                                          | The `.timeline` `::before` rules in `src/components/conversation/conversation-timeline.module.css`. `showTrailingConnector` ([#9122](https://github.com/primer/react/pull/9122)), merged but not in 38.50.0, may replace the last-item rules. | Missing option     |

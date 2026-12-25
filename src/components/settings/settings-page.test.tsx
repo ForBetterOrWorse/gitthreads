@@ -80,7 +80,7 @@ describe('SettingsPage', () => {
 
     expect(screen.getByRole('button', { name: 'General' })).toHaveAttribute('aria-current', 'page');
     expect(screen.getByRole('button', { name: 'Desktop alerts' })).not.toHaveAttribute('aria-current', 'page');
-    expect(screen.getByRole('combobox', { name: 'Theme' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Theme: / })).toBeInTheDocument();
   });
 
   it('should show the Desktop alerts list open when one of its pages is current', () => {
@@ -104,7 +104,7 @@ describe('SettingsPage', () => {
     expect(useViewStore.getState().settingsSection).toBe('alerts-priority');
     expect(await screen.findByRole('heading', { level: 2, name: 'Desktop alerts: Priority' })).toBeInTheDocument();
     expect(await screen.findByRole('button', { name: 'Need attention' })).toHaveAttribute('aria-pressed', 'true');
-    await waitFor(() => expect(screen.queryByRole('combobox', { name: 'Theme', hidden: true })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('button', { name: /^Theme: /, hidden: true })).not.toBeInTheDocument());
   });
 
   it('should open the Auto-done page from the sidebar', async () => {
@@ -115,7 +115,7 @@ describe('SettingsPage', () => {
     await user.click(within(screen.getByRole('navigation', { name: 'Settings sections' })).getByRole('button', { name: 'Auto-done' }));
 
     expect(await screen.findByRole('heading', { level: 2, name: 'Auto-done' })).toBeInTheDocument();
-    expect(screen.getByText(/Rules mark issues and pull requests as done/)).toBeInTheDocument();
+    expect(screen.getByText(/Choose which issues and pull requests to mark as done/)).toBeInTheDocument();
   });
 
   it('should open the Permissions section from its navigation item', async () => {

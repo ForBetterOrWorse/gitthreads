@@ -66,7 +66,13 @@ describe('describeAutoDoneRule', () => {
       NO_CHOICES
     );
 
-    expect(parts.filter((part) => part.chosen).map((part) => part.text)).toEqual(['merged', 'bug', 'wip', 'Any bot', 'renovate']);
+    expect(parts.filter((part) => part.chosen).map((part) => [part.chosen, part.text])).toEqual([
+      ['status', 'merged'],
+      ['label', 'bug'],
+      ['label', 'wip'],
+      ['author', 'Any bot'],
+      ['author', 'renovate'],
+    ]);
   });
 
   const CHOICES: AutoDoneFilterChoices = {

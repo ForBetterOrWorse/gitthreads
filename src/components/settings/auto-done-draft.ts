@@ -10,7 +10,10 @@ import type { AutoDoneFilterType } from '../../ipc/bindings/AutoDoneFilterType';
 import { AUTO_DONE_RULE_TOO_BROAD, describeEmptyCondition } from '../feedback/github-errors';
 import { isPullRequestOnly } from './auto-done-sentence';
 
-/** `except-author` is saved as the author condition with the `none` operator. */
+/**
+ * `except-author` is the author condition with the `none` operator, which the form also calls Author. It is its own
+ * field because each author row works with one operator only: a rule needs an `any` author, and holds one of each.
+ */
 export type DraftField = 'author' | 'except-author' | 'label' | 'repository' | 'type' | 'status';
 
 /**
@@ -19,7 +22,7 @@ export type DraftField = 'author' | 'except-author' | 'label' | 'repository' | '
  */
 export type DraftRow = { key: number; field: DraftField; op: AutoDoneFilterOp; values: string[] };
 
-export const FIELD_NAMES: Record<DraftField, string> = { author: 'Author', 'except-author': 'Except author', label: 'Label', repository: 'Repository', type: 'Type', status: 'Status' };
+export const FIELD_NAMES: Record<DraftField, string> = { author: 'Author', 'except-author': 'Author', label: 'Label', repository: 'Repository', type: 'Type', status: 'Status' };
 
 /** Every rule has these, so their rows come first and can't be removed. */
 const REQUIRED_FIELDS: DraftField[] = ['type', 'author'];

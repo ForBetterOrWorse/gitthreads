@@ -43,8 +43,13 @@
   padding-block-start: calc(var(--control-medium-size) + 2 * var(--stack-padding-normal));
 }
 
-/* Caps line length for reading while keeping each label near its control. */
+/* One width for every page, wide enough for an Auto-done condition's field, operator, and values side by side. */
 .section {
+  max-inline-size: 56rem;
+}
+
+/* Caps line length for reading. `:where` lets a paragraph's own class override it. */
+:where(.section) p {
   max-inline-size: 40rem;
 }
 

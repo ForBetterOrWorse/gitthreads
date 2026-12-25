@@ -1,0 +1,48 @@
+/* A name longer than its container wraps, because Primer's IssueLabel stays on one line. The smaller radius keeps a wrapped name inside its corners. */
+.value {
+  max-inline-size: 100%;
+  border-radius: var(--borderRadius-large);
+  overflow-wrap: anywhere;
+  text-align: start;
+  white-space: normal;
+}
+
+/*
+ * In dark themes, IssueLabel's fills are near black and the same in Dark and Dark dimmed, so they look like holes
+ * in the page. These rules follow the dark formula of Primer's older IssueLabelToken, which github.com's labels
+ * use: a strong color at 18%, a 30% border, and brighter text of the same color. The text is the first step of the
+ * color that has 4.5:1 contrast in every dark theme, on the page and on a button at rest or hovered.
+ */
+.value[data-variant='teal'] {
+  --value-tint: var(--display-teal-bgColor-emphasis);
+}
+
+.value[data-variant='orange'] {
+  --value-tint: var(--display-orange-bgColor-emphasis);
+}
+
+.value[data-variant='blue'] {
+  --value-tint: var(--display-blue-bgColor-emphasis);
+}
+
+.value[data-variant='lime'] {
+  --value-tint: var(--display-lime-bgColor-emphasis);
+}
+
+.value[data-variant='purple'] {
+  --value-tint: var(--display-purple-bgColor-emphasis);
+}
+
+:global([data-color-mode='dark']) .value {
+  background-color: color-mix(in srgb, var(--value-tint) 18%, transparent);
+  box-shadow: inset 0 0 0 var(--borderWidth-thin) color-mix(in srgb, var(--label-fgColor-hover) 30%, transparent);
+  color: var(--label-fgColor-hover);
+}
+
+@media (prefers-color-scheme: dark) {
+  :global([data-color-mode='auto']) .value {
+    background-color: color-mix(in srgb, var(--value-tint) 18%, transparent);
+    box-shadow: inset 0 0 0 var(--borderWidth-thin) color-mix(in srgb, var(--label-fgColor-hover) 30%, transparent);
+    color: var(--label-fgColor-hover);
+  }
+}

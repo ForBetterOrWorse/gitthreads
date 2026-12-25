@@ -55,6 +55,8 @@
 }
 
 .caption {
+  /* Caps line length for reading, as Settings paragraphs do. */
+  max-inline-size: 40rem;
   color: var(--fgColor-muted);
 }
 

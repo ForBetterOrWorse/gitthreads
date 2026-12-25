@@ -8,12 +8,12 @@ import type { AutoDoneFilterChoices } from '../../ipc/bindings/AutoDoneFilterCho
 import type { AutoDoneFilterConditions } from '../../ipc/bindings/AutoDoneFilterConditions';
 import { deleteAutoDoneRule, getAutoDoneChoices, getAutoDoneRules, setAutoDoneRuleEnabled } from '../../ipc/commands';
 import { AUTO_DONE_RULE_DELETE_FAILED } from '../feedback/github-errors';
-import { InlineCode } from '../inline-code';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
 import { draftFromConditions, newDraft, type DraftRow } from './auto-done-draft';
 import { AutoDoneForm } from './auto-done-form';
 import { describeAutoDoneRule, sentenceText, type SentencePart } from './auto-done-sentence';
 import styles from './auto-done-settings.module.css';
+import { ChosenValue } from './chosen-value';
 import { SettingSaveError } from './setting-save-error';
 import { TitledBox } from './titled-box';
 
@@ -68,7 +68,15 @@ function withId(current: ReadonlySet<number>, id: number, present: boolean): Set
 
 /** A rule's sentence, with the values the user chose set apart from the words around them. */
 function RuleSentence({ parts }: { parts: SentencePart[] }) {
-  return parts.map(({ text, chosen }, index) => (chosen ? <InlineCode key={index}>{text}</InlineCode> : text));
+  return parts.map(({ text, chosen }, index) =>
+    chosen ? (
+      <ChosenValue key={index} field={chosen}>
+        {text}
+      </ChosenValue>
+    ) : (
+      text
+    )
+  );
 }
 
 type RuleRowProps = {
@@ -236,9 +244,14 @@ export function AutoDoneSettings({ headingRef }: AutoDoneSettingsProps) {
 
   return (
     <Stack gap="spacious">
-      <Text as="p" size="medium" className={styles.intro}>
-        Rules mark issues and pull requests as done on GitHub and hide them in GitThreads. A rule applies only to activity after you turn it on.
-      </Text>
+      <Stack gap="condensed">
+        <Text as="p" size="medium" className={styles.intro}>
+          Choose which issues and pull requests to mark as done automatically.
+        </Text>
+        <Text as="p" size="medium" className={styles.intro}>
+          When an issue or pull request meets a rule's conditions, it's marked as done on GitHub and hidden in GitThreads. A rule takes effect only for activity that happens after you turn it on.
+        </Text>
+      </Stack>
       {choices ? (
         <TitledBox
           title="Rules"

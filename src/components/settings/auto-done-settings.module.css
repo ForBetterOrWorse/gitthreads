@@ -1,4 +1,6 @@
 .intro {
+  /* As wide as the rules box under it. */
+  max-inline-size: none;
   margin: 0;
 }
 
@@ -25,11 +27,13 @@
 /* The padding centers the first line on the height of the small More actions button. */
 .sentence {
   display: block;
-  padding-block: var(--base-size-4);
-  line-height: var(--base-size-20);
+  padding-block: var(--base-size-2);
+  line-height: var(--base-size-24);
 }
 
 .empty {
+  /* Its divider spans the box. */
+  max-inline-size: none;
   margin: 0;
   padding: var(--stack-padding-normal);
   border-block-end: var(--borderWidth-thin) solid var(--borderColor-muted);
