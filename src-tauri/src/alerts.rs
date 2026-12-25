@@ -7,13 +7,13 @@ use tauri_plugin_notification::{ActionPerformed, NotificationExt};
 
 use crate::db::account;
 use crate::db::alert_rules::{
-    BOOKMARKED, NEED_ATTENTION, ORGANIZATIONS, PEOPLE, VIEWER, YOUR_ISSUES, YOUR_PRS,
+    BOOKMARKED, NEED_ATTENTION, ORGANIZATIONS, PEOPLE, REMINDERS, VIEWER, YOUR_ISSUES, YOUR_PRS,
 };
 use crate::db::attention_events::AttentionEventKey;
 use crate::db::threads::{self, AlertRow};
 use crate::dto::{
     AlertClicked, AlertRule, AlertScope, AlertTarget, AttentionCategory, OwnerType, SubjectState,
-    SubjectType,
+    SubjectType, Thread,
 };
 use crate::state::{AppState, lock_db};
 use crate::window;
@@ -200,6 +200,11 @@ impl AlertRules {
 
     pub fn resolve_bookmarked(&self) -> bool {
         self.fixed(AlertScope::Group, BOOKMARKED)
+    }
+
+    /// No other rule affects a reminder.
+    pub fn resolve_reminders(&self) -> bool {
+        self.fixed(AlertScope::Group, REMINDERS)
     }
 
     pub fn resolve_repo(&self, owner_group: OwnerGroup, owner: &str, repo: &str) -> bool {
@@ -400,10 +405,39 @@ pub fn plan_alerts(items: &[AlertItem], account_id: i64) -> Vec<PlannedAlert> {
         .collect()
 }
 
-/// Raises the desktop alerts through the notification plugin. The webview is never involved, so it
-/// needs no notification permission.
+/// One desktop alert per inbox row whose reminder came due, or a single summary when there are more
+/// than `MAX_SINGLE_ALERTS` rows.
+pub fn plan_reminder_alerts(rows: &[Thread], account_id: i64) -> Vec<PlannedAlert> {
+    let shared = [("reminder", json!(true)), ("accountId", json!(account_id))];
+    if rows.len() > MAX_SINGLE_ALERTS {
+        return vec![PlannedAlert {
+            title: format!("{} reminders due", rows.len()),
+            body: None,
+            extra: shared.to_vec(),
+        }];
+    }
+    rows.iter()
+        .map(|row| {
+            let mut extra = shared.to_vec();
+            extra.push(("threadId", json!(row.id)));
+            PlannedAlert {
+                title: row.title.clone(),
+                body: Some("Reminder".to_owned()),
+                extra,
+            }
+        })
+        .collect()
+}
+
+/// Raises the desktop alerts for sync activity.
 pub fn raise(app: &AppHandle, items: &[AlertItem], account_id: i64) {
-    for alert in plan_alerts(items, account_id) {
+    show(app, plan_alerts(items, account_id));
+}
+
+/// Shows desktop alerts through the notification plugin. The webview is never involved, so it needs
+/// no notification permission.
+pub fn show(app: &AppHandle, alerts: Vec<PlannedAlert>) {
+    for alert in alerts {
         let mut builder = app.notification().builder().title(alert.title);
         if let Some(body) = alert.body {
             builder = builder.body(body);
@@ -416,12 +450,19 @@ pub fn raise(app: &AppHandle, items: &[AlertItem], account_id: i64) {
 }
 
 /// Maps the data a clicked desktop alert carried to what the UI should show. Anything that is not
-/// a thread alert of the signed-in account opens the summary: a desktop alert left in Notification
-/// Center by another account, a click while signed out, or a payload the plugin could not report.
+/// a thread or reminder alert of the signed-in account opens the summary: a desktop alert left in
+/// Notification Center by another account, a click while signed out, or a payload the plugin could
+/// not report.
 pub fn click_target(extra: &HashMap<String, Value>, active_account_id: Option<i64>) -> AlertTarget {
     let thread_target = || {
         if extra.get("accountId")?.as_i64()? != active_account_id? {
             return None;
+        }
+        if extra.get("reminder") == Some(&Value::Bool(true)) {
+            let thread_id = extra.get("threadId").and_then(Value::as_str);
+            return Some(AlertTarget::Reminder {
+                thread_id: thread_id.map(str::to_owned),
+            });
         }
         let thread_id = extra.get("threadId")?.as_str()?.to_owned();
         let category = match extra.get("category")? {
@@ -1343,6 +1384,38 @@ mod tests {
     fn should_target_the_summary_of_a_clicked_summary_desktop_alert() {
         let data = extra(&[("summary", json!(true)), ("accountId", json!(3))]);
         assert_eq!(click_target(&data, Some(3)), AlertTarget::Summary);
+    }
+
+    #[test]
+    fn should_target_a_reminder_only_for_the_signed_in_account() {
+        let single = [
+            ("reminder", json!(true)),
+            ("threadId", json!("42")),
+            ("accountId", json!(3)),
+        ];
+        let summary = [("reminder", json!(true)), ("accountId", json!(3))];
+        let reminder = |thread_id: Option<&str>| AlertTarget::Reminder {
+            thread_id: thread_id.map(str::to_owned),
+        };
+        let cases = [
+            ("one thread", extra(&single), 3, reminder(Some("42"))),
+            ("summary", extra(&summary), 3, reminder(None)),
+            (
+                "one thread, another account",
+                extra(&single),
+                4,
+                AlertTarget::Summary,
+            ),
+            (
+                "summary, another account",
+                extra(&summary),
+                4,
+                AlertTarget::Summary,
+            ),
+        ];
+        for (name, data, account, expected) in cases {
+            assert_eq!(click_target(&data, Some(account)), expected, "case {name}");
+        }
     }
 
     #[test]

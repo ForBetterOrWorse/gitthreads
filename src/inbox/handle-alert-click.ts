@@ -11,18 +11,20 @@ export function handleAlertClick({ target }: AlertClicked) {
   useViewStore.setState({ screen: 'inbox' });
   const inbox = useInboxStore.getState();
   inbox.showHeld();
-  if (target.kind === 'summary') {
+  if (target.kind === 'summary' || target.threadId === null) {
     view.setNav({ kind: 'inbox' });
     return;
   }
+  const { threadId } = target;
+  const category = target.kind === 'thread' ? target.category : null;
   const { threads } = useInboxStore.getState();
-  const thread = threads.find((candidate) => candidate.notificationIds.includes(target.threadId));
+  const thread = threads.find((candidate) => candidate.notificationIds.includes(threadId));
   if (thread === undefined) {
     view.setNav({ kind: 'inbox' });
     return;
   }
-  const nav: NavKey = target.category === null ? homeNav(thread) : { kind: 'attention', category: target.category };
-  const key = itemKey(thread, target.category);
+  const nav: NavKey = category === null ? homeNav(thread) : { kind: 'attention', category };
+  const key = itemKey(thread, category);
   const listed = selectItems(threads, { nav, filters: NO_FILTERS, query: '', scope: 'view' }).some((item) => item.key === key);
   if (!listed) {
     view.setNav({ kind: 'inbox' });

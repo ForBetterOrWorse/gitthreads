@@ -17,6 +17,7 @@ pub mod github_status;
 pub mod links;
 pub mod mcp;
 pub mod news;
+pub mod reminders;
 mod screen_lock;
 pub mod state;
 pub mod storage;
@@ -109,6 +110,7 @@ fn build_state(
         news_feeds,
         news: Mutex::new(None),
         news_check: Arc::new(Mutex::new(None)),
+        reminders: Mutex::new(None),
         github_status_client,
         github_status: Mutex::new(None),
         github_status_check: Arc::new(Mutex::new(None)),

@@ -1176,6 +1176,10 @@ pub enum AlertTarget {
         thread_id: String,
         category: Option<AttentionCategory>,
     },
+    /// A reminder alert. `thread_id` is `None` for the summary of several.
+    Reminder {
+        thread_id: Option<String>,
+    },
     Summary,
 }
 

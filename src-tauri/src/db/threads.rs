@@ -1263,6 +1263,20 @@ pub fn mark_reminders_due(conn: &Connection, now: Timestamp) -> rusqlite::Result
     .collect()
 }
 
+/// When the next upcoming reminder comes due. Due and seen ones are left out: their time has passed.
+pub fn next_reminder_due(conn: &Connection) -> rusqlite::Result<Option<Timestamp>> {
+    let text: Option<String> = conn.query_row(
+        "SELECT MIN(reminder_at) FROM thread
+         WHERE reminder_at IS NOT NULL AND reminder_is_due = 0",
+        [],
+        |row| row.get(0),
+    )?;
+    Ok(text.map(|text| {
+        text.parse()
+            .expect("reminder times are written through `set_reminder`")
+    }))
+}
+
 /// Removes each seen reminder whose time to leave has come, and returns how many.
 pub fn remove_expired_reminders(conn: &Connection, now: Timestamp) -> rusqlite::Result<usize> {
     conn.execute(

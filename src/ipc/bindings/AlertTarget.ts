@@ -5,4 +5,4 @@ import type { AttentionCategory } from "./AttentionCategory";
  * What a clicked desktop alert pointed at. A thread alert names its thread; every other click
  * (summary alert, alert of another account, unreadable payload) is the summary.
  */
-export type AlertTarget = { "kind": "thread", threadId: string, category: AttentionCategory | null, } | { "kind": "summary" };
+export type AlertTarget = { "kind": "thread", threadId: string, category: AttentionCategory | null, } | { "kind": "reminder", threadId: string | null, } | { "kind": "summary" };

@@ -121,12 +121,18 @@ pub async fn set_reminder(
     ids: Vec<String>,
     due_at: String,
 ) -> Result<ActionOutcome, AppError> {
-    actions::set_reminder(&app.state::<AppState>().db, ids, &due_at, Timestamp::now())
+    let state = app.state::<AppState>();
+    let outcome = actions::set_reminder(&state.db, ids, &due_at, Timestamp::now())?;
+    state.wake_reminders();
+    Ok(outcome)
 }
 
 #[tauri::command]
 pub async fn remove_reminder(app: AppHandle, ids: Vec<String>) -> Result<ActionOutcome, AppError> {
-    actions::remove_reminder(&app.state::<AppState>().db, ids)
+    let state = app.state::<AppState>();
+    let outcome = actions::remove_reminder(&state.db, ids)?;
+    state.wake_reminders();
+    Ok(outcome)
 }
 
 #[tauri::command]
