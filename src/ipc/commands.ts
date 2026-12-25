@@ -63,6 +63,9 @@ export type CommandTable = {
   unsubscribe: { args: { ids: string[] }; result: ActionOutcome };
   subscribe: { args: { ids: string[] }; result: ActionOutcome };
   set_bookmarked: { args: { ids: string[]; bookmarked: boolean }; result: ActionOutcome };
+  set_reminder: { args: { ids: string[]; dueAt: string }; result: ActionOutcome };
+  remove_reminder: { args: { ids: string[] }; result: ActionOutcome };
+  mark_reminder_seen: { args: { ids: string[] }; result: ActionOutcome };
   set_attention_read: { args: { threadId: string; category: AttentionCategory; read: boolean; eventIds: string[] }; result: ActionOutcome };
   clear_attention: { args: { threadId: string; category: AttentionCategory; eventIds: string[] }; result: ActionOutcome };
   queued_action_count: { args: undefined; result: number };
@@ -366,6 +369,19 @@ export function sendQueuedActions(timeoutMs: number): Promise<SendQueuedResult> 
 
 export function setBookmarked(ids: string[], bookmarked: boolean): Promise<ActionOutcome> {
   return call('set_bookmarked', { ids, bookmarked });
+}
+
+/** `dueAt` is RFC 3339, in the future, and at most 3 months ahead. Rejects with the error message string. */
+export function setReminder(ids: string[], dueAt: string): Promise<ActionOutcome> {
+  return call('set_reminder', { ids, dueAt });
+}
+
+export function removeReminder(ids: string[]): Promise<ActionOutcome> {
+  return call('remove_reminder', { ids });
+}
+
+export function markReminderSeen(ids: string[]): Promise<ActionOutcome> {
+  return call('mark_reminder_seen', { ids });
 }
 
 /** Rejects with the error message string. */

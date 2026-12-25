@@ -1,7 +1,7 @@
 import { ActionList, ActionMenu, CounterLabel } from '@primer/react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import { NavStripButton, type NavStripButtonProps } from './nav-strip-button';
-import { unreadName } from './unread-name';
+import { countName } from './count-name';
 
 /**
  * Opens a menu on Right, for a menu button in a vertical `NavToolbar`.
@@ -33,7 +33,7 @@ export function NavStripMenuButton({ children, ...button }: Pick<NavStripButtonP
 export function NavStripMenuItem({ label, count, selected, onSelect }: { label: string; count: number; selected: boolean; onSelect: () => void }) {
   return (
     // Primer would name the item by its text and counter, "web (3)", so it gets the same name as a sidebar row instead.
-    <ActionList.Item selected={selected} onSelect={onSelect} aria-labelledby={undefined} aria-label={unreadName(label, count)}>
+    <ActionList.Item selected={selected} onSelect={onSelect} aria-labelledby={undefined} aria-label={countName(label, count)}>
       {label}
       {count > 0 ? (
         <ActionList.TrailingVisual>

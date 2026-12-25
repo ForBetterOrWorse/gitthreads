@@ -2,12 +2,8 @@ import { ActionBar, Heading, Stack, StateLabel } from '@primer/react';
 import type { Conversation } from '../../ipc/bindings/Conversation';
 import type { Thread } from '../../ipc/bindings/Thread';
 import type { ThreadAttention } from '../../ipc/bindings/ThreadAttention';
-import { reasonFor } from '../../inbox/github-availability';
-import { itemKey } from '../../inbox/select-items';
 import { runTriageAction } from '../../inbox/run-triage-action';
-import { OpenOnGithubButton } from '../external-button';
-import { ShortcutIconButton } from '../shortcut-icon-button';
-import { actionsFor, SHORTCUT_KEYS, type RowAction } from '../thread-list/row-actions';
+import { ThreadActionButtons } from '../thread-list/row-actions';
 import { CiRunTitle } from './ci-run-view';
 import styles from './conversation-header.module.css';
 
@@ -59,28 +55,6 @@ export function ConversationHeader({ thread, attention = null, conversation, una
   const number = thread.number ?? conversation?.number ?? null;
   const state = conversation ? currentState(thread, conversation) : null;
   const status = conversation ? stateStatus(conversation, state) : null;
-  const key = itemKey(thread, attention?.category);
-  const { main, secondary } = actionsFor(thread, attention);
-
-  function renderAction({ kind, label, icon }: RowAction) {
-    const reason = reasonFor(kind, unavailableReason);
-    return (
-      <ShortcutIconButton
-        key={kind}
-        inActionBar
-        icon={icon}
-        aria-label={label}
-        description={reason ?? undefined}
-        shortcut={SHORTCUT_KEYS[kind]}
-        aria-disabled={reason !== null}
-        onClick={() => {
-          if (reason === null) {
-            runTriageAction(kind, [key]);
-          }
-        }}
-      />
-    );
-  }
 
   return (
     <Stack as="header" justify="center" gap="condensed" padding="normal" className={styles.header}>
@@ -102,9 +76,7 @@ export function ConversationHeader({ thread, attention = null, conversation, una
         </div>
         <Stack direction="horizontal" wrap="wrap" align="center" justify="end" gap="condensed" className={styles.actions}>
           <ActionBar aria-label="Thread actions" size="small" flush>
-            {main.map(renderAction)}
-            <OpenOnGithubButton inActionBar link={{ itemKey: key }} />
-            {secondary.map(renderAction)}
+            <ThreadActionButtons thread={thread} attention={attention} unavailableReason={unavailableReason} onAction={(kind, key) => runTriageAction(kind, [key])} limit={5} inActionBar />
           </ActionBar>
         </Stack>
       </Stack>

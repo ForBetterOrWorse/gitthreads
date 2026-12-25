@@ -35,6 +35,8 @@ pub struct AutoDoneFacts {
     /// An uncleared personal review request or assignment.
     pub has_uncleared_personal_request: bool,
     pub already_done_or_queued: bool,
+    /// The user set a reminder on the thread's row.
+    pub has_reminder: bool,
     /// Label names with GitHub's casing. `None` until a check has read them.
     pub labels: Option<Vec<String>>,
     /// `owner/name`, with GitHub's casing.
@@ -180,9 +182,9 @@ fn has_status(facts: &AutoDoneFacts, state: SubjectState, status: AutoDoneFilter
 }
 
 /// Whether a thread that matches `rule` stays in the inbox anyway, because something on it still
-/// needs the user or it has no activity the rule acts on.
+/// needs the user, the user set a reminder on it, or it has no activity the rule acts on.
 fn is_held_back(rule: &AutoDoneFilterRow, facts: &AutoDoneFacts, trigger: Trigger) -> bool {
-    if facts.has_uncleared_mention || facts.already_done_or_queued {
+    if facts.has_uncleared_mention || facts.already_done_or_queued || facts.has_reminder {
         return true;
     }
     let is_open = facts.subject_state == Some(SubjectState::Open);
@@ -261,10 +263,12 @@ pub struct LiveRow {
 /// own notification is judged while it is Live, so its mention keeps the whole row. Without it, the
 /// newest Live notification of a workflow run is judged as the pull request.
 pub fn live_row(conn: &Connection, thread_id: &str) -> rusqlite::Result<Option<LiveRow>> {
+    // The reminder can be on any notification of the row, also one that is not Live.
+    let has_reminder = threads::row_has_reminder(conn, thread_id)?;
     // Newest first.
     let mut live = Vec::new();
     for id in threads::live_row_ids(conn, thread_id)? {
-        let facts = load_facts(conn, &id)?;
+        let facts = load_facts(conn, &id, has_reminder)?;
         live.push((id, facts));
     }
     if live.is_empty() {
@@ -412,7 +416,11 @@ pub fn count_matching_rows(
     Ok(count)
 }
 
-fn load_facts(conn: &Connection, thread_id: &str) -> rusqlite::Result<AutoDoneFacts> {
+fn load_facts(
+    conn: &Connection,
+    thread_id: &str,
+    has_reminder: bool,
+) -> rusqlite::Result<AutoDoneFacts> {
     conn.query_row(
         "SELECT t.subject_type, t.subject_state, t.is_draft, t.is_author, t.bot_login,
                     t.head_branch_exists, t.updated_at, t.opened_at, t.has_person_reply,
@@ -458,6 +466,7 @@ fn load_facts(conn: &Connection, thread_id: &str) -> rusqlite::Result<AutoDoneFa
                 has_uncleared_mention: row.get(9)?,
                 has_uncleared_personal_request: row.get(10)?,
                 already_done_or_queued: row.get(11)?,
+                has_reminder,
                 labels: row.get::<_, Option<String>>(12)?.map(|text| {
                     serde_json::from_str(&text).expect("thread.labels is written as a JSON array")
                 }),
@@ -513,6 +522,7 @@ mod tests {
             has_uncleared_mention: false,
             has_uncleared_personal_request: false,
             already_done_or_queued: false,
+            has_reminder: false,
             labels: Some(Vec::new()),
             repo_full_name: "o/r".to_string(),
             repo_owner: "o".to_string(),
@@ -966,29 +976,29 @@ mod tests {
         assert!(!should_mark_done(&older, &enabled, Trigger::UserAction));
     }
 
+    /// Stores the user's closed pull request's own notification (`own`) or one of its runs.
+    fn insert_of_pull_request(conn: &Connection, id: &str) {
+        let is_own = id == "own";
+        conn.execute(
+            "INSERT INTO thread (id, repo_full_name, repo_owner, repo_name, repo_private,
+                repo_html_url, subject_type, subject_title, subject_number, ci_pr_number,
+                ci_pr_checked_for, reason, unread_remote, updated_at, activity_at, is_author,
+                subject_state)
+             VALUES (?1, 'o/r', 'o', 'r', 0, 'https://g/o/r', ?2, 'T', ?3, ?4, ?5, 'author',
+                0, ?5, ?5, 1, 'closed')",
+            params![
+                id,
+                if is_own { "PullRequest" } else { "CheckSuite" },
+                is_own.then_some(7),
+                (!is_own).then_some(7),
+                AFTER,
+            ],
+        )
+        .unwrap();
+    }
+
     #[test]
     fn should_queue_every_notification_of_a_row_by_what_the_row_says() {
-        /// The pull request's own notification (`own`) or one of its runs.
-        fn insert(conn: &Connection, id: &str) {
-            let is_own = id == "own";
-            conn.execute(
-                "INSERT INTO thread (id, repo_full_name, repo_owner, repo_name, repo_private,
-                    repo_html_url, subject_type, subject_title, subject_number, ci_pr_number,
-                    ci_pr_checked_for, reason, unread_remote, updated_at, activity_at, is_author,
-                    subject_state)
-                 VALUES (?1, 'o/r', 'o', 'r', 0, 'https://g/o/r', ?2, 'T', ?3, ?4, ?5, 'author',
-                    0, ?5, ?5, 1, 'closed')",
-                params![
-                    id,
-                    if is_own { "PullRequest" } else { "CheckSuite" },
-                    is_own.then_some(7),
-                    (!is_own).then_some(7),
-                    AFTER,
-                ],
-            )
-            .unwrap();
-        }
-
         const ALL: &[&str] = &["own", "r1", "r2"];
         const RUNS: &[&str] = &["r1", "r2"];
         // With the runs newer than the own notification.
@@ -1076,7 +1086,7 @@ mod tests {
         for (name, stored, change, given, rule, expected) in cases {
             let (_dir, conn) = temp_db();
             for id in stored {
-                insert(&conn, id);
+                insert_of_pull_request(&conn, id);
             }
             conn.execute_batch(&change).unwrap();
 
@@ -1092,6 +1102,80 @@ mod tests {
                 .unwrap();
             assert_eq!(ids, expected, "{name}");
             assert_eq!(queued, !expected.is_empty(), "{name}");
+        }
+    }
+
+    #[test]
+    fn should_leave_a_row_with_a_reminder_in_the_inbox() {
+        // (name, stored, the reminder's notification, a Done one, queued without the reminder)
+        type Case<'a> = (
+            &'a str,
+            &'a [&'a str],
+            &'a str,
+            Option<&'a str>,
+            &'a [&'a str],
+        );
+        let cases: [Case; 4] = [
+            ("its own", &["own"], "own", None, &["own"]),
+            (
+                "on the run that is not judged",
+                &["own", "r1"],
+                "r1",
+                None,
+                &["own", "r1"],
+            ),
+            (
+                "on a Done run",
+                &["own", "r1", "r2"],
+                "r1",
+                Some("r1"),
+                &["own", "r2"],
+            ),
+            (
+                "on the Done own notification",
+                &["own", "r1"],
+                "own",
+                Some("own"),
+                &["r1"],
+            ),
+        ];
+        for (name, stored, reminded, done, without) in cases {
+            for trigger in [Trigger::Sync, Trigger::UserAction] {
+                for has_reminder in [true, false] {
+                    let (_dir, conn) = temp_db();
+                    for id in stored {
+                        insert_of_pull_request(&conn, id);
+                    }
+                    if let Some(id) = done {
+                        // A failed run stays Live beside a Done notification.
+                        conn.execute_batch(
+                            "UPDATE thread SET ci_outcome = 'failure'
+                             WHERE subject_type = 'CheckSuite'",
+                        )
+                        .unwrap();
+                        threads::mark_done_local(&conn, &[id.to_string()]).unwrap();
+                    }
+                    let now = AFTER.parse::<Timestamp>().unwrap();
+                    if has_reminder {
+                        threads::set_reminder(&conn, &[reminded.to_string()], now).unwrap();
+                    }
+                    let given = if done == Some("own") { "r1" } else { "own" };
+
+                    apply(&conn, given, &on(YOUR_PR_CLOSED), trigger, now).unwrap();
+
+                    let ids: Vec<String> = conn
+                        .prepare(
+                            "SELECT thread_id FROM action_queue WHERE want_done = 1 ORDER BY 1",
+                        )
+                        .unwrap()
+                        .query_map([], |row| row.get(0))
+                        .unwrap()
+                        .collect::<rusqlite::Result<_>>()
+                        .unwrap();
+                    let expected = if has_reminder { &[][..] } else { without };
+                    assert_eq!(ids, expected, "{name}, {trigger:?}, {has_reminder}");
+                }
+            }
         }
     }
 

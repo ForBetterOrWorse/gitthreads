@@ -7,6 +7,7 @@ import type { SubjectState } from "./SubjectState";
 import type { SubjectType } from "./SubjectType";
 import type { ThreadAttention } from "./ThreadAttention";
 import type { ThreadCheckStatus } from "./ThreadCheckStatus";
+import type { ThreadReminder } from "./ThreadReminder";
 import type { UpdateKind } from "./UpdateKind";
 
 export type Thread = { 
@@ -20,7 +21,8 @@ id: string,
  */
 rowKey: string, 
 /**
- * The notifications the row is made of: each one in the inbox, and each bookmarked Done one.
+ * The notifications the row is made of: each one in the inbox, each bookmarked Done one, and
+ * each with a reminder.
  */
 notificationIds: Array<string>, 
 /**
@@ -80,6 +82,10 @@ activityAt: string,
  * thread is read.
  */
 updates: Array<UpdateKind>, bookmarked: boolean, 
+/**
+ * The reminder that comes first among the row's notifications.
+ */
+reminder: ThreadReminder | null, 
 /**
  * GitHub's `ignored` for the thread, stored from the last subscription response.
  */

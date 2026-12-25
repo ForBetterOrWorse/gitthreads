@@ -8,6 +8,7 @@ import { PRIORITY_SECTION_ID, sectionId, useSidebarExpansionStore, type SidebarE
 import { selectLoadingInbox, useSyncStore } from '../../store/sync-store';
 import { useViewStore, type NavKey } from '../../store/view-store';
 import { ATTENTION_ICONS, OwnerLogo, PRIORITY_ICONS } from '../nav-icons';
+import type { CountNoun } from '../nav-strip/count-name';
 import { navId, OWNER_GROUPS, useSidebarLists } from '../nav-strip/sidebar-lists';
 import { expansionOf, useExpandAncestors, type Expansion } from '../sidebar-tree/expansion';
 import { SidebarItem } from '../sidebar-tree/sidebar-item';
@@ -28,6 +29,7 @@ function ancestorIdsOf(nav: NavKey, shown: SidebarShown): string[] {
     case 'inbox':
       return [];
     case 'bookmarked':
+    case 'reminders':
       return [];
     case 'authored':
       return [PRIORITY_SECTION_ID];
@@ -48,16 +50,17 @@ type NavItemProps = {
   navKey: NavKey;
   label: string;
   count: number;
+  countNoun?: CountNoun;
   current: NavKey;
   icon: ReactNode;
   expansion?: Expansion;
   children?: ReactNode;
 };
 
-function NavItem({ navKey, label, count, current, icon, expansion, children }: NavItemProps) {
+function NavItem({ navKey, label, count, countNoun, current, icon, expansion, children }: NavItemProps) {
   const id = navId(navKey);
   return (
-    <SidebarItem id={id} label={label} count={count} icon={icon} current={navId(current) === id} onSelect={() => useViewStore.getState().openList(navKey)} expansion={expansion}>
+    <SidebarItem id={id} label={label} count={count} countNoun={countNoun} icon={icon} current={navId(current) === id} onSelect={() => useViewStore.getState().openList(navKey)} expansion={expansion}>
       {children}
     </SidebarItem>
   );
@@ -98,6 +101,7 @@ export function NavTree() {
       <TreeView aria-label="Lists">
         <NavItem navKey={{ kind: 'inbox' }} label="Inbox" count={tree.inboxUnread} current={current} icon={<InboxIcon />} />
         {shown.bookmarked ? <NavItem navKey={{ kind: 'bookmarked' }} label="Bookmarked" count={tree.bookmarkedUnread} current={current} icon={PRIORITY_ICONS['bookmarked']} /> : null}
+        {shown.reminders ? <NavItem navKey={{ kind: 'reminders' }} label="Reminders" count={tree.remindersDue} countNoun="due" current={current} icon={PRIORITY_ICONS.reminders} /> : null}
         {hasPriority ? (
           <SidebarSection id={PRIORITY_SECTION_ID} title="Priority">
             {shown.yourPrs ? <NavItem navKey={{ kind: 'authored', subject: 'pr' }} label="Your PRs" count={tree.authored.prs} current={current} icon={PRIORITY_ICONS['your-prs']} /> : null}

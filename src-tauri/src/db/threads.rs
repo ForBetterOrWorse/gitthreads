@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use rusqlite::{
     Connection, OptionalExtension, Row, Transaction, params, params_from_iter, types::Type,
 };
@@ -11,7 +11,7 @@ use crate::db::rows::{self, Member, Part, ROW_KEY_SQL, Standing};
 use crate::db::{action_queue, attention_events, update_events};
 use crate::dto::{
     AuthorAssociation, CiRunOutcome, CloseReason, OwnerType, ParseEnumError, SubjectState,
-    SubjectType, Thread, ThreadCheckStatus,
+    SubjectType, Thread, ThreadCheckStatus, ThreadReminder,
 };
 use crate::github::graphql::{BotAuthor, LinkedPullRequest, PullRequestStatus, ThreadAuthor};
 use crate::github::notification::Notification;
@@ -29,6 +29,9 @@ struct Existing {
     is_done: bool,
     subject_number: Option<i64>,
 }
+
+/// How long a reminder stays after the user has seen it.
+pub(crate) const SEEN_REMINDER_LIFETIME: SignedDuration = SignedDuration::from_hours(7 * 24);
 
 pub(crate) fn is_newer(incoming: &str, stored: &str) -> bool {
     match (incoming.parse::<Timestamp>(), stored.parse::<Timestamp>()) {
@@ -227,15 +230,39 @@ fn done_sql() -> String {
     format!("(t.is_done OR {})", action_queue::hides_as_done())
 }
 
-/// Reads the `Standing` of a query row with the columns `done`, `checked`, `bookmarked`, and
-/// `quiet_run`.
+/// Reads the `Standing` of a query row with the columns `done`, `checked`, `bookmarked`,
+/// `has_reminder`, and `quiet_run`.
 fn standing(row: &Row) -> rusqlite::Result<Standing> {
     Ok(Standing {
         done: row.get("done")?,
         checked: row.get("checked")?,
         bookmarked: row.get("bookmarked")?,
+        has_reminder: row.get("has_reminder")?,
         quiet_run: row.get("quiet_run")?,
     })
+}
+
+/// Reads the reminder of a query row with the columns `reminder_at`, `reminder_is_due`, and
+/// `reminder_seen_at`.
+fn reminder(row: &Row) -> rusqlite::Result<Option<ThreadReminder>> {
+    let Some(due_at) = row.get("reminder_at")? else {
+        return Ok(None);
+    };
+    let seen_at: Option<String> = row.get("reminder_seen_at")?;
+    let leaves_at = seen_at
+        .as_deref()
+        .map(|seen_at| {
+            let seen_at: Timestamp = seen_at.parse().map_err(|error| {
+                rusqlite::Error::FromSqlConversionFailure(0, Type::Text, Box::new(error))
+            })?;
+            Ok::<_, rusqlite::Error>(rfc3339_secs(seen_at + SEEN_REMINDER_LIFETIME))
+        })
+        .transpose()?;
+    Ok(Some(ThreadReminder {
+        due_at,
+        is_due: seen_at.is_none() && row.get("reminder_is_due")?,
+        leaves_at,
+    }))
 }
 
 /// Whether the run of the CI thread row aliased `t` is settled, as SQL: the checks of its pull
@@ -887,7 +914,8 @@ pub fn set_subject_number(conn: &Connection, id: &str, number: i64) -> rusqlite:
 
 /// Every listed row with the action queue applied, without writing the thread rows. A pull request
 /// lists as one row (see `rows`). A queued done counts as Done, so its thread is left out unless it
-/// is bookmarked, which then stays with no attention items (as `mark_done_local` leaves it).
+/// is bookmarked or has a reminder, which then stays with no attention items (as `mark_done_local`
+/// leaves it).
 /// Auto-done's Done stops applying once it is failing, so the thread lists as before until GitHub
 /// takes it. A queued read lists the thread and every item read. A queued subscription change sets
 /// `unsubscribed`. A thread the activity check has not read yet is left out. Newest activity first.
@@ -903,12 +931,14 @@ pub fn list_for_ui_ids(conn: &Connection, ids: &[String]) -> rusqlite::Result<Ve
 
 /// The query for the ids of every stored thread in the rows to list. With `filtered`, those are the
 /// rows of the thread ids in the JSON array `?1`. Without, every row that holds a thread that is
-/// bookmarked, or not Done.
+/// bookmarked, has a reminder, or is not Done.
 fn member_ids_sql(filtered: bool) -> String {
-    // Two disjoint branches rather than one `OR`, so each can use its own index to filter: bookmarked
-    // rows (any done state) use `thread_bookmarked_updated`, and the rest use `thread_done_updated`
-    // without reading Done rows. The filtered scan starts from the ids and looks each up by primary
-    // key, because the planner would otherwise walk every not-Done row through `thread_done_updated`.
+    // Separate branches rather than one `OR`, so each can use its own index to filter: bookmarked
+    // rows (any done state) use `thread_bookmarked_updated`, rows with a reminder (any done state)
+    // use `thread_reminder`, and the rest use `thread_done_updated` without reading Done rows.
+    // `UNION` drops the rows that two branches find. The filtered scan starts from the ids and looks
+    // each up by primary key, because the planner would otherwise walk every not-Done row through
+    // `thread_done_updated`.
     let keys = if filtered {
         format!(
             "SELECT DISTINCT {ROW_KEY_SQL} AS row_key
@@ -920,6 +950,10 @@ fn member_ids_sql(filtered: bool) -> String {
             "SELECT {ROW_KEY_SQL} AS row_key
              FROM thread t
              WHERE t.bookmarked = 1 AND {THREAD_CHECKED_SQL}
+             UNION
+             SELECT {ROW_KEY_SQL}
+             FROM thread t
+             WHERE t.reminder_at IS NOT NULL AND {THREAD_CHECKED_SQL}
              UNION
              SELECT {ROW_KEY_SQL}
              FROM thread t
@@ -967,7 +1001,9 @@ fn list_threads(conn: &Connection, ids: Option<&[String]>) -> rusqlite::Result<V
                 t.ci_from_viewer_pr,
                 CASE WHEN t.subject_type = 'CheckSuite' THEN t.subject_title END,
                 {ROW_KEY_SQL}, {THREAD_CHECKED_SQL} AS checked, t.subject_type = 'CheckSuite',
-                {QUIET_RUN_SQL} AS quiet_run, {settled}, COALESCE(t.unread_since, t.last_read_at)
+                {QUIET_RUN_SQL} AS quiet_run, {settled}, COALESCE(t.unread_since, t.last_read_at),
+                t.reminder_at IS NOT NULL AS has_reminder, t.reminder_at, t.reminder_is_due,
+                t.reminder_seen_at
          FROM json_each(?1) j
          CROSS JOIN thread t ON t.id = j.value
          LEFT JOIN action_queue q ON q.thread_id = t.id",
@@ -1027,6 +1063,7 @@ fn list_threads(conn: &Connection, ids: Option<&[String]>) -> rusqlite::Result<V
                 activity_at: row.get::<_, Option<String>>(25)?.unwrap_or_default(),
                 updates: Vec::new(),
                 bookmarked: standing.bookmarked,
+                reminder: reminder(row)?,
                 unsubscribed: row.get(20)?,
                 is_done: standing.done,
                 new_since: row.get(15)?,
@@ -1181,6 +1218,74 @@ pub fn set_bookmarked(conn: &Connection, ids: &[String], bookmarked: bool) -> ru
     tx.commit()
 }
 
+/// Sets when to be reminded of the threads. A reminder that was due or seen is upcoming again.
+pub fn set_reminder(conn: &Connection, ids: &[String], due_at: Timestamp) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE thread SET reminder_at = ?2, reminder_is_due = 0, reminder_seen_at = NULL
+         WHERE id IN (SELECT value FROM json_each(?1))",
+        params![attention_events::ids_json(ids), rfc3339_secs(due_at)],
+    )?;
+    Ok(())
+}
+
+pub fn remove_reminder(conn: &Connection, ids: &[String]) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE thread SET reminder_at = NULL, reminder_is_due = 0, reminder_seen_at = NULL
+         WHERE id IN (SELECT value FROM json_each(?1))",
+        params![attention_events::ids_json(ids)],
+    )?;
+    Ok(())
+}
+
+/// Records that the user saw the due reminders of the threads. One already seen keeps its time.
+pub fn mark_reminders_seen(
+    conn: &Connection,
+    ids: &[String],
+    seen_at: Timestamp,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE thread SET reminder_seen_at = ?2
+         WHERE id IN (SELECT value FROM json_each(?1))
+           AND reminder_is_due = 1 AND reminder_seen_at IS NULL",
+        params![attention_events::ids_json(ids), rfc3339_secs(seen_at)],
+    )?;
+    Ok(())
+}
+
+/// Makes each upcoming reminder whose time has come due, and returns the ids of those threads.
+pub fn mark_reminders_due(conn: &Connection, now: Timestamp) -> rusqlite::Result<Vec<String>> {
+    conn.prepare(
+        "UPDATE thread SET reminder_is_due = 1
+         WHERE reminder_at IS NOT NULL AND reminder_at <= ?1 AND reminder_is_due = 0
+         RETURNING id",
+    )?
+    .query_map(params![rfc3339_secs(now)], |row| row.get(0))?
+    .collect()
+}
+
+/// When the next upcoming reminder comes due. Due and seen ones are left out: their time has passed.
+pub fn next_reminder_due(conn: &Connection) -> rusqlite::Result<Option<Timestamp>> {
+    let text: Option<String> = conn.query_row(
+        "SELECT MIN(reminder_at) FROM thread
+         WHERE reminder_at IS NOT NULL AND reminder_is_due = 0",
+        [],
+        |row| row.get(0),
+    )?;
+    Ok(text.map(|text| {
+        text.parse()
+            .expect("reminder times are written through `set_reminder`")
+    }))
+}
+
+/// Removes each seen reminder whose time to leave has come, and returns how many.
+pub fn remove_expired_reminders(conn: &Connection, now: Timestamp) -> rusqlite::Result<usize> {
+    conn.execute(
+        "UPDATE thread SET reminder_at = NULL, reminder_is_due = 0, reminder_seen_at = NULL
+         WHERE reminder_at IS NOT NULL AND reminder_seen_at <= ?1",
+        params![rfc3339_secs(now - SEEN_REMINDER_LIFETIME)],
+    )
+}
+
 /// Stores `ignored` from GitHub's subscription response.
 pub fn set_unsubscribed(
     conn: &Connection,
@@ -1204,9 +1309,9 @@ pub fn mark_done_local(conn: &Connection, ids: &[String]) -> rusqlite::Result<()
     tx.commit()
 }
 
-/// Hides every thread and clears its attention events. An unbookmarked thread also drops its cached
-/// conversation, which nothing shows and a fetch rebuilds. No check reads a Done row, so an empty
-/// `activity_at` takes `updated_at`.
+/// Hides every thread and clears its attention events. A thread with no bookmark and no reminder
+/// also drops its cached conversation, which nothing shows and a fetch rebuilds. No check reads a
+/// Done row, so an empty `activity_at` takes `updated_at`.
 pub fn mark_done_on_github_in_tx(tx: &Transaction, ids: &[String]) -> rusqlite::Result<()> {
     let mut hide = tx.prepare(
         "UPDATE thread SET is_done = 1, activity_at = COALESCE(activity_at, updated_at)
@@ -1214,7 +1319,8 @@ pub fn mark_done_on_github_in_tx(tx: &Transaction, ids: &[String]) -> rusqlite::
     )?;
     let mut drop_conversation = tx.prepare(
         "DELETE FROM conversation WHERE thread_id = ?1
-           AND EXISTS (SELECT 1 FROM thread WHERE id = ?1 AND bookmarked = 0)",
+           AND EXISTS (SELECT 1 FROM thread
+                       WHERE id = ?1 AND bookmarked = 0 AND reminder_at IS NULL)",
     )?;
     for id in ids {
         attention_events::clear(tx, id, None)?;
@@ -1224,15 +1330,16 @@ pub fn mark_done_on_github_in_tx(tx: &Transaction, ids: &[String]) -> rusqlite::
     Ok(())
 }
 
-/// GitHub no longer lists these threads. An unbookmarked thread is deleted, and a bookmarked one is
-/// hidden with its attention events cleared. No check reads a Done row, so an empty `activity_at`
-/// takes `updated_at`.
+/// GitHub no longer lists these threads. A thread that is bookmarked or has a reminder is hidden
+/// with its attention events cleared, and every other one is deleted. No check reads a Done row, so
+/// an empty `activity_at` takes `updated_at`.
 pub fn drop_unlisted_in_tx(tx: &Transaction, ids: &[String]) -> rusqlite::Result<()> {
     let mut keep = tx.prepare(
         "UPDATE thread SET is_done = 1, activity_at = COALESCE(activity_at, updated_at)
-         WHERE id = ?1 AND bookmarked = 1",
+         WHERE id = ?1 AND (bookmarked = 1 OR reminder_at IS NOT NULL)",
     )?;
-    let mut delete = tx.prepare("DELETE FROM thread WHERE id = ?1 AND bookmarked = 0")?;
+    let mut delete =
+        tx.prepare("DELETE FROM thread WHERE id = ?1 AND bookmarked = 0 AND reminder_at IS NULL")?;
     for id in ids {
         attention_events::clear(tx, id, None)?;
         keep.execute(params![id])?;
@@ -1322,6 +1429,7 @@ pub fn alert_rows(conn: &Connection) -> rusqlite::Result<Vec<AlertRow>> {
                 {THREAD_UNREAD_SQL}, t.bookmarked, t.is_author, t.subject_type,
                 t.subject_state, t.repo_full_name, t.repo_owner, t.owner_type,
                 t.ci_from_viewer_pr, {ROW_KEY_SQL}, {done} AS done,
+                t.reminder_at IS NOT NULL AS has_reminder,
                 {THREAD_CHECKED_SQL} AS checked, {QUIET_RUN_SQL} AS quiet_run,
                 q.want_done IS NULL AND (t.subject_type <> 'CheckSuite'
                     OR t.ci_pr_checked_for IS t.updated_at) AS alertable
@@ -1383,7 +1491,7 @@ pub fn live_row_ids(conn: &Connection, thread_id: &str) -> rusqlite::Result<Vec<
     let done = done_sql();
     let mut stmt = conn.prepare(&format!(
         "SELECT t.id, {done} AS done, {THREAD_CHECKED_SQL} AS checked, t.bookmarked,
-                {QUIET_RUN_SQL} AS quiet_run
+                t.reminder_at IS NOT NULL AS has_reminder, {QUIET_RUN_SQL} AS quiet_run
          FROM ({members}) m
          CROSS JOIN thread t ON t.id = m.id
          LEFT JOIN action_queue q ON q.thread_id = t.id
@@ -1404,6 +1512,20 @@ pub fn live_row_ids(conn: &Connection, thread_id: &str) -> rusqlite::Result<Vec<
         .filter(|(_, part)| *part == Part::Live)
         .map(|(id, _)| id)
         .collect())
+}
+
+/// Whether any stored notification of the row `thread_id` belongs to has a reminder, Done ones
+/// included.
+pub fn row_has_reminder(conn: &Connection, thread_id: &str) -> rusqlite::Result<bool> {
+    conn.query_row(
+        &format!(
+            "SELECT EXISTS (SELECT 1 FROM ({members}) m CROSS JOIN thread t ON t.id = m.id
+                            WHERE t.reminder_at IS NOT NULL)",
+            members = member_ids_sql(true),
+        ),
+        params![attention_events::ids_json(&[thread_id.to_owned()])],
+        |row| row.get(0),
+    )
 }
 
 /// A notification of a pull request that is in the inbox: the pull request's own, or a CI
@@ -1436,7 +1558,8 @@ pub fn live_pull_request_notifications(
         "SELECT t.id, {ROW_KEY_SQL}, t.repo_owner, t.repo_name, {SHOWN_NUMBER_SQL},
                 t.subject_state IS 'open', {actionable}, {done} AS done,
                 {THREAD_CHECKED_SQL} AS checked, t.bookmarked, {QUIET_RUN_SQL} AS quiet_run,
-                t.is_author, t.subject_state IS 'merged' AS merged, t.head_branch_exists
+                t.is_author, t.subject_state IS 'merged' AS merged, t.head_branch_exists,
+                t.reminder_at IS NOT NULL AS has_reminder
          FROM ({members}) m
          CROSS JOIN thread t ON t.id = m.id
          LEFT JOIN action_queue q ON q.thread_id = t.id
@@ -1713,6 +1836,112 @@ mod tests {
         assert_eq!((threads, conversations), (1, 0));
         assert!(column::<bool>(&conn, "1", "is_done"));
         assert!(list_for_ui(&conn).unwrap().is_empty());
+    }
+
+    #[test]
+    fn should_keep_a_thread_with_a_reminder_as_done_until_the_reminder_is_removed() {
+        let (_dir, mut conn) = temp_db();
+        for (id, number) in [("1", 41), ("2", 42)] {
+            upsert(
+                &mut conn,
+                &notification(id, "2026-11-16T06:00:00Z", true),
+                Some(number),
+            );
+            crate::db::conversations::put(&conn, id, "2026-11-16T06:00:00Z", 1, "{}", 0).unwrap();
+        }
+        set_reminder(&conn, &ids(&["1", "2"]), Timestamp::UNIX_EPOCH).unwrap();
+        let listed = |conn: &Connection| -> Vec<(String, bool)> {
+            list_for_ui(conn)
+                .unwrap()
+                .into_iter()
+                .map(|thread| (thread.id, thread.is_done))
+                .collect()
+        };
+        let drop_unlisted = |conn: &Connection, dropped: &[&str]| {
+            let tx = conn.unchecked_transaction().unwrap();
+            drop_unlisted_in_tx(&tx, &ids(dropped)).unwrap();
+            tx.commit().unwrap();
+        };
+        let both_done = [("1".to_owned(), true), ("2".to_owned(), true)];
+
+        // One is marked Done first, and GitHub drops the other while it is in the inbox.
+        mark_done_local(&conn, &ids(&["1"])).unwrap();
+        drop_unlisted(&conn, &["2"]);
+        assert_eq!(listed(&conn), both_done);
+        drop_unlisted(&conn, &["1"]);
+        assert_eq!(listed(&conn), both_done);
+        let conversations: i64 = conn
+            .query_row("SELECT COUNT(*) FROM conversation", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(conversations, 2);
+
+        remove_reminder(&conn, &ids(&["1"])).unwrap();
+        assert_eq!(listed(&conn), [("2".to_owned(), true)]);
+        drop_unlisted(&conn, &["1"]);
+        assert_eq!(done_state(&conn, "1").unwrap(), None);
+    }
+
+    #[test]
+    fn should_move_a_reminder_from_upcoming_to_due_to_seen_to_gone_on_time() {
+        let (_dir, mut conn) = temp_db();
+        upsert(
+            &mut conn,
+            &notification("1", "2026-11-16T06:00:00Z", true),
+            Some(42),
+        );
+        let one = ids(&["1"]);
+        let time = |text: &str| text.parse::<Timestamp>().unwrap();
+        let reminder = |conn: &Connection| list_for_ui(conn).unwrap()[0].reminder.clone();
+        let state = |is_due: bool, leaves_at: Option<&str>| {
+            Some(ThreadReminder {
+                due_at: "2026-11-17T09:00:00Z".to_owned(),
+                is_due,
+                leaves_at: leaves_at.map(str::to_owned),
+            })
+        };
+        let upcoming = state(false, None);
+        let seen = state(false, Some("2026-11-25T10:00:00Z"));
+        set_reminder(&conn, &one, time("2026-11-17T09:00:00Z")).unwrap();
+
+        mark_reminders_seen(&conn, &one, time("2026-11-17T08:00:00Z")).unwrap();
+        assert_eq!(reminder(&conn), upcoming, "seen before due");
+        let due = mark_reminders_due(&conn, time("2026-11-17T08:59:59Z")).unwrap();
+        assert!(due.is_empty(), "just before the time: {due:?}");
+        assert_eq!(reminder(&conn), upcoming);
+        let due = mark_reminders_due(&conn, time("2026-11-17T09:00:00Z")).unwrap();
+        assert_eq!(due, one, "at the time");
+        assert_eq!(reminder(&conn), state(true, None));
+        let due = mark_reminders_due(&conn, time("2026-11-17T09:00:01Z")).unwrap();
+        assert!(due.is_empty(), "already due: {due:?}");
+        assert_eq!(
+            remove_expired_reminders(&conn, time("2027-01-01T00:00:00Z")).unwrap(),
+            0,
+            "a due reminder stays until seen"
+        );
+
+        mark_reminders_seen(&conn, &one, time("2026-11-18T10:00:00Z")).unwrap();
+        assert_eq!(reminder(&conn), seen);
+        mark_reminders_seen(&conn, &one, time("2026-11-20T10:00:00Z")).unwrap();
+        assert_eq!(reminder(&conn), seen, "seen again");
+
+        let removed = remove_expired_reminders(&conn, time("2026-11-25T09:59:59Z")).unwrap();
+        assert_eq!((removed, reminder(&conn)), (0, seen), "just before 7 days");
+        for now in ["2026-11-25T10:00:00Z", "2026-11-25T10:00:01Z"] {
+            conn.execute(
+                "UPDATE thread SET reminder_at = '2026-11-17T09:00:00Z', reminder_is_due = 1,
+                    reminder_seen_at = '2026-11-18T10:00:00Z'",
+                [],
+            )
+            .unwrap();
+            let removed = remove_expired_reminders(&conn, time(now)).unwrap();
+            assert_eq!((removed, reminder(&conn)), (1, None), "{now}");
+        }
+
+        set_reminder(&conn, &one, time("2026-11-17T09:00:00Z")).unwrap();
+        mark_reminders_due(&conn, time("2026-11-18T00:00:00Z")).unwrap();
+        mark_reminders_seen(&conn, &one, time("2026-11-18T10:00:00Z")).unwrap();
+        set_reminder(&conn, &one, time("2026-11-17T09:00:00Z")).unwrap();
+        assert_eq!(reminder(&conn), upcoming, "a new time on a seen one");
     }
 
     #[test]
@@ -2339,6 +2568,10 @@ mod tests {
             Some(42),
         );
         set_bookmarked(&conn, &ids(&["1"]), true).unwrap();
+        let time = |text: &str| text.parse::<Timestamp>().unwrap();
+        set_reminder(&conn, &ids(&["1"]), time("2026-11-16T06:10:00Z")).unwrap();
+        mark_reminders_due(&conn, time("2026-11-16T06:20:00Z")).unwrap();
+        mark_reminders_seen(&conn, &ids(&["1"]), time("2026-11-16T06:30:00Z")).unwrap();
         conn.execute(
             "UPDATE thread SET latest_comment_body = 'hi @me', checked_for = '2026-11-16T06:00:00Z',
                 is_author = 1, subject_state = 'merged', close_reason = 'completed'",
@@ -2352,6 +2585,15 @@ mod tests {
         );
         assert!(column::<bool>(&conn, "1", "bookmarked"));
         assert!(column::<Option<String>>(&conn, "1", "bookmarked_at").is_some());
+        assert_eq!(
+            column::<String>(&conn, "1", "reminder_at"),
+            "2026-11-16T06:10:00Z"
+        );
+        assert!(column::<bool>(&conn, "1", "reminder_is_due"));
+        assert_eq!(
+            column::<String>(&conn, "1", "reminder_seen_at"),
+            "2026-11-16T06:30:00Z"
+        );
         assert_eq!(column::<i64>(&conn, "1", "subject_number"), 42);
         assert_eq!(
             column::<Option<String>>(&conn, "1", "latest_comment_body").as_deref(),

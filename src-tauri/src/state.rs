@@ -9,19 +9,23 @@ use tauri::{AppHandle, Emitter};
 use crate::actions::{
     ActionQueue, QueueHandle, QueueShared, RecentlyDone, SystemClock, TauriActionEvents,
 };
+use crate::alerts;
 use crate::auth::credentials::CredentialStore;
 use crate::auth::device_flow::Cancel;
 use crate::auth::refresh::Auth;
 use crate::auth::session::SessionContext;
 use crate::config::Config;
-use crate::dto::{LaunchState, NewsChanged, NewsCheck, Session, SyncStatus};
+use crate::dto::{
+    InboxChangeSource, InboxChanged, LaunchState, NewsChanged, NewsCheck, Session, SyncStatus,
+};
 use crate::github::GitHubClient;
 use crate::github_status::check::{GITHUB_STATUS_CHANGED_EVENT, GithubStatusHandle, GoodCheck};
 use crate::github_status::fetch::StatusClient;
 use crate::news::check::{NEWS_CHANGED_EVENT, NewsHandle};
 use crate::news::fetch::{FeedClient, Feeds};
+use crate::reminders::ReminderHandle;
 use crate::sync::poller::{
-    SyncCommand, SyncHandle, SyncShared, SyncStart, TauriEvents, TokioSleeper,
+    INBOX_CHANGED_EVENT, SyncCommand, SyncHandle, SyncShared, SyncStart, TauriEvents, TokioSleeper,
 };
 
 pub type ClosableDb = Mutex<Option<Connection>>;
@@ -59,6 +63,8 @@ pub struct AppState {
     pub news: Mutex<Option<NewsHandle>>,
     /// The last news check, cleared when the loop stops.
     pub news_check: Arc<Mutex<Option<NewsCheck>>>,
+    /// The reminder loop. It runs exactly while the poller runs.
+    pub reminders: Mutex<Option<ReminderHandle>>,
     /// The status page client, built once. It sends no credentials.
     pub github_status_client: StatusClient,
     /// The status loop. It runs exactly while the poller runs.
@@ -72,7 +78,8 @@ pub struct AppState {
     /// and the poller skips check statuses without it.
     pub window_visible: tokio::sync::watch::Sender<bool>,
     /// Whether the screen is locked, as the system or a focused window reports it. The sync,
-    /// status, news, and update loops start no scheduled fetch while it is.
+    /// status, news, and update loops start no scheduled fetch while it is, and no reminder comes
+    /// due.
     pub screen_locked: tokio::sync::watch::Sender<bool>,
     pub recently_done: Arc<RecentlyDone>,
     pub sync_status: Arc<Mutex<SyncStatus>>,
@@ -153,6 +160,23 @@ impl AppState {
             previous.stop();
         }
         let emitter = app.clone();
+        let notifier = app.clone();
+        let reminders = ReminderHandle::start(
+            Arc::clone(&self.db),
+            self.screen_locked.subscribe(),
+            SystemClock,
+            TokioSleeper,
+            move || {
+                // The UI holds other pending updates back for a `Sync` change only.
+                let changed = InboxChanged::from_sync(InboxChangeSource::Sync);
+                let _ = emitter.emit(INBOX_CHANGED_EVENT, changed);
+            },
+            move |planned| alerts::show(&notifier, planned),
+        );
+        if let Some(previous) = lock(&self.reminders).replace(reminders) {
+            previous.stop();
+        }
+        let emitter = app.clone();
         let github_status = GithubStatusHandle::start(
             self.github_status_client.clone(),
             Arc::clone(&self.github_status_check),
@@ -181,6 +205,9 @@ impl AppState {
             handle.stop();
         }
         *lock(&self.news_check) = None;
+        if let Some(handle) = lock(&self.reminders).take() {
+            handle.stop();
+        }
         if let Some(handle) = lock(&self.github_status).take() {
             handle.stop();
         }
@@ -191,6 +218,13 @@ impl AppState {
     pub fn notify_action_queue(&self) {
         if let Some(queue) = lock(&self.action_queue).as_ref() {
             queue.notify();
+        }
+    }
+
+    /// Wakes the reminder loop after a reminder changes. Signed out, there is none.
+    pub fn wake_reminders(&self) {
+        if let Some(handle) = lock(&self.reminders).as_ref() {
+            handle.wake();
         }
     }
 

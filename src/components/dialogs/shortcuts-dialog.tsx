@@ -39,11 +39,12 @@ const THREAD_ACTIONS: Shortcut[] = [
   { keys: ['e'], action: 'Mark as done' },
   { keys: ['r'], action: 'Mark as read' },
   { keys: ['Shift+R'], action: 'Mark as unread' },
+  { keys: ['o'], action: 'Open on GitHub' },
+  { keys: ['h'], action: 'Set or change reminder' },
   { keys: ['b'], action: 'Bookmark' },
   { keys: ['Shift+B'], action: 'Remove bookmark' },
   { keys: ['m'], action: 'Unsubscribe' },
   { keys: ['Shift+M'], action: 'Subscribe' },
-  { keys: ['o'], action: 'Open on GitHub' },
   { keys: ['Mod+Shift+C'], action: 'Copy link' },
   { keys: ['x'], action: either('Select', 'deselect the focused thread') },
 ];

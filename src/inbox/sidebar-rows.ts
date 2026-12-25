@@ -12,6 +12,8 @@ export const OWNER_GROUP_KEYS: readonly OwnerGroupKey[] = ['viewer', 'organizati
 /** The rows the sidebar draws. Counts stay in the unfiltered `NavTree`, so turning a row off never changes a number. */
 export type SidebarShown = {
   bookmarked: boolean;
+  /** Shown while any thread has a reminder. Settings has no switch for it. */
+  reminders: boolean;
   yourPrs: boolean;
   yourIssues: boolean;
   needAttention: boolean;
@@ -36,6 +38,7 @@ export function sidebarShown(tree: NavTree, rows: SidebarRows): SidebarShown {
   const needAttention = isOn(rows, 'group', 'need-attention');
   return {
     bookmarked: isOn(rows, 'group', 'bookmarked'),
+    reminders: tree.hasReminders,
     yourPrs: isOn(rows, 'group', 'your-prs'),
     yourIssues: isOn(rows, 'group', 'your-issues'),
     needAttention,
@@ -55,6 +58,8 @@ export function isNavShown(nav: NavKey, tree: NavTree, rows: SidebarRows): boole
       return true;
     case 'bookmarked':
       return isOn(rows, 'group', 'bookmarked');
+    case 'reminders':
+      return tree.hasReminders;
     case 'authored':
       return isOn(rows, 'group', nav.subject === 'pr' ? 'your-prs' : 'your-issues');
     case 'attention':

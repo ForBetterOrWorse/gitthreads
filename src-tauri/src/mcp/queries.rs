@@ -51,6 +51,7 @@ pub enum View {
     Inbox,
     Attention,
     Bookmarked,
+    Reminders,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -237,6 +238,7 @@ fn matches(thread: &Thread, input: &ListThreadsInput) -> bool {
         View::Inbox => !thread.is_done,
         View::Attention => !thread.is_done && !thread.attention.is_empty(),
         View::Bookmarked => thread.bookmarked,
+        View::Reminders => thread.reminder.is_some(),
     };
     in_view
         && input.category.is_none_or(|category| {
@@ -311,8 +313,8 @@ pub fn list_threads(
 }
 
 /// The inbox row that the notification `thread_id` belongs to. A row the app doesn't show, neither
-/// in the inbox nor bookmarked, counts as not found. The conversation and latest comment are those
-/// stored under the row's id.
+/// in the inbox nor bookmarked nor with a reminder, counts as not found. The conversation and latest
+/// comment are those stored under the row's id.
 pub fn get_thread(conn: &Connection, thread_id: &str) -> Result<ThreadDetail, McpQueryError> {
     let ctx = context(conn)?;
     let thread = threads::list_for_ui_ids(conn, &[thread_id.to_owned()])?
@@ -649,6 +651,28 @@ mod tests {
             },
         );
         assert_eq!(ids(&bookmarked), ["f", "e"]);
+    }
+
+    #[test]
+    fn should_list_threads_with_a_reminder_done_or_not_with_its_time() {
+        let (_dir, conn) = seeded();
+        let due_at = "2026-11-18T09:00:00Z";
+        let reminded = ["a".to_owned(), "g".to_owned()];
+        threads::set_reminder(&conn, &reminded, due_at.parse().unwrap()).unwrap();
+
+        let reminders = list(
+            &conn,
+            ListThreadsInput {
+                view: Some(View::Reminders),
+                ..Default::default()
+            },
+        );
+
+        assert_eq!(ids(&reminders), ["a", "g"]);
+        let value = serde_json::to_value(&reminders).unwrap();
+        for thread in value["threads"].as_array().unwrap() {
+            assert_eq!(thread["reminder"]["dueAt"], due_at);
+        }
     }
 
     #[test]

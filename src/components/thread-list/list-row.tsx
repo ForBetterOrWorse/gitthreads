@@ -15,11 +15,16 @@ type ListRowProps = {
   label: string;
   /** Used for the checkbox name, "Select {title}". */
   title: string;
+  /** Draws the blue dot, the bold title, and the tint. */
   unread: boolean;
+  /** A due reminder: the same bold title and tint, with an orange dot. */
+  due?: boolean;
   /** ISO time shown in the time cell. */
   time: string;
   /** What changed since the user last read it, shown under the time. The accessible name in `label` lists it in full. */
   update?: string | null;
+  /** Ends a tall row's third line. Like the time, it gives way to the row's actions. */
+  corner?: ReactNode;
   open: boolean;
   /** The one row (and its controls) in the tab order. */
   tabbable: boolean;
@@ -56,8 +61,10 @@ export function ListRow({
   label,
   title,
   unread,
+  due = false,
   time,
   update = null,
+  corner,
   layout,
   tall = false,
   open,
@@ -115,6 +122,7 @@ export function ListRow({
     <div
       {...interactive}
       data-unread={unread}
+      data-due={due}
       data-layout={layout}
       data-tall={tall}
       data-selected={selected}
@@ -139,6 +147,7 @@ export function ListRow({
           </span>
           {update ? <span className={styles.update}>{update}</span> : null}
         </div>
+        {corner ? <div className={styles.corner}>{corner}</div> : null}
         <div className={styles.actions}>{actions}</div>
       </div>
     </div>

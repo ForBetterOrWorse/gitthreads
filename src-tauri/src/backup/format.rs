@@ -152,6 +152,10 @@ pub struct BackupThread {
     pub last_read_at: Option<String>,
     pub bookmarked: bool,
     pub bookmarked_at: Option<String>,
+    /// Missing in a backup made before the app had reminders, as is `reminder_seen_at`.
+    pub reminder_at: Option<String>,
+    /// Kept so that an import doesn't alert again for a reminder the user has seen.
+    pub reminder_seen_at: Option<String>,
     pub is_done: bool,
     pub subject_html_url: Option<String>,
     pub unread_since: Option<String>,

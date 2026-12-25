@@ -1,0 +1,11 @@
+@media (prefers-reduced-motion: no-preference) {
+  .custom {
+    animation: reveal var(--motion-duration-short) var(--motion-easing-enter);
+  }
+}
+
+@keyframes reveal {
+  from {
+    opacity: 0;
+  }
+}

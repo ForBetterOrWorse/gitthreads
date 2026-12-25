@@ -97,7 +97,8 @@ fn read_threads(conn: &Connection) -> rusqlite::Result<Vec<BackupThread>> {
                 subject_type, subject_title, subject_url, subject_number, reason,
                 unread_remote, local_unread, updated_at, last_read_at, bookmarked, bookmarked_at,
                 is_done, subject_html_url, unread_since, repo_owner_avatar_url, owner_type,
-                is_author, subject_state, close_reason, is_draft, unsubscribed
+                is_author, subject_state, close_reason, is_draft, unsubscribed, reminder_at,
+                reminder_seen_at
          FROM thread ORDER BY id",
     )?;
     stmt.query_map([], |row| {
@@ -129,6 +130,8 @@ fn read_threads(conn: &Connection) -> rusqlite::Result<Vec<BackupThread>> {
             close_reason: optional_enum(row, 24, CloseReason::from_db)?,
             is_draft: row.get(25)?,
             unsubscribed: row.get(26)?,
+            reminder_at: row.get(27)?,
+            reminder_seen_at: row.get(28)?,
         })
     })?
     .collect()
@@ -196,6 +199,7 @@ mod tests {
         "latest_comment_body",
         "opened_at",
         "opened_by_bot",
+        "reminder_is_due",
         "revive_pending",
     ];
 

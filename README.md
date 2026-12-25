@@ -91,7 +91,7 @@ GitThreads supports two sign-in methods:
 ## Privacy and security
 
 - GitThreads talks only to GitHub. It has no server of its own and sends no analytics.
-- GitThreads stores your notifications, bookmarks, and read state on your computer.
+- GitThreads stores your notifications, bookmarks, reminders, and read state on your computer.
 - GitThreads keeps your GitHub credential in your operating system's secure storage and sends it only to GitHub.
 - GitThreads keeps a diagnostic log on your computer to help fix bugs. It records app events and errors, never your notifications, repositories, or account. It leaves your computer only if you copy it into a bug report. See [what GitThreads records](docs/diagnostic-log.md).
 

@@ -11,6 +11,7 @@ import { InboxGroupSettings, type GroupWording, type SwitchWrite } from './inbox
 
 const WORDING: GroupWording = {
   attentionCaption: 'Turning this off stops alerts for every group below.',
+  remindersCaption: "Other alert switches don't affect reminder alerts.",
   ownerGroups: {
     viewer: { name: 'All your repositories', caption: 'Turning this off stops alerts for every repository below.' },
     organizations: { name: 'All organizations', caption: 'Turning this off stops alerts for every organization below.' },

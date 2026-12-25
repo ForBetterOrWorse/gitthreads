@@ -15,7 +15,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use jiff::Timestamp;
+use jiff::tz::TimeZone;
+use jiff::{Timestamp, ToSpan};
 use reqwest::Method;
 use rusqlite::Connection;
 use secrecy::SecretString;
@@ -252,6 +253,51 @@ pub fn set_bookmarked(
     local_write(db, ids, |conn, ids| {
         threads::set_bookmarked(conn, ids, bookmarked)
     })
+}
+
+/// Sets or changes when to be reminded of the threads. `due_at` comes from the webview, so it is
+/// checked against `now` before anything is written. No request is sent.
+pub fn set_reminder(
+    db: &ClosableDb,
+    ids: Vec<String>,
+    due_at: &str,
+    now: Timestamp,
+) -> Result<ActionOutcome, AppError> {
+    let due_at = reminder_time(due_at, now)?;
+    local_write(db, ids, |conn, ids| {
+        threads::set_reminder(conn, ids, due_at)
+    })
+}
+
+/// Removes the reminder. No request is sent.
+pub fn remove_reminder(db: &ClosableDb, ids: Vec<String>) -> Result<ActionOutcome, AppError> {
+    local_write(db, ids, threads::remove_reminder)
+}
+
+/// Records that the user saw the due reminders of the threads. No request is sent.
+pub fn mark_reminder_seen(
+    db: &ClosableDb,
+    ids: Vec<String>,
+    now: Timestamp,
+) -> Result<ActionOutcome, AppError> {
+    local_write(db, ids, |conn, ids| {
+        threads::mark_reminders_seen(conn, ids, now)
+    })
+}
+
+/// The reminder time `text` names: RFC 3339, after `now`, and at most 3 calendar months after it in
+/// UTC.
+fn reminder_time(text: &str, now: Timestamp) -> Result<Timestamp, AppError> {
+    let due_at: Timestamp = text.parse().map_err(|_| AppError::InvalidReminderTime)?;
+    let limit = now
+        .to_zoned_datetime(TimeZone::UTC)
+        .checked_add(3.months())
+        .expect("3 months after the current time is in range")
+        .timestamp();
+    if due_at <= now || due_at > limit {
+        return Err(AppError::InvalidReminderTime);
+    }
+    Ok(due_at)
 }
 
 fn local_write(
@@ -2477,6 +2523,84 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn should_set_change_and_remove_a_reminder_without_any_request() {
+        let h = Harness::new(&["t1"]).await;
+        let db = &h.shared.db;
+        let now = time("2026-11-16T07:00:00Z");
+        let due_at = |outcome: ActionOutcome| {
+            outcome.threads[0]
+                .reminder
+                .as_ref()
+                .map(|reminder| reminder.due_at.clone())
+        };
+
+        let set = set_reminder(db, owned(&["t1"]), "2026-11-17T09:00:00.250Z", now).unwrap();
+        assert_eq!(due_at(set).as_deref(), Some("2026-11-17T09:00:00Z"));
+        let changed = set_reminder(db, owned(&["t1"]), "2026-11-18T09:00:00Z", now).unwrap();
+        assert_eq!(due_at(changed).as_deref(), Some("2026-11-18T09:00:00Z"));
+        let refused = set_reminder(db, owned(&["t1"]), "2026-11-15T09:00:00Z", now);
+        assert!(matches!(refused, Err(AppError::InvalidReminderTime)));
+        let kept = outcome(lock_db(db).as_ref().unwrap(), &owned(&["t1"])).unwrap();
+        assert_eq!(due_at(kept).as_deref(), Some("2026-11-18T09:00:00Z"));
+        let removed = remove_reminder(db, owned(&["t1"])).unwrap();
+        assert_eq!(due_at(removed), None);
+
+        assert!(h.queued().is_empty());
+        assert_eq!(h.request_count().await, 0);
+    }
+
+    #[test]
+    fn should_accept_only_a_reminder_time_within_the_next_3_months() {
+        const NOW: &str = "2026-11-16T07:00:00Z";
+        const END_OF_MONTH: &str = "2026-11-30T07:00:00Z";
+        // (name, now, given, accepted)
+        let cases = [
+            ("not a time", NOW, "tomorrow", false),
+            ("no time zone", NOW, "2026-11-17T09:00:00", false),
+            ("one second past", NOW, "2026-11-16T06:59:59Z", false),
+            ("exactly now", NOW, NOW, false),
+            ("one second ahead", NOW, "2026-11-16T07:00:01Z", true),
+            ("exactly 3 months", NOW, "2027-02-16T07:00:00Z", true),
+            ("over 3 months", NOW, "2027-02-16T07:00:01Z", false),
+            ("end of month", END_OF_MONTH, "2027-02-28T07:00:00Z", true),
+            (
+                "over at end of month",
+                END_OF_MONTH,
+                "2027-02-28T07:00:01Z",
+                false,
+            ),
+        ];
+        for (name, now, given, accepted) in cases {
+            let checked = reminder_time(given, time(now));
+            assert_eq!(checked.is_ok(), accepted, "{name}");
+        }
+    }
+
+    #[tokio::test]
+    async fn should_keep_the_reminder_of_a_thread_marked_done_until_it_is_removed() {
+        let h = Harness::new(&["t1"]).await;
+        let db = &h.shared.db;
+        let now = time("2026-11-16T07:00:00Z");
+        set_reminder(db, owned(&["t1"]), "2026-11-17T09:00:00Z", now).unwrap();
+
+        let queued = h.queue(NetworkAction::MarkDone, &["t1"]);
+        assert!(queued.threads[0].is_done);
+        assert!(queued.threads[0].reminder.is_some());
+        assert!(queued.removed_row_keys.is_empty());
+
+        h.respond("DELETE", ResponseTemplate::new(204)).await;
+        drain(&mut h.worker()).await;
+        let sent = outcome(lock_db(db).as_ref().unwrap(), &owned(&["t1"])).unwrap();
+        assert!(sent.threads[0].is_done);
+        assert!(sent.threads[0].reminder.is_some());
+        assert!(sent.removed_row_keys.is_empty());
+
+        let removed = remove_reminder(db, owned(&["t1"])).unwrap();
+        assert!(removed.threads.is_empty());
+        assert_eq!(removed.removed_row_keys, ["t1"]);
+    }
+
+    #[tokio::test]
     async fn should_fail_local_actions_and_enqueues_when_signed_out() {
         let db: ClosableDb = Mutex::new(None);
         assert!(matches!(
@@ -2485,6 +2609,10 @@ mod tests {
         ));
         assert!(matches!(
             set_bookmarked(&db, vec!["t1".to_owned()], true),
+            Err(AppError::SignedOut)
+        ));
+        assert!(matches!(
+            remove_reminder(&db, vec!["t1".to_owned()]),
             Err(AppError::SignedOut)
         ));
         assert!(matches!(
@@ -2814,6 +2942,10 @@ mod tests {
                 .unwrap();
             }
         }
+    }
+
+    fn time(text: &str) -> Timestamp {
+        text.parse().unwrap()
     }
 
     fn owned(ids: &[&str]) -> Vec<String> {

@@ -2,6 +2,7 @@ import { BaseStyles, ThemeProvider } from '@primer/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppShell } from './components/app-shell/app-shell';
 import { CopyNoticePill } from './components/copy-notice/copy-notice-pill';
+import { ReminderDialog } from './components/dialogs/reminder-dialog';
 import { ShortcutsDialog } from './components/dialogs/shortcuts-dialog';
 import { FadePanel, FadeStack } from './components/fade-panel/fade-panel';
 import { KeySequenceHint } from './components/key-sequence-hint/key-sequence-hint';
@@ -99,6 +100,7 @@ function SignedInApp() {
       </FadeStack>
       <KeySequenceHint />
       <CopyNoticePill />
+      <ReminderDialog />
       {shortcutsOpen ? (
         <ShortcutsDialog
           returnFocusRef={shortcutsReturnFocusRef}

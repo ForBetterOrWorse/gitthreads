@@ -6,9 +6,9 @@ export const ROW_HEIGHT = 64;
 /** A row with a third line. Matches the `data-tall` `block-size` in `list-row.module.css` (64px and 24px tokens). */
 export const TALL_ROW_HEIGHT = 88;
 
-/** Pixel height of a thread row. The author line is a third line only below the repository line. */
-export function rowHeight(thread: Thread, showRepoName: boolean): number {
-  return showRepoName && thread.authorLogin !== null ? TALL_ROW_HEIGHT : ROW_HEIGHT;
+/** Pixel height of a thread row. The author line is a third line only below the repository line. A Reminders row always has a third line, which ends with the reminder's text. */
+export function rowHeight(thread: Thread, showRepoName: boolean, inReminders: boolean): number {
+  return inReminders || (showRepoName && thread.authorLogin !== null) ? TALL_ROW_HEIGHT : ROW_HEIGHT;
 }
 
 const UNITS: { unit: Intl.RelativeTimeFormatUnit; seconds: number }[] = [

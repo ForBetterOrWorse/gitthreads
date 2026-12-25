@@ -11,8 +11,9 @@ pub const BOOKMARKED: &str = "bookmarked";
 pub const VIEWER: &str = "viewer";
 pub const ORGANIZATIONS: &str = "organizations";
 pub const PEOPLE: &str = "people";
+pub const REMINDERS: &str = "reminders";
 
-pub const GROUP_KEYS: [&str; 7] = [
+pub const GROUP_KEYS: [&str; 8] = [
     NEED_ATTENTION,
     YOUR_PRS,
     YOUR_ISSUES,
@@ -20,6 +21,7 @@ pub const GROUP_KEYS: [&str; 7] = [
     VIEWER,
     ORGANIZATIONS,
     PEOPLE,
+    REMINDERS,
 ];
 
 fn rule(scope: AlertScope, key: &str, enabled: bool) -> AlertRule {
@@ -31,11 +33,12 @@ fn rule(scope: AlertScope, key: &str, enabled: bool) -> AlertRule {
 }
 
 /// The rules every group and category row has when nothing is stored, in nav order. Need attention
-/// is On and every other group is Off. Every category that can alert is On.
+/// and Reminders are On and every other group is Off. Every category that can alert is On.
 pub fn defaults() -> Vec<AlertRule> {
-    let groups = GROUP_KEYS
-        .into_iter()
-        .map(|key| rule(AlertScope::Group, key, key == NEED_ATTENTION));
+    let groups = GROUP_KEYS.into_iter().map(|key| {
+        let is_on = key == NEED_ATTENTION || key == REMINDERS;
+        rule(AlertScope::Group, key, is_on)
+    });
     let categories = AttentionCategory::ALL
         .into_iter()
         .filter(|category| category.is_alertable())
@@ -131,7 +134,7 @@ mod tests {
         for key in GROUP_KEYS {
             assert_eq!(
                 enabled_of(&rules, AlertScope::Group, key),
-                Some(key == NEED_ATTENTION)
+                Some(key == NEED_ATTENTION || key == REMINDERS)
             );
         }
         for category in AttentionCategory::ALL {
@@ -150,7 +153,7 @@ mod tests {
         set(&conn, AlertScope::Group, YOUR_PRS, true).unwrap();
         set(&conn, AlertScope::Group, NEED_ATTENTION, false).unwrap();
         let rules = list(&conn).unwrap();
-        assert_eq!(rules.len(), 13);
+        assert_eq!(rules.len(), 14);
         assert_eq!(
             enabled_of(&rules, AlertScope::Category, "assign"),
             Some(false)
@@ -168,9 +171,9 @@ mod tests {
         set(&conn, AlertScope::Repo, "acme/web", true).unwrap();
         set(&conn, AlertScope::Owner, "acme", false).unwrap();
         let rules = list(&conn).unwrap();
-        assert_eq!(&rules[..13], defaults().as_slice());
+        assert_eq!(&rules[..14], defaults().as_slice());
         assert_eq!(
-            rules[13..],
+            rules[14..],
             [
                 rule(AlertScope::Owner, "acme", false),
                 rule(AlertScope::Repo, "acme/web", true),

@@ -4,6 +4,7 @@ import type { ElementType } from 'react';
 import { ATTENTION_LABELS } from '../../inbox/build-nav-tree';
 import { useViewStore, type NavKey } from '../../store/view-store';
 import { PRIORITY_ICONS } from '../nav-icons';
+import type { CountNoun } from './count-name';
 import { NavStripButton } from './nav-strip-button';
 import { NavStripMenuButton, NavStripMenuItem } from './nav-strip-menu-button';
 import { NavToolbar } from './nav-toolbar';
@@ -11,6 +12,7 @@ import { navId, OWNER_GROUPS, useSidebarLists } from './sidebar-lists';
 
 const ICONS = {
   bookmarked: () => PRIORITY_ICONS['bookmarked'],
+  reminders: () => PRIORITY_ICONS.reminders,
   yourPrs: () => PRIORITY_ICONS['your-prs'],
   yourIssues: () => PRIORITY_ICONS['your-issues'],
   needAttention: () => PRIORITY_ICONS['need-attention'],
@@ -24,8 +26,8 @@ export function NavStrip() {
   const current = useViewStore((state) => state.nav);
   const { tree, shown } = useSidebarLists();
 
-  function listButton(navKey: NavKey, label: string, count: number, icon: ElementType) {
-    return <NavStripButton label={label} count={count} icon={icon} current={navId(current) === navId(navKey)} onClick={() => useViewStore.getState().openList(navKey)} />;
+  function listButton(navKey: NavKey, label: string, count: number, icon: ElementType, countNoun?: CountNoun) {
+    return <NavStripButton label={label} count={count} countNoun={countNoun} icon={icon} current={navId(current) === navId(navKey)} onClick={() => useViewStore.getState().openList(navKey)} />;
   }
 
   function attentionItem(navKey: NavKey, label: string, count: number) {
@@ -36,6 +38,7 @@ export function NavStrip() {
     <NavToolbar label="Lists">
       {listButton({ kind: 'inbox' }, 'Inbox', tree.inboxUnread, InboxIcon)}
       {shown.bookmarked ? listButton({ kind: 'bookmarked' }, 'Bookmarked', tree.bookmarkedUnread, ICONS.bookmarked) : null}
+      {shown.reminders ? listButton({ kind: 'reminders' }, 'Reminders', tree.remindersDue, ICONS.reminders, 'due') : null}
       {shown.yourPrs ? listButton({ kind: 'authored', subject: 'pr' }, 'Your PRs', tree.authored.prs, ICONS.yourPrs) : null}
       {shown.yourIssues ? listButton({ kind: 'authored', subject: 'issue' }, 'Your issues', tree.authored.issues, ICONS.yourIssues) : null}
       {shown.needAttention ? (

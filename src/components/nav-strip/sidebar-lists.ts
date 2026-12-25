@@ -22,6 +22,8 @@ export function navId(key: NavKey): string {
       return key.category ? `attention:${key.category}` : 'attention';
     case 'bookmarked':
       return 'bookmarked';
+    case 'reminders':
+      return 'reminders';
     case 'authored':
       return `authored:${key.subject}`;
     case 'repo':

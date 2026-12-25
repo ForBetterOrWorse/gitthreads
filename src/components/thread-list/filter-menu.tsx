@@ -1,11 +1,13 @@
 import {
   CheckCircleIcon,
   CheckIcon,
+  ClockIcon,
   DotFillIcon,
   DotIcon,
   FilterIcon,
   GitMergeIcon,
   GitPullRequestIcon,
+  HistoryIcon,
   HubotIcon,
   IssueClosedIcon,
   IssueDraftIcon,
@@ -32,8 +34,8 @@ export type FilterOption = { value: string; label: string; icon: Icon; tone: Ico
 
 export type FilterGroup = { id: string; heading: string; options: FilterOption[] };
 
-/** The groups with fixed choices. Team choices come from the list. */
-type InboxGroupId = Exclude<keyof ListFilters, 'teams'>;
+/** The groups with fixed choices that the inbox lists share. Team choices come from the list. */
+type InboxGroupId = Exclude<keyof ListFilters, 'teams' | 'reminders'>;
 
 /** Status and check icons and colors match those on thread rows, so each reads the same in both places. Open, Draft, and Closed cover pull requests and issues, so each uses a circle icon and not the pull request one. */
 const INBOX_OPTIONS: Record<InboxGroupId, FilterOption[]> = {
@@ -97,6 +99,21 @@ export function inboxFilterGroups(authoredSubject: 'pr' | 'issue' | null, teams:
   const teamGroup: FilterGroup = { id: 'teams', heading: 'Team', options: teams.map((team) => ({ value: team, label: team, icon: PeopleIcon, tone: 'muted' })) };
   // Read stays last in every list.
   return [...groups.slice(0, -1), teamGroup, ...groups.slice(-1)];
+}
+
+const REMINDER_GROUP: FilterGroup = {
+  id: 'reminders',
+  heading: 'Reminder',
+  options: [
+    { value: 'upcoming', label: 'Upcoming', icon: ClockIcon, tone: 'muted' },
+    { value: 'past', label: 'Past due', icon: HistoryIcon, tone: 'muted' },
+  ],
+};
+
+/** The groups of the Reminders view. A search of all repositories started there takes only Type, so `listShown` is false for it. */
+export function reminderFilterGroups(listShown: boolean): FilterGroup[] {
+  const types: FilterGroup = { id: 'types', heading: INBOX_HEADINGS.types, options: INBOX_OPTIONS.types };
+  return listShown ? [REMINDER_GROUP, types] : [types];
 }
 
 type FilterMenuProps<Selection extends Record<string, readonly string[]>> = {

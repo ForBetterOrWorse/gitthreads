@@ -1,12 +1,14 @@
 import { CounterLabel, TreeView } from '@primer/react';
 import type { ReactNode } from 'react';
+import { countName, type CountNoun } from '../nav-strip/count-name';
 import type { Expansion } from './expansion';
 
 type SidebarItemProps = {
   id: string;
   label: string;
-  /** Unread items in the row's list. Hidden at zero. */
+  /** The count of the row's list, unread items unless `countNoun` says otherwise. Hidden at zero. */
   count: number;
+  countNoun?: CountNoun;
   icon: ReactNode;
   current?: boolean;
   /** Omitted for a parent that only expands and collapses. */
@@ -16,15 +18,15 @@ type SidebarItemProps = {
   children?: ReactNode;
 };
 
-/** A sidebar row: an icon, a label, and an unread counter. */
-export function SidebarItem({ id, label, count, icon, current, onSelect, expansion, children }: SidebarItemProps) {
+/** A sidebar row: an icon, a label, and a counter. */
+export function SidebarItem({ id, label, count, countNoun, icon, current, onSelect, expansion, children }: SidebarItemProps) {
   return (
     <TreeView.Item
       id={id}
       expanded={expansion?.expanded}
       onExpandedChange={expansion?.onExpandedChange}
       // The counter is visual only; the item's name carries the count.
-      aria-label={count > 0 ? `${label}, ${count} unread` : undefined}
+      aria-label={count > 0 ? countName(label, count, countNoun) : undefined}
       current={current}
       onSelect={onSelect}
     >

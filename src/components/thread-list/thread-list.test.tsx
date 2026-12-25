@@ -43,6 +43,7 @@ function thread(overrides: Partial<Thread>): Thread {
     activityAt: '2026-06-01T12:00:00Z',
     updates: [],
     bookmarked: true,
+    reminder: null,
     unsubscribed: false,
     isDone: false,
     newSince: null,
@@ -689,7 +690,7 @@ describe('ThreadList', () => {
 
     it('should offer to clear the filters when they hide every row', async () => {
       const user = userEvent.setup();
-      useViewStore.setState({ nav: { kind: 'authored', subject: 'issue' }, filters: { types: [], statuses: ['open'], checks: [], authors: [], readStates: [], teams: [] } });
+      useViewStore.setState({ nav: { kind: 'authored', subject: 'issue' }, filters: { types: [], statuses: ['open'], checks: [], authors: [], readStates: [], teams: [], reminders: [] } });
       useInboxStore.setState({ threads: [authoredIssue('np', 'closed', 'not-planned')] });
       render(<ThreadList />);
 
@@ -701,19 +702,19 @@ describe('ThreadList', () => {
 
     it('should keep Unread on when Clear filters clears the type and status', async () => {
       const user = userEvent.setup();
-      useViewStore.setState({ nav: { kind: 'authored', subject: 'issue' }, filters: { types: [], statuses: ['completed'], checks: [], authors: [], readStates: ['unread'], teams: [] } });
+      useViewStore.setState({ nav: { kind: 'authored', subject: 'issue' }, filters: { types: [], statuses: ['completed'], checks: [], authors: [], readStates: ['unread'], teams: [], reminders: [] } });
       useInboxStore.setState({ threads: [authoredIssue('open', 'open'), { ...authoredIssue('np', 'closed', 'not-planned'), unread: false }] });
       render(<ThreadList />);
 
       await user.click(screen.getByRole('button', { name: 'Clear filters' }));
 
-      expect(useViewStore.getState().filters).toEqual({ types: [], statuses: [], checks: [], authors: [], readStates: ['unread'], teams: [] });
+      expect(useViewStore.getState().filters).toEqual({ types: [], statuses: [], checks: [], authors: [], readStates: ['unread'], teams: [], reminders: [] });
       expect(screen.getAllByRole('row').map((row) => row.getAttribute('aria-label'))).toEqual([expect.stringContaining('Issue open')]);
     });
 
     it('should offer to clear the filters when they, not the search, hide every match', async () => {
       const user = userEvent.setup();
-      useViewStore.setState({ nav: { kind: 'inbox' }, filters: { types: ['issue'], statuses: [], checks: [], authors: [], readStates: [], teams: [] } });
+      useViewStore.setState({ nav: { kind: 'inbox' }, filters: { types: ['issue'], statuses: [], checks: [], authors: [], readStates: [], teams: [], reminders: [] } });
       useInboxStore.setState({ threads: [thread({ id: 'pr', title: 'Fix login', subjectType: 'PullRequest', bookmarked: false })] });
       render(<ThreadList />);
 
@@ -1076,6 +1077,113 @@ describe('ThreadList', () => {
       await afterFrame();
 
       expect(screen.getByRole('row', { name: /Thread 2 #1,/ })).toHaveFocus();
+    });
+  });
+
+  describe('Reminders filters', () => {
+    const upcoming = { dueAt: '2026-06-09T09:00:00Z', isDue: false, leavesAt: null };
+
+    it.each<[string, 'view' | 'all', string, string[]]>([
+      ['the Reminders list', 'view', '', ['Upcoming', 'Past due', 'Pull requests', 'Issues', 'Other']],
+      ['a search of all repositories from Reminders', 'all', 'thread', ['Pull requests', 'Issues', 'Other']],
+    ])('should offer the choices that apply to %s', async (_, scope, query, choices) => {
+      const user = userEvent.setup();
+      useViewStore.setState({ nav: { kind: 'reminders' }, scope, query });
+      useInboxStore.setState({ threads: [thread({ reminder: upcoming })] });
+      render(<ThreadList />);
+
+      await user.click(screen.getByRole('button', { name: /^Filter/ }));
+
+      expect(screen.getAllByRole('menuitemcheckbox').map((item) => item.textContent)).toEqual(choices);
+    });
+
+    it('should not count a Read filter carried over from another list as on', () => {
+      useViewStore.setState({ nav: { kind: 'reminders' }, filters: { ...NO_FILTERS, readStates: ['read'] } });
+      useInboxStore.setState({ threads: [thread({ reminder: upcoming })] });
+      render(<ThreadList />);
+
+      expect(screen.getByRole('button', { name: 'Filter' })).toBeInTheDocument();
+      expect(screen.getAllByRole('row')).toHaveLength(1);
+    });
+
+    it('should not offer to clear a Reminder filter that a search of all repositories hides', () => {
+      useViewStore.setState({ nav: { kind: 'reminders' }, scope: 'all', query: 'nothing', filters: { ...NO_FILTERS, reminders: ['past'] } });
+      useInboxStore.setState({ threads: [thread({ reminder: upcoming })] });
+      render(<ThreadList />);
+
+      expect(screen.queryByRole('button', { name: 'Clear filters' })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Filter' })).toBeInTheDocument();
+    });
+
+    it('should keep the hidden Reminder filter when a search of all repositories clears its Type filter', async () => {
+      const user = userEvent.setup();
+      useViewStore.setState({ nav: { kind: 'reminders' }, scope: 'all', query: 'thread', filters: { ...NO_FILTERS, types: ['issue'], reminders: ['upcoming'] } });
+      useInboxStore.setState({ threads: [thread({ reminder: upcoming })] });
+      render(<ThreadList />);
+
+      await user.click(screen.getByRole('button', { name: 'Clear filters' }));
+
+      expect(useViewStore.getState().filters).toEqual({ ...NO_FILTERS, reminders: ['upcoming'] });
+    });
+  });
+
+  describe('opening a thread with a reminder', () => {
+    const due = { dueAt: '2026-06-01T09:00:00Z', isDue: true, leavesAt: null };
+    const upcoming = { dueAt: '2026-06-09T09:00:00Z', isDue: false, leavesAt: null };
+    const seen = { ...due, isDue: false, leavesAt: '2026-06-08T12:00:00Z' };
+
+    function mockSeen() {
+      const command = vi.fn((_args: { ids: string[] }) => ({ threads: [thread({ id: 'a', reminder: seen })], removedRowKeys: [] }));
+      installTauriMocks({ mark_reminder_seen: command });
+      return command;
+    }
+
+    it.each([
+      ['clicked', async (user: ReturnType<typeof userEvent.setup>) => user.click(screen.getByRole('row'))],
+      [
+        'opened with Enter',
+        async (user: ReturnType<typeof userEvent.setup>) => {
+          focusFirstRow();
+          await user.keyboard('{Enter}');
+        },
+      ],
+    ])('should mark a due reminder seen and keep the thread in Reminders when its row is %s', async (_name, open) => {
+      const user = userEvent.setup();
+      const command = mockSeen();
+      useViewStore.setState({ nav: { kind: 'reminders' } });
+      useInboxStore.setState({ threads: [thread({ id: 'a', notificationIds: ['a', 'run'], reminder: due })] });
+      render(<ThreadList />);
+
+      await open(user);
+
+      expect(command).toHaveBeenCalledWith({ ids: ['a', 'run'] });
+      await waitFor(() => expect(useInboxStore.getState().threads[0].reminder).toEqual(seen));
+      expect(screen.getAllByRole('row')).toHaveLength(1);
+    });
+
+    it('should leave an upcoming reminder alone', async () => {
+      const user = userEvent.setup();
+      const command = mockSeen();
+      useInboxStore.setState({ threads: [thread({ id: 'a', reminder: upcoming })] });
+      render(<ThreadList />);
+
+      await user.click(screen.getByRole('row'));
+
+      expect(command).not.toHaveBeenCalled();
+    });
+
+    it('should keep a reminder that comes due while its thread is open due until the row is clicked', async () => {
+      const user = userEvent.setup();
+      const command = mockSeen();
+      useInboxStore.setState({ threads: [thread({ id: 'a', reminder: upcoming })] });
+      render(<ThreadList />);
+      await user.click(screen.getByRole('row'));
+
+      act(() => useInboxStore.setState({ threads: [thread({ id: 'a', reminder: due })] }));
+
+      expect(command).not.toHaveBeenCalled();
+      await user.click(screen.getByRole('row'));
+      expect(command).toHaveBeenCalledOnce();
     });
   });
 });

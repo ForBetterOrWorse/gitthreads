@@ -852,6 +852,18 @@ impl SubjectType {
     }
 }
 
+/// A time the user asked to have a thread brought up again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct ThreadReminder {
+    pub due_at: String,
+    /// The time has passed and the user has not opened the thread since.
+    pub is_due: bool,
+    /// When the app removes a reminder the user has seen. `None` until then.
+    pub leaves_at: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "../../src/ipc/bindings/")]
@@ -861,7 +873,8 @@ pub struct Thread {
     /// What stays the same while the row's notifications change: `owner/repo#number` for a pull
     /// request, else `id`.
     pub row_key: String,
-    /// The notifications the row is made of: each one in the inbox, and each bookmarked Done one.
+    /// The notifications the row is made of: each one in the inbox, each bookmarked Done one, and
+    /// each with a reminder.
     pub notification_ids: Vec<String>,
     /// Whether the row has a notification whose subscription can change. A pull request row has one
     /// only while its own notification is in the inbox.
@@ -907,6 +920,8 @@ pub struct Thread {
     /// thread is read.
     pub updates: Vec<UpdateKind>,
     pub bookmarked: bool,
+    /// The reminder that comes first among the row's notifications.
+    pub reminder: Option<ThreadReminder>,
     /// GitHub's `ignored` for the thread, stored from the last subscription response.
     pub unsubscribed: bool,
     pub is_done: bool,
@@ -1160,6 +1175,10 @@ pub enum AlertTarget {
     Thread {
         thread_id: String,
         category: Option<AttentionCategory>,
+    },
+    /// A reminder alert. `thread_id` is `None` for the summary of several.
+    Reminder {
+        thread_id: Option<String>,
     },
     Summary,
 }

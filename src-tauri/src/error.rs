@@ -30,6 +30,8 @@ pub enum AppError {
     InvalidAlertRule,
     #[error("the Auto-done rule is not valid")]
     InvalidAutoDoneFilter,
+    #[error("the reminder time is not valid")]
+    InvalidReminderTime,
     #[error("Use only letters, numbers, and hyphens.")]
     InvalidBotLogin,
     #[error("a whole-thread item is read through its thread")]

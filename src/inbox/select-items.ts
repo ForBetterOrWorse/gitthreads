@@ -1,10 +1,12 @@
 import type { AttentionCategory } from '../ipc/bindings/AttentionCategory';
 import type { Thread } from '../ipc/bindings/Thread';
 import type { ThreadAttention } from '../ipc/bindings/ThreadAttention';
+import type { ThreadReminder } from '../ipc/bindings/ThreadReminder';
 import type { ListFilters, NavKey, ReadFilter, StatusFilter, TypeFilter } from '../store/view-store';
 import { ATTENTION_ORDER } from './build-nav-tree';
 import { shownCheckStatus } from './check-status';
 import { homeOf, isThreadUnread } from './home-of';
+import { reminderState, type ReminderState } from './reminder-state';
 
 /**
  * One entry in a list. An attention item (`attention` set) is one thread's uncleared events of one category;
@@ -140,6 +142,8 @@ function matchesThreadNav(thread: Thread, nav: Exclude<NavKey, { kind: 'attentio
       return !thread.isDone;
     case 'bookmarked':
       return thread.bookmarked;
+    case 'reminders':
+      return thread.reminder !== null;
     case 'repo':
       return !thread.isDone && thread.repoFullName === nav.repo && homeOf(thread) === 'repo';
     case 'authored':
@@ -191,6 +195,37 @@ function threadItems(threads: Thread[], matches: (thread: Thread) => boolean, fi
     .map((thread) => ({ key: itemKey(thread, null), thread, attention: null }));
 }
 
+const REMINDER_ORDER: readonly ReminderState[] = ['due', 'upcoming', 'opened'];
+
+/** Due first, the most recently due on top, then upcoming, the soonest on top, then opened, the last to leave on top. */
+function byReminder(a: ThreadReminder, b: ThreadReminder): number {
+  const state = reminderState(a);
+  const byState = REMINDER_ORDER.indexOf(state) - REMINDER_ORDER.indexOf(reminderState(b));
+  if (byState !== 0) {
+    return byState;
+  }
+  switch (state) {
+    case 'due':
+      return Date.parse(b.dueAt) - Date.parse(a.dueAt);
+    case 'upcoming':
+      return Date.parse(a.dueAt) - Date.parse(b.dueAt);
+    case 'opened':
+      return Date.parse(b.leavesAt as string) - Date.parse(a.leavesAt as string);
+  }
+}
+
+function reminderItems(threads: Thread[], filters: ListFilters, terms: string[]): ListItem[] {
+  const { reminders } = filters;
+  const matches = (thread: Thread) => thread.reminder !== null && (reminders.length === 0 || reminders.includes(reminderState(thread.reminder) === 'upcoming' ? 'upcoming' : 'past'));
+  // Every item's thread has a reminder, or it would not have matched.
+  return threadItems(threads, matches, filters, terms).sort((a, b) => byReminder(a.thread.reminder as ThreadReminder, b.thread.reminder as ThreadReminder));
+}
+
+/** Whether the list on screen is Reminders. A search of all repositories started there is not. */
+export function showsReminders(nav: NavKey, scope: 'view' | 'all', query: string): boolean {
+  return nav.kind === 'reminders' && !(scope === 'all' && query.trim() !== '');
+}
+
 /** An attention item is as new as its latest event, a thread item as its thread's last real update (`activityAt`, which housekeeping does not move). */
 export function itemTime(item: ListItem): string {
   return item.attention?.latestEventAt ?? item.thread.activityAt;
@@ -198,20 +233,27 @@ export function itemTime(item: ListItem): string {
 
 /**
  * Attention views give one item per uncleared attention item, and the other views one item per thread. Inbox gives every non-Done
- * thread once, and Bookmarked every bookmarked thread; the rest give the threads whose home is that list. Every list is newest first.
+ * thread once, Bookmarked every bookmarked thread, and Reminders every thread with a reminder, Done or not; the rest give the threads
+ * whose home is that list. Reminders is ordered by reminder (`byReminder`), and every other list newest first.
  * Searching all repositories gives every non-Done thread once.
- * The filters apply to every view. An attention item filters by its thread's type and status, and by its own read state and teams.
+ * The filters apply to every view but Reminders, which takes only Type and Reminder. A search of all repositories started there takes
+ * only Type. An attention item filters by its thread's type and status, and by its own read state and teams.
  */
 export function selectItems(threads: Thread[], options: SelectOptions): ListItem[] {
   const { nav, filters, query, scope } = options;
   const terms = parseTerms(query);
+  // The other filters are hidden in Reminders, and one carried over from another list must not narrow what the user can't clear.
+  const applied: ListFilters = nav.kind === 'reminders' ? { ...filters, statuses: [], checks: [], authors: [], readStates: [] } : filters;
+  if (showsReminders(nav, scope, query)) {
+    return reminderItems(threads, applied, terms);
+  }
   let items: ListItem[];
   if (scope === 'all' && terms.length > 0) {
-    items = threadItems(threads, (thread) => !thread.isDone, filters, terms);
+    items = threadItems(threads, (thread) => !thread.isDone, applied, terms);
   } else if (nav.kind === 'attention') {
-    items = attentionItems(threads, nav.category, filters, terms);
+    items = attentionItems(threads, nav.category, applied, terms);
   } else {
-    items = threadItems(threads, (thread) => matchesThreadNav(thread, nav), filters, terms);
+    items = threadItems(threads, (thread) => matchesThreadNav(thread, nav), applied, terms);
   }
   return items.sort((a, b) => byNewest(itemTime(a), itemTime(b)));
 }

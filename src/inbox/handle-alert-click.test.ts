@@ -1,6 +1,6 @@
 import { act, render, screen } from '@testing-library/react';
 import { createElement } from 'react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConversationPane } from '../components/conversation/conversation-pane';
 import { installTauriMocks } from '../test/tauri-mocks';
 import type { AttentionCategory } from '../ipc/bindings/AttentionCategory';
@@ -44,6 +44,7 @@ function thread(id: string, overrides: Partial<Thread> = {}): Thread {
     activityAt: '2026-01-01T00:00:00Z',
     updates: [],
     bookmarked: false,
+    reminder: null,
     unsubscribed: false,
     isDone: false,
     newSince: null,
@@ -159,5 +160,51 @@ describe('handleAlertClick', () => {
     await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
 
     expect(screen.getByRole('region', { name: 'Fix the build #7' })).toHaveFocus();
+  });
+
+  describe('a reminder alert', () => {
+    const reminder = { dueAt: '2026-02-01T09:00:00Z', isDue: true, leavesAt: null };
+
+    it('should open the thread in Reminders, a Done one too, and mark its reminder seen', () => {
+      const seen = vi.fn(() => ({ threads: [], removedRowKeys: [] }));
+      installTauriMocks({ mark_reminder_seen: seen });
+      useInboxStore.setState({ threads: [thread('t1', { isDone: true, reminder })] });
+
+      handleAlertClick({ target: { kind: 'reminder', threadId: 't1' } });
+
+      const view = useViewStore.getState();
+      expect(view.nav).toEqual({ kind: 'reminders' });
+      expect(view.openId).toBe('t1');
+      expect(view.focusedId).toBe('t1');
+      expect(seen).toHaveBeenCalledOnce();
+    });
+
+    it('should show Reminders with the query cleared for a summary of several', () => {
+      useInboxStore.setState({ threads: [thread('t1', { reminder }), thread('t2', { reminder })] });
+      useViewStore.setState({ query: 'fix' });
+
+      handleAlertClick({ target: { kind: 'reminder', threadId: null } });
+
+      expect(useViewStore.getState().nav).toEqual({ kind: 'reminders' });
+      expect(useViewStore.getState().query).toBe('');
+    });
+
+    it('should show Inbox for a summary when no reminder is left', () => {
+      useInboxStore.setState({ threads: [thread('t1')] });
+      useViewStore.setState({ nav: { kind: 'bookmarked' } });
+
+      handleAlertClick({ target: { kind: 'reminder', threadId: null } });
+
+      expect(useViewStore.getState().nav).toEqual({ kind: 'inbox' });
+    });
+
+    it('should open the thread in its usual list when its reminder is gone', () => {
+      useInboxStore.setState({ threads: [thread('t1')] });
+
+      handleAlertClick({ target: { kind: 'reminder', threadId: 't1' } });
+
+      expect(useViewStore.getState().nav).toEqual({ kind: 'repo', repo: 'acme/web' });
+      expect(useViewStore.getState().openId).toBe('t1');
+    });
   });
 });

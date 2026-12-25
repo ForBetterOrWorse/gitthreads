@@ -2,18 +2,18 @@ import { SkeletonText } from '@primer/react/experimental';
 import { useMemo } from 'react';
 import { openItemsOnGithub } from '../conversation/open-on-github';
 import { ATTENTION_LABELS } from '../../inbox/build-nav-tree';
-import { focusOpenedContent, type OpenInput } from '../../hooks/focus-pane';
 import { HiddenHeading } from '../hidden-heading';
 import { useGithubUnavailableReason } from '../../hooks/use-rate-limit-hold';
 import { runTriageAction } from '../../inbox/run-triage-action';
 import { sectionStarts } from '../../inbox/date-sections';
-import { isTeamList, listNoun, selectItems, showsRepoName, teamsInList, type ListNoun } from '../../inbox/select-items';
+import { openItem } from '../../inbox/open-item';
+import { isTeamList, listNoun, selectItems, showsReminders, showsRepoName, teamsInList, type ListNoun } from '../../inbox/select-items';
 import { applyPending, useInboxStore, type TriageKind } from '../../store/inbox-store';
 import { selectLoadingInbox, useSyncStore } from '../../store/sync-store';
 import { NO_FILTERS, useViewStore, type NavKey } from '../../store/view-store';
 import styles from './thread-list.module.css';
 import { BulkActionBar, type BulkActionKind } from './bulk-action-bar';
-import { FilterMenu, inboxFilterGroups } from './filter-menu';
+import { FilterMenu, inboxFilterGroups, reminderFilterGroups } from './filter-menu';
 import { SearchBox } from './search-box';
 import { SectionedGrid } from './sectioned-grid';
 import { ThreadListToolbar } from './thread-list-toolbar';
@@ -38,6 +38,8 @@ function viewName(nav: NavKey): string {
       return nav.category ? ATTENTION_LABELS[nav.category] : 'Need attention';
     case 'bookmarked':
       return 'Bookmarked';
+    case 'reminders':
+      return 'Reminders';
     case 'authored':
       return nav.subject === 'pr' ? 'Your PRs' : 'Your issues';
     case 'repo':
@@ -55,16 +57,9 @@ function emptyHeading(nav: NavKey, noun: ListNoun): string {
   return `No ${noun}s in ${viewName(nav)}`;
 }
 
-function open(id: string, input: OpenInput) {
-  const view = useViewStore.getState();
-  view.setOpenId(id);
-  view.setFocusedId(id);
-  focusOpenedContent(input);
-}
-
 // Defined once, so the memoized rows see the same handlers on every render.
 function openByPointer(id: string) {
-  open(id, 'pointer');
+  openItem(id, 'pointer');
 }
 
 function handleRowAction(kind: TriageKind, id: string) {
@@ -88,9 +83,11 @@ export function ThreadList() {
   const items = useMemo(() => selectItems(visible, { nav, filters, query, scope }), [visible, nav, filters, query, scope]);
   const ids = useMemo(() => items.map((item) => item.key), [items]);
   const showRepoName = showsRepoName(nav, scope, query);
-  const heights = useMemo(() => items.map((item) => rowHeight(item.thread, showRepoName)), [items, showRepoName]);
+  const inReminders = showsReminders(nav, scope, query);
+  const heights = useMemo(() => items.map((item) => rowHeight(item.thread, showRepoName, inReminders)), [items, showRepoName, inReminders]);
   const today = useStartOfToday();
-  const headers = useMemo(() => sectionStarts(items, new Date(today)), [items, today]);
+  // Date headers assume a newest-first list, which Reminders is not.
+  const headers = useMemo(() => (inReminders ? items.map(() => null) : sectionStarts(items, new Date(today))), [items, today, inReminders]);
   const noun = listNoun(nav, scope, query);
   const selected = items.filter((item) => selection.has(item.key));
   const inYourPrs = nav.kind === 'authored' && nav.subject === 'pr';
@@ -108,7 +105,7 @@ export function ThreadList() {
     virtualizer,
     focusedId,
     setFocusedId: useViewStore.getState().setFocusedId,
-    open,
+    open: openItem,
     selection,
     setSelection: useViewStore.getState().setSelection,
   });
@@ -128,7 +125,7 @@ export function ThreadList() {
 
   // A chosen team stays a choice after its last item is done, so the user can still turn it off.
   const teams = useMemo(() => [...new Set([...teamsInList(visible, nav), ...filters.teams])].sort(), [visible, nav, filters.teams]);
-  const filterGroups = useMemo(() => inboxFilterGroups(nav.kind === 'authored' ? nav.subject : null, teams, filters.teams), [nav, teams, filters.teams]);
+  const filterGroups = useMemo(() => (nav.kind === 'reminders' ? reminderFilterGroups(inReminders) : inboxFilterGroups(nav.kind === 'authored' ? nav.subject : null, teams, filters.teams)), [nav, inReminders, teams, filters.teams]);
   const showSkeleton = firstSync && threads.length === 0;
   const count = showSkeleton ? null : items.length;
   useAnnounceResults(count, noun, { nav, query, scope, filters });
@@ -145,10 +142,11 @@ export function ThreadList() {
     }
     if (items.length === 0) {
       const view = useViewStore.getState();
-      const narrowsByKind = Object.entries(filters).some(([group, choices]) => group !== 'readStates' && choices.length > 0);
+      // Only a group the menu shows counts, so a choice hidden in this list neither narrows it nor is offered to clear.
+      const narrowsByKind = filterGroups.some(({ id }) => id !== 'readStates' && filters[id as keyof typeof filters].length > 0);
       if (narrowsByKind && selectItems(visible, { nav, filters: NO_FILTERS, query, scope }).length > 0) {
         // The read state stays, as when the user opens another list, so clearing a type keeps an Unread reader in Unread.
-        return <EmptyList heading={`No ${noun}s match the filters`} action={{ label: 'Clear filters', onClick: () => view.setFilters({ ...NO_FILTERS, readStates: filters.readStates }) }} />;
+        return <EmptyList heading={`No ${noun}s match the filters`} action={{ label: 'Clear filters', onClick: () => view.setFilters({ ...NO_FILTERS, readStates: filters.readStates, reminders: inReminders ? [] : filters.reminders }) }} />;
       }
       if (query.trim() !== '') {
         return scope === 'view' ? (
@@ -180,6 +178,7 @@ export function ThreadList() {
               showRepoName={showRepoName}
               showCategory={showCategory}
               showTeams={showTeams}
+              reminderDay={inReminders ? today : undefined}
               open={item.key === openId}
               tabbable={item.key === tabbableId}
               selected={selection.has(item.key)}
@@ -204,6 +203,7 @@ export function ThreadList() {
             showRepoName={showRepoName}
             showCategory={showCategory}
             showTeams={showTeams}
+            reminderDay={inReminders ? today : undefined}
             open={false}
             tabbable={false}
             selected={false}

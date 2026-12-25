@@ -88,6 +88,17 @@ describe('ThreadRow', () => {
     expect(screen.getByRole('row')).toHaveAccessibleName(/^Unread, /);
   });
 
+  it.each([
+    ['say a due reminder is due, in place of Unread', { dueAt: '2026-06-01T09:00:00Z', isDue: true, leavesAt: null }, /^Reminder due, /],
+    ['not call an unread thread with an upcoming reminder unread', { dueAt: '2026-06-09T09:00:00Z', isDue: false, leavesAt: null }, /^Reminder: /],
+  ])('should %s in the Reminders list', (_, reminder, name) => {
+    const thread = makeThread({ id: 't1', unread: true, reminder });
+    setupRow({ key: 't1', thread, attention: null }, { reminderDay: new Date(2026, 5, 2).getTime() });
+
+    expect(screen.getByRole('row')).toHaveAccessibleName(name);
+    expect(screen.getByRole('row')).not.toHaveAccessibleName(/Unread/);
+  });
+
   it('should run a More actions item without opening the thread', async () => {
     const user = userEvent.setup();
     const handlers = setupRow({ key: 't1', thread: makeThread({ id: 't1', unsubscribed: false }), attention: null });

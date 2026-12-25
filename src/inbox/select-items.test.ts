@@ -3,7 +3,7 @@ import type { AttentionCategory } from '../ipc/bindings/AttentionCategory';
 import type { Thread } from '../ipc/bindings/Thread';
 import type { ThreadAttention } from '../ipc/bindings/ThreadAttention';
 import type { ThreadCheckStatus } from '../ipc/bindings/ThreadCheckStatus';
-import { NO_FILTERS, type NavKey, type ReadFilter, type StatusFilter } from '../store/view-store';
+import { NO_FILTERS, type ListFilters, type NavKey, type ReadFilter, type StatusFilter } from '../store/view-store';
 import { buildNavTree } from './build-nav-tree';
 import { isItemUnread, itemKey, listNoun, parseItemKey, resolveItem, selectItems, showsRepoName, teamsInList } from './select-items';
 
@@ -39,6 +39,7 @@ function makeThread(overrides: Partial<Thread> = {}): Thread {
     activityAt: '2026-01-01T00:00:00Z',
     updates: [],
     bookmarked: false,
+    reminder: null,
     unsubscribed: false,
     isDone: false,
     newSince: null,
@@ -219,7 +220,7 @@ describe('selectItems', () => {
       const unchecked = pr({ subjectState: null });
       const merged = pr({ subjectState: 'merged' });
 
-      expect(select([unchecked, merged], { nav: { kind: 'authored', subject: 'pr' }, filters: { types: [], statuses: ['open'], checks: [], authors: [], readStates: [], teams: [] } })).toEqual([unchecked.id]);
+      expect(select([unchecked, merged], { nav: { kind: 'authored', subject: 'pr' }, filters: { types: [], statuses: ['open'], checks: [], authors: [], readStates: [], teams: [], reminders: [] } })).toEqual([unchecked.id]);
     });
 
     it.each<['pr' | 'issue', StatusFilter[], string[]]>([
@@ -247,7 +248,7 @@ describe('selectItems', () => {
               noReason: issue({ subjectState: 'closed', closeReason: null }),
             };
 
-      const keys = select(Object.values(byName), { nav: { kind: 'authored', subject }, filters: { types: [], statuses, checks: [], authors: [], readStates: [], teams: [] } });
+      const keys = select(Object.values(byName), { nav: { kind: 'authored', subject }, filters: { types: [], statuses, checks: [], authors: [], readStates: [], teams: [], reminders: [] } });
 
       expect([...keys].sort()).toEqual(expected.map((name) => byName[name].id).sort());
     });
@@ -260,12 +261,12 @@ describe('selectItems', () => {
     const discussion = () => makeThread({ subjectType: 'Discussion' });
 
     it.each<[string, Parameters<typeof selectItems>[1]['filters'], string[]]>([
-      ['no filter', { types: [], statuses: [], checks: [], authors: [], readStates: [], teams: [] }, ['pr', 'draft', 'issue', 'discussion', 'release']],
-      ['one type', { types: ['pull-request'], statuses: [], checks: [], authors: [], readStates: [], teams: [] }, ['pr', 'draft']],
-      ['two types', { types: ['issue', 'other'], statuses: [], checks: [], authors: [], readStates: [], teams: [] }, ['issue', 'discussion', 'release']],
-      ['a status, which leaves out subjects without one', { types: [], statuses: ['open'], checks: [], authors: [], readStates: [], teams: [] }, ['pr', 'issue']],
-      ['a type and a status together', { types: ['pull-request'], statuses: ['draft'], checks: [], authors: [], readStates: [], teams: [] }, ['draft']],
-      ['a status no subject of the type can have', { types: ['other'], statuses: ['open'], checks: [], authors: [], readStates: [], teams: [] }, []],
+      ['no filter', { types: [], statuses: [], checks: [], authors: [], readStates: [], teams: [], reminders: [] }, ['pr', 'draft', 'issue', 'discussion', 'release']],
+      ['one type', { types: ['pull-request'], statuses: [], checks: [], authors: [], readStates: [], teams: [], reminders: [] }, ['pr', 'draft']],
+      ['two types', { types: ['issue', 'other'], statuses: [], checks: [], authors: [], readStates: [], teams: [], reminders: [] }, ['issue', 'discussion', 'release']],
+      ['a status, which leaves out subjects without one', { types: [], statuses: ['open'], checks: [], authors: [], readStates: [], teams: [], reminders: [] }, ['pr', 'issue']],
+      ['a type and a status together', { types: ['pull-request'], statuses: ['draft'], checks: [], authors: [], readStates: [], teams: [], reminders: [] }, ['draft']],
+      ['a status no subject of the type can have', { types: ['other'], statuses: ['open'], checks: [], authors: [], readStates: [], teams: [], reminders: [] }, []],
     ])('should narrow a repository to %s', (_, filters, expected) => {
       const byName: Record<string, Thread> = { pr: openPr(), draft: draftPr(), issue: openIssue(), discussion: discussion(), release: makeThread({ subjectType: 'Release' }) };
 
@@ -325,15 +326,15 @@ describe('selectItems', () => {
       const mentionedPr = makeThread({ subjectType: 'PullRequest', subjectState: 'open', attention: [item('mention')] });
       const mentionedIssue = makeThread({ subjectType: 'Issue', subjectState: 'open', attention: [item('mention')] });
 
-      expect(select([mentionedPr, mentionedIssue], { filters: { types: ['pull-request'], statuses: [], checks: [], authors: [], readStates: [], teams: [] } })).toEqual([mentionedPr.id]);
-      expect(select([mentionedPr, mentionedIssue], { nav: { kind: 'attention' }, filters: { types: ['issue'], statuses: [], checks: [], authors: [], readStates: [], teams: [] } })).toEqual([`${mentionedIssue.id}:mention`]);
+      expect(select([mentionedPr, mentionedIssue], { filters: { types: ['pull-request'], statuses: [], checks: [], authors: [], readStates: [], teams: [], reminders: [] } })).toEqual([mentionedPr.id]);
+      expect(select([mentionedPr, mentionedIssue], { nav: { kind: 'attention' }, filters: { types: ['issue'], statuses: [], checks: [], authors: [], readStates: [], teams: [], reminders: [] } })).toEqual([`${mentionedIssue.id}:mention`]);
     });
 
     it('should filter a search of all repositories', () => {
       const pr = makeThread({ subjectType: 'PullRequest', title: 'Fix login', repoFullName: 'acme/api' });
       const anIssue = makeThread({ subjectType: 'Issue', title: 'Fix login', repoFullName: 'acme/docs' });
 
-      expect(select([pr, anIssue], { query: 'login', scope: 'all', filters: { types: ['issue'], statuses: [], checks: [], authors: [], readStates: [], teams: [] } })).toEqual([anIssue.id]);
+      expect(select([pr, anIssue], { query: 'login', scope: 'all', filters: { types: ['issue'], statuses: [], checks: [], authors: [], readStates: [], teams: [], reminders: [] } })).toEqual([anIssue.id]);
     });
   });
 
@@ -400,6 +401,67 @@ describe('selectItems', () => {
 
     expect(select(input, { nav: { kind: 'repo', repo: 'acme/web' } })).toEqual([newest.id, mid.id, old.id]);
     expect(input).toEqual([old, newest, mid]);
+  });
+});
+
+describe('the Reminders list', () => {
+  const reminders: NavKey = { kind: 'reminders' };
+  const due = (dueAt: string) => ({ dueAt, isDue: true, leavesAt: null });
+  const upcoming = (dueAt: string) => ({ dueAt, isDue: false, leavesAt: null });
+  const opened = (leavesAt: string) => ({ dueAt: '2026-01-01T09:00:00Z', isDue: false, leavesAt });
+
+  it('should put due first, the latest on top, then upcoming, the soonest on top, then opened, the last to leave on top', () => {
+    const threads = [
+      makeThread({ id: 'openedSoon', reminder: opened('2026-01-05T09:00:00Z'), activityAt: '2026-03-01T00:00:00Z' }),
+      makeThread({ id: 'upcomingLate', reminder: upcoming('2026-02-09T09:00:00Z') }),
+      makeThread({ id: 'dueEarly', reminder: due('2026-01-01T09:00:00Z') }),
+      makeThread({ id: 'openedLate', reminder: opened('2026-01-08T09:00:00Z') }),
+      makeThread({ id: 'upcomingSoon', reminder: upcoming('2026-02-02T09:00:00Z') }),
+      makeThread({ id: 'dueLate', reminder: due('2026-01-03T09:00:00Z') }),
+    ];
+
+    expect(select(threads, { nav: reminders })).toEqual(['dueLate', 'dueEarly', 'upcomingSoon', 'upcomingLate', 'openedLate', 'openedSoon']);
+  });
+
+  it('should list a Done thread that has only a reminder in Reminders and in no other list', () => {
+    const done = makeThread({ isDone: true, reminder: upcoming('2026-02-02T09:00:00Z') });
+    const without = makeThread();
+
+    expect(select([done, without], { nav: reminders })).toEqual([done.id]);
+    for (const nav of [{ kind: 'inbox' }, { kind: 'bookmarked' }, { kind: 'repo', repo: 'acme/web' }] satisfies NavKey[]) {
+      expect(select([done], { nav })).toEqual([]);
+    }
+  });
+
+  const byName = () => [
+    makeThread({ id: 'duePr', subjectType: 'PullRequest', unread: false, openedByBot: true, reminder: due('2026-01-01T09:00:00Z') }),
+    makeThread({ id: 'upcomingIssue', reminder: upcoming('2026-02-02T09:00:00Z') }),
+    makeThread({ id: 'openedIssue', reminder: opened('2026-01-08T09:00:00Z') }),
+  ];
+
+  it.each<[string, Partial<ListFilters>, string[]]>([
+    ['Upcoming', { reminders: ['upcoming'] }, ['upcomingIssue']],
+    ['Past', { reminders: ['past'] }, ['duePr', 'openedIssue']],
+    ['Issues and Past', { types: ['issue'], reminders: ['past'] }, ['openedIssue']],
+    ['an Unread, a status, a check, and an author filter, which are hidden there', { readStates: ['unread'], statuses: ['merged'], checks: ['failing'], authors: ['people'] }, ['duePr', 'upcomingIssue', 'openedIssue']],
+  ])('should filter by %s', (_name, filters, expected) => {
+    expect(select(byName(), { nav: reminders, filters: { ...NO_FILTERS, ...filters } })).toEqual(expected);
+  });
+
+  it('should give the normal result and order, narrowed by type only, when searching all repositories from Reminders', () => {
+    const older = makeThread({ title: 'fix a', unread: false, reminder: due('2026-01-01T09:00:00Z') });
+    const newer = makeThread({ title: 'fix b', activityAt: '2026-03-01T00:00:00Z' });
+    const pr = makeThread({ title: 'fix c', subjectType: 'PullRequest' });
+    const done = makeThread({ title: 'fix d', isDone: true, reminder: due('2026-01-01T09:00:00Z') });
+    const filters: ListFilters = { ...NO_FILTERS, types: ['issue'], readStates: ['unread'], reminders: ['past'] };
+
+    expect(select([older, newer, pr, done], { nav: reminders, filters, query: 'fix', scope: 'all' })).toEqual([newer.id, older.id]);
+  });
+
+  it('should ignore the Reminder filter in other lists', () => {
+    const thread = makeThread();
+
+    expect(select([thread], { filters: { ...NO_FILTERS, reminders: ['past'] } })).toEqual([thread.id]);
   });
 });
 

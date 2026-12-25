@@ -7,7 +7,7 @@ use super::format::{
     BackupThread, ImportSummary, OldSwitch,
 };
 use crate::classify::is_checkable;
-use crate::db::threads::is_newer;
+use crate::db::threads::{SEEN_REMINDER_LIFETIME, is_newer};
 use crate::db::{account, alert_rules, auto_done_filters, permissions};
 use crate::diagnostics::event::ImportRefusal;
 use crate::dto::{
@@ -17,6 +17,7 @@ use crate::dto::{
     validate_bot_login,
 };
 use crate::links::{is_github_url, is_safe_segment};
+use crate::timestamp::rfc3339_secs;
 
 const AVATAR_PREFIX: &str = "https://avatars.githubusercontent.com/";
 const SVG_AVATAR_PREFIX: &str = "data:image/svg+xml";
@@ -158,6 +159,17 @@ fn check_thread(thread: &BackupThread, rules: &UrlRules) -> Result<(), ImportFai
     }
     if OwnerType::from_db(&thread.owner_type).is_err() {
         return Err(ImportFailure::damaged(ImportRefusal::OwnerType));
+    }
+    let is_time = |text: &str| text.parse::<Timestamp>().is_ok();
+    // The app adds the lifetime to the seen time, so a time too late for that is no real one.
+    let is_seen_time = |text: &str| {
+        text.parse::<Timestamp>()
+            .is_ok_and(|time| time.checked_add(SEEN_REMINDER_LIFETIME).is_ok())
+    };
+    let reminder_ok = thread.reminder_at.as_deref().is_none_or(is_time)
+        && thread.reminder_seen_at.as_deref().is_none_or(is_seen_time);
+    if !reminder_ok {
+        return Err(ImportFailure::damaged(ImportRefusal::ReminderTime));
     }
     Ok(())
 }
@@ -355,6 +367,28 @@ fn merge_account(
 }
 
 fn merge_thread(tx: &Transaction, t: &BackupThread) -> rusqlite::Result<()> {
+    merge_thread_state(tx, t)?;
+    if let Some(due_at) = &t.reminder_at {
+        // SQL compares these times as text, so they take the stored form.
+        let stored = |text: &String| {
+            let time = text
+                .parse()
+                .expect("validate() accepted every reminder time");
+            rfc3339_secs(time)
+        };
+        let seen_at = t.reminder_seen_at.as_ref().map(stored);
+        // A reminder that was due but not seen comes due again.
+        tx.execute(
+            "UPDATE thread SET reminder_at = ?2, reminder_is_due = ?3, reminder_seen_at = ?4
+             WHERE id = ?1 AND reminder_at IS NULL",
+            params![t.id, stored(due_at), seen_at.is_some(), seen_at],
+        )?;
+    }
+    Ok(())
+}
+
+/// Everything but the reminder.
+fn merge_thread_state(tx: &Transaction, t: &BackupThread) -> rusqlite::Result<()> {
     let existing: Option<(String, bool, Option<String>)> = tx
         .query_row(
             "SELECT updated_at, bookmarked, bookmarked_at FROM thread
@@ -778,6 +812,99 @@ mod tests {
     }
 
     #[test]
+    fn should_add_reminders_the_user_does_not_have_and_keep_local_ones() {
+        const IN_BACKUP: &str = "2026-01-20T11:00:00.500+02:00";
+        const SEEN_IN_BACKUP: &str = "2026-01-21T08:00:00Z";
+        const LOCAL: &str = "2026-03-01T09:00:00Z";
+        type Stored = (Option<String>, bool, Option<String>);
+        type Time = Option<&'static str>;
+        let some = |text: &str| Some(text.to_owned());
+        // (name, in the backup, seen in the backup, stored before, expected)
+        let cases: [(&str, Time, Time, Time, Stored); 5] = [
+            (
+                "not seen, in the past",
+                Some(IN_BACKUP),
+                None,
+                None,
+                (some("2026-01-20T09:00:00Z"), false, None),
+            ),
+            (
+                "seen",
+                Some(IN_BACKUP),
+                Some(SEEN_IN_BACKUP),
+                None,
+                (some("2026-01-20T09:00:00Z"), true, some(SEEN_IN_BACKUP)),
+            ),
+            (
+                "both have one",
+                Some(IN_BACKUP),
+                Some(SEEN_IN_BACKUP),
+                Some(LOCAL),
+                (some(LOCAL), false, None),
+            ),
+            (
+                "only the local one",
+                None,
+                None,
+                Some(LOCAL),
+                (some(LOCAL), false, None),
+            ),
+            ("neither", None, None, None, (None, false, None)),
+        ];
+        for (name, reminder, seen, local, expected) in cases {
+            let (_a, source) = populated();
+            let mut value = value_of(&source);
+            let thread = &mut value["accounts"][0]["threads"][0];
+            thread["reminderAt"] = json!(reminder);
+            thread["reminderSeenAt"] = json!(seen);
+            let backup = validate_value(&value).unwrap();
+            let (_b, mut target) = temp_db();
+            add_account(&target, 1, "octo");
+            if local.is_some() {
+                add_thread(&target, "101", "2026-01-02T00:00:00Z");
+                target
+                    .execute("UPDATE thread SET reminder_at = ?1", [local])
+                    .unwrap();
+            }
+
+            merge_into(&mut target, &backup).unwrap();
+
+            let stored: Stored = target
+                .query_row(
+                    "SELECT reminder_at, reminder_is_due, reminder_seen_at
+                     FROM thread WHERE id = '101'",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .unwrap();
+            assert_eq!(stored, expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn should_import_a_thread_of_a_version_4_backup_with_no_reminder() {
+        let (_a, mut conn) = populated();
+        let mut value = value_of(&conn);
+        value["version"] = json!(4);
+        for thread in value["accounts"][0]["threads"].as_array_mut().unwrap() {
+            let thread = thread.as_object_mut().unwrap();
+            thread.remove("reminderAt").unwrap();
+            thread.remove("reminderSeenAt").unwrap();
+        }
+        let at = "2026-03-01T09:00:00Z".parse().unwrap();
+        threads::set_reminder(&conn, &["101".to_owned()], at).unwrap();
+
+        merge_into(&mut conn, &validate_value(&value).unwrap()).unwrap();
+
+        let reminders: Vec<Option<String>> = build(&conn, prefs()).unwrap().accounts[0]
+            .threads
+            .iter()
+            .map(|thread| thread.reminder_at.clone())
+            .collect();
+        assert_eq!(reminders, [Some("2026-03-01T09:00:00Z".to_owned()), None]);
+    }
+
+    #[test]
     fn should_replace_alert_rules_by_key_and_keep_local_only_keys() {
         let (_a, source) = populated();
         let backup = validate(&export_bytes(&source, prefs()), &RULES).unwrap();
@@ -1160,11 +1287,26 @@ mod tests {
 
     #[test]
     fn should_report_damaged_for_a_bad_enum_value_or_a_missing_preference() {
-        use ImportRefusal::{OwnerType, Shape};
+        use ImportRefusal::{OwnerType, ReminderTime, Shape};
 
         let (_a, conn) = populated();
         type Edit = fn(&mut Value);
-        let paths: [(Edit, ImportRefusal); 7] = [
+        let paths: [(Edit, ImportRefusal); 10] = [
+            (
+                |v| v["accounts"][0]["threads"][0]["reminderAt"] = json!("tomorrow"),
+                ReminderTime,
+            ),
+            (
+                |v| v["accounts"][0]["threads"][0]["reminderSeenAt"] = json!("tomorrow"),
+                ReminderTime,
+            ),
+            (
+                |v| {
+                    v["accounts"][0]["threads"][0]["reminderSeenAt"] =
+                        json!("9999-12-30T00:00:00Z");
+                },
+                ReminderTime,
+            ),
             (|v| v["preferences"]["colorMode"] = json!("sepia"), Shape),
             (
                 |v| v["accounts"][0]["threads"][0]["subjectType"] = json!("Nope"),

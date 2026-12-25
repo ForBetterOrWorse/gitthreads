@@ -58,6 +58,7 @@ function makeThread(id: string, overrides: Partial<Thread> = {}): Thread {
     activityAt: '2026-01-01T00:00:00Z',
     updates: [],
     bookmarked: false,
+    reminder: null,
     unsubscribed: false,
     isDone: false,
     newSince: null,
@@ -938,6 +939,132 @@ describe('inbox store', () => {
       await useInboxStore.getState().applyAction('read', ['a:mention', 'a:review-requested']);
 
       expect(announce.mock.calls).toEqual([['Marked as read: 2 items']]);
+    });
+  });
+
+  describe('reminders', () => {
+    const dueAt = '2026-02-01T09:00:00.000Z';
+    const reminder = { dueAt, isDue: false, leavesAt: null };
+    const inboxKeys = () =>
+      useInboxStore
+        .getState()
+        .visibleThreads()
+        .filter((thread) => !thread.isDone)
+        .map((thread) => thread.rowKey);
+
+    it('should show a set reminder at once, keep the thread in Inbox, and keep it after loading held updates', async () => {
+      const answer = deferred<ActionOutcome>();
+      installTauriMocks({ set_reminder: () => answer.promise });
+      useInboxStore.setState({ threads: [makeThread('a')], incoming: [makeThread('a', { title: 'newer' })] });
+
+      const saving = useInboxStore.getState().setReminder('a', dueAt);
+
+      expect(useInboxStore.getState().visibleThreads()[0].reminder).toEqual(reminder);
+      expect(inboxKeys()).toEqual(['a']);
+
+      // Only the reminder is taken from the returned row, whose read state may count held changes.
+      answer.resolve({ threads: [makeThread('a', { reminder, unread: false })], removedRowKeys: [] });
+      await saving;
+
+      expect(useInboxStore.getState().threads[0]).toMatchObject({ reminder, unread: true });
+      useInboxStore.getState().showHeld();
+      expect(useInboxStore.getState().visibleThreads()[0]).toMatchObject({ reminder, title: 'newer' });
+    });
+
+    it('should roll a reminder back and say so when it cannot be saved', async () => {
+      installTauriMocks({
+        set_reminder: () => {
+          throw new Error('disk full');
+        },
+      });
+      useInboxStore.setState({ threads: [makeThread('a')] });
+
+      await useInboxStore.getState().setReminder('a', dueAt);
+
+      expect(useInboxStore.getState().visibleThreads()[0].reminder).toBeNull();
+      expect(useViewStore.getState().failure?.message).toBe("Couldn't set the reminder. Free up disk space on your computer, then try again.");
+    });
+
+    it('should take a Done thread without a bookmark out when its reminder is removed', async () => {
+      const answer = deferred<ActionOutcome>();
+      installTauriMocks({ remove_reminder: () => answer.promise });
+      useInboxStore.setState({ threads: [makeThread('a', { isDone: true, reminder })] });
+
+      const saving = useInboxStore.getState().removeReminder('a');
+
+      expect(useInboxStore.getState().visibleThreads()).toEqual([]);
+
+      answer.resolve({ threads: [], removedRowKeys: ['a'] });
+      await saving;
+      expect(useInboxStore.getState().threads).toEqual([]);
+    });
+
+    it.each([
+      { kind: 'done' as const, command: 'mark_done', overrides: {}, expected: { isDone: true, reminder } },
+      { kind: 'unbookmark' as const, command: 'set_bookmarked', overrides: { isDone: true, bookmarked: true }, expected: { bookmarked: false, reminder } },
+    ])('should keep a thread that has a reminder through $kind', async ({ kind, command, overrides, expected }) => {
+      const answer = deferred<ActionOutcome>();
+      installTauriMocks({ [command]: () => answer.promise });
+      useInboxStore.setState({ threads: [makeThread('a', { ...overrides, reminder })] });
+
+      const saving = useInboxStore.getState().applyAction(kind, ['a']);
+
+      expect(useInboxStore.getState().visibleThreads()).toMatchObject([expected]);
+      answer.resolve(ok);
+      await saving;
+    });
+
+    it('should show a reminder that comes due while focused, although the newer activity is held', async () => {
+      const before = makeThread('a', { reminder });
+      const due = { ...reminder, isDue: true };
+      installTauriMocks({ get_inbox: () => ({ threads: [makeThread('a', { title: 'newer', activityAt: '2026-01-03T00:00:00Z', reminder: due })], sync, rateLimitHold: null, queueFailing: { kinds: [], autoDone: false, retryAt: null } }) });
+      useInboxStore.setState({ threads: [before] });
+      useWindowFocusStore.setState({ focused: true });
+      const stop = await useInboxStore.getState().subscribe();
+
+      await emitMockEvent('inbox-changed', { source: 'sync' });
+
+      await vi.waitFor(() => expect(useInboxStore.getState().incoming).not.toBeNull());
+      expect(useInboxStore.getState().threads[0]).toMatchObject({ title: 'a', reminder: due });
+      stop();
+    });
+
+    it('should leave the rows as they are when a held sync brings the same reminder', async () => {
+      installTauriMocks({ get_inbox: () => ({ threads: [makeThread('a', { reminder: { ...reminder } })], sync, rateLimitHold: null, queueFailing: { kinds: [], autoDone: false, retryAt: null } }) });
+      const threads = [makeThread('a', { reminder })];
+      useInboxStore.setState({ threads });
+      useWindowFocusStore.setState({ focused: true });
+      const stop = await useInboxStore.getState().subscribe();
+
+      await emitMockEvent('inbox-changed', { source: 'sync' });
+
+      await vi.waitFor(() => expect(useInboxStore.getState().incoming).not.toBeNull());
+      expect(useInboxStore.getState().threads).toBe(threads);
+      stop();
+    });
+
+    it('should move from Reminders to Inbox when the last reminder is removed, and not before', async () => {
+      installTauriMocks({ remove_reminder: ({ ids }) => (ids[0] === 'a' ? { threads: [makeThread('a')], removedRowKeys: [] } : { threads: [], removedRowKeys: ids }) });
+      useViewStore.setState({ nav: { kind: 'reminders' } });
+      useInboxStore.setState({ threads: [makeThread('a', { reminder }), makeThread('b', { isDone: true, reminder })] });
+
+      await useInboxStore.getState().removeReminder('a');
+
+      expect(useViewStore.getState().nav).toEqual({ kind: 'reminders' });
+
+      await useInboxStore.getState().removeReminder('b');
+
+      expect(useViewStore.getState().nav).toEqual({ kind: 'inbox' });
+    });
+
+    it('should drop a row from the selection when removing its reminder takes it out of Reminders', async () => {
+      installTauriMocks({ remove_reminder: ({ ids }) => (ids[0] === 'a' ? { threads: [makeThread('a')], removedRowKeys: [] } : { threads: [], removedRowKeys: ids }) });
+      useViewStore.setState({ nav: { kind: 'reminders' }, selection: new Set(['a', 'b']) });
+      useInboxStore.setState({ threads: [makeThread('a', { reminder }), makeThread('b', { reminder })] });
+
+      await useInboxStore.getState().removeReminder('a');
+
+      expect([...useViewStore.getState().selection]).toEqual(['b']);
     });
   });
 });
