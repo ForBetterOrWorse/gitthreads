@@ -7,6 +7,7 @@ import { BannerSlot } from '../app-shell/banner-slot';
 import { describeSignInProblem, type SignInPurpose } from '../feedback/github-errors';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
 import { ExternalLinkButton } from '../external-button';
+import { InlineCode } from '../inline-code';
 import { neededScopes } from './needed-scopes';
 import { newTokenUrl } from './new-token-url';
 import { OtherAccountBanner, otherAccountText } from './other-account-banner';
@@ -80,7 +81,7 @@ function scopeList(scopes: string[], lastSeparator = ', '): ReactNode {
   return scopes.map((scope, index) => (
     <span key={scope}>
       {index === 0 ? null : index === scopes.length - 1 ? lastSeparator : ', '}
-      <code className={styles.code}>{scope}</code>
+      <InlineCode>{scope}</InlineCode>
     </span>
   ));
 }
@@ -188,17 +189,17 @@ export function TokenPanel({ onSubmit, error, busy, submitLabel = 'Sign in', suc
             {keepProjectScope ? 'Keep only these four scopes selected:' : 'Keep only these three scopes selected:'}
             <ul className={styles.scopes}>
               <li>
-                <code className={styles.code}>notifications</code> to read your inbox.
+                <InlineCode>notifications</InlineCode> to read your inbox.
               </li>
               <li>
-                <code className={styles.code}>read:org</code> to see your organizations and teams.
+                <InlineCode>read:org</InlineCode> to see your organizations and teams.
               </li>
               <li>
-                <code className={styles.code}>repo</code> to read conversations and check mentions in private repositories, and to delete merged branches.
+                <InlineCode>repo</InlineCode> to read conversations and check mentions in private repositories, and to delete merged branches.
               </li>
               {keepProjectScope ? (
                 <li>
-                  <code className={styles.code}>read:project</code> to show project changes in conversations.
+                  <InlineCode>read:project</InlineCode> to show project changes in conversations.
                 </li>
               ) : null}
             </ul>

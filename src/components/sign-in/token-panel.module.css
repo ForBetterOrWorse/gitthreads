@@ -13,14 +13,6 @@
   margin-block-start: var(--base-size-8);
 }
 
-.code {
-  padding-inline: var(--base-size-4);
-  border-radius: var(--borderRadius-medium);
-  background-color: var(--bgColor-neutral-muted);
-  font-family: var(--fontStack-monospace);
-  font-size: var(--text-codeInline-size);
-}
-
 .disclosure {
   /* The list's own indent plus a little, so the card sits under the bullets of step 2. */
   margin-inline-start: calc(var(--base-size-24) + var(--base-size-2));

@@ -7,6 +7,7 @@ import type { AutoDoneFilter } from '../../ipc/bindings/AutoDoneFilter';
 import type { AutoDoneFilterChoices } from '../../ipc/bindings/AutoDoneFilterChoices';
 import { deleteAutoDoneRule, getAutoDoneChoices, getAutoDoneRules, setAutoDoneRuleEnabled } from '../../ipc/commands';
 import { AUTO_DONE_RULE_DELETE_FAILED } from '../feedback/github-errors';
+import { InlineCode } from '../inline-code';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
 import { describeAutoDoneRule, sentenceText, type SentencePart } from './auto-done-sentence';
 import styles from './auto-done-settings.module.css';
@@ -29,15 +30,7 @@ function withId(current: ReadonlySet<number>, id: number, present: boolean): Set
 
 /** A rule's sentence, with the values the user chose set apart from the words around them. */
 function RuleSentence({ parts }: { parts: SentencePart[] }) {
-  return parts.map(({ text, chosen }, index) =>
-    chosen ? (
-      <code key={index} className={styles.value}>
-        {text}
-      </code>
-    ) : (
-      text
-    )
-  );
+  return parts.map(({ text, chosen }, index) => (chosen ? <InlineCode key={index}>{text}</InlineCode> : text));
 }
 
 type RuleRowProps = {

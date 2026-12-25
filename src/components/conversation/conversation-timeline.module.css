@@ -35,15 +35,6 @@
   color: var(--fgColor-default);
 }
 
-.ref {
-  padding-inline: var(--base-size-4);
-  border-radius: var(--borderRadius-medium);
-  background-color: var(--bgColor-neutral-muted);
-  color: var(--fgColor-default);
-  font-family: var(--fontStack-monospace);
-  font-size: var(--text-body-size-small);
-}
-
 .linkedReference {
   display: block;
   margin-block-start: var(--base-size-4);

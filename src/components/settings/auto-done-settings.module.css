@@ -33,14 +33,3 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
-
-/* A value moves to the next line whole, and wraps inside its box only when it is longer than a line. */
-.value {
-  display: inline-block;
-  max-inline-size: 100%;
-  padding-inline: var(--base-size-4);
-  border-radius: var(--borderRadius-medium);
-  background-color: var(--bgColor-neutral-muted);
-  font-family: var(--fontStack-monospace);
-  font-size: var(--text-codeInline-size);
-}

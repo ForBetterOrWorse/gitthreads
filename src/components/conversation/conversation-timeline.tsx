@@ -39,7 +39,7 @@ import {
   TrashIcon,
   XCircleFillIcon,
 } from '@primer/octicons-react';
-import { Avatar, Label, RelativeTime, Stack, Timeline, VisuallyHidden } from '@primer/react';
+import { Avatar, BranchName, Label, RelativeTime, Stack, Timeline, VisuallyHidden } from '@primer/react';
 import '@primer/css/dist/markdown.css';
 import { Fragment, type ReactNode, memo, useEffect, useMemo, useRef, useState } from 'react';
 import { useSessionStore } from '../../store/session-store';
@@ -63,6 +63,7 @@ import type { LinkedDiscussion } from '../../ipc/bindings/LinkedDiscussion';
 import type { LinkedProject } from '../../ipc/bindings/LinkedProject';
 import type { LinkedSubject } from '../../ipc/bindings/LinkedSubject';
 import { AuthorTag } from '../author-tag';
+import { InlineCode } from '../inline-code';
 import { LinkDelegation } from '../link-delegation';
 import { SanitizedHtml } from '../sanitized-html';
 import { collapseToEvents, condenseLongThread, expandRuns, foldEnd, isEntry, SHOWN_AT_EACH_END, type Segment } from './collapse-to-events';
@@ -305,19 +306,19 @@ function forcePush(event: { refName: string | null; beforeOid: string | null; af
         `the ${branch}`
       ) : (
         <>
-          the <code className={styles.ref}>{event.refName}</code> {branch}
+          the <BranchName as="span">{event.refName}</BranchName> {branch}
         </>
       )}
       {event.beforeOid !== null && (
         <>
           {' '}
-          from <code className={styles.ref}>{event.beforeOid}</code>
+          from <InlineCode>{event.beforeOid}</InlineCode>
         </>
       )}
       {event.afterOid !== null && (
         <>
           {' '}
-          to <code className={styles.ref}>{event.afterOid}</code>
+          to <InlineCode>{event.afterOid}</InlineCode>
         </>
       )}
     </>
@@ -341,7 +342,7 @@ function eventVerb(event: ConversationEvent): ReactNode {
           {event.refName !== null && (
             <>
               {' '}
-              into <code className={styles.ref}>{event.refName}</code>
+              into <BranchName as="span">{event.refName}</BranchName>
             </>
           )}
         </>
@@ -420,19 +421,19 @@ function eventVerb(event: ConversationEvent): ReactNode {
         'deleted the base branch'
       ) : (
         <>
-          deleted the <code className={styles.ref}>{event.refName}</code> base branch
+          deleted the <BranchName as="span">{event.refName}</BranchName> base branch
         </>
       );
     case 'automaticBaseChangeSucceeded':
       return (
         <>
-          automatically changed the base branch from <code className={styles.ref}>{event.oldBase}</code> to <code className={styles.ref}>{event.newBase}</code>
+          automatically changed the base branch from <BranchName as="span">{event.oldBase}</BranchName> to <BranchName as="span">{event.newBase}</BranchName>
         </>
       );
     case 'automaticBaseChangeFailed':
       return (
         <>
-          failed to automatically change the base branch from <code className={styles.ref}>{event.oldBase}</code> to <code className={styles.ref}>{event.newBase}</code>
+          failed to automatically change the base branch from <BranchName as="span">{event.oldBase}</BranchName> to <BranchName as="span">{event.newBase}</BranchName>
         </>
       );
     case 'readyForReview':
@@ -448,13 +449,13 @@ function eventVerb(event: ConversationEvent): ReactNode {
     case 'headRefDeleted':
       return (
         <>
-          deleted the <code className={styles.ref}>{event.refName}</code> branch
+          deleted the <BranchName as="span">{event.refName}</BranchName> branch
         </>
       );
     case 'headRefRestored':
       return (
         <>
-          restored the <code className={styles.ref}>{event.refName}</code> branch
+          restored the <BranchName as="span">{event.refName}</BranchName> branch
         </>
       );
     case 'locked':
@@ -643,7 +644,7 @@ function eventVerb(event: ConversationEvent): ReactNode {
     case 'baseRefChanged':
       return (
         <>
-          changed the base branch from <code className={styles.ref}>{event.previousRef}</code> to <code className={styles.ref}>{event.currentRef}</code>
+          changed the base branch from <BranchName as="span">{event.previousRef}</BranchName> to <BranchName as="span">{event.currentRef}</BranchName>
         </>
       );
     case 'unassigned':
