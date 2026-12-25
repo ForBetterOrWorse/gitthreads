@@ -115,6 +115,28 @@ pub async fn set_bookmarked(
     Ok(outcome)
 }
 
+#[tauri::command]
+pub async fn set_reminder(
+    app: AppHandle,
+    ids: Vec<String>,
+    due_at: String,
+) -> Result<ActionOutcome, AppError> {
+    actions::set_reminder(&app.state::<AppState>().db, ids, &due_at, Timestamp::now())
+}
+
+#[tauri::command]
+pub async fn remove_reminder(app: AppHandle, ids: Vec<String>) -> Result<ActionOutcome, AppError> {
+    actions::remove_reminder(&app.state::<AppState>().db, ids)
+}
+
+#[tauri::command]
+pub async fn mark_reminder_seen(
+    app: AppHandle,
+    ids: Vec<String>,
+) -> Result<ActionOutcome, AppError> {
+    actions::mark_reminder_seen(&app.state::<AppState>().db, ids, Timestamp::now())
+}
+
 /// Sets `read` on the listed events of one event category of a thread. No request is sent. A
 /// whole-thread category has no read state of its own, because its item is the thread.
 pub fn write_attention_read(

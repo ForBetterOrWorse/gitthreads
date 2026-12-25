@@ -1500,6 +1500,20 @@ pub fn live_row_ids(conn: &Connection, thread_id: &str) -> rusqlite::Result<Vec<
         .collect())
 }
 
+/// Whether any stored notification of the row `thread_id` belongs to has a reminder, Done ones
+/// included.
+pub fn row_has_reminder(conn: &Connection, thread_id: &str) -> rusqlite::Result<bool> {
+    conn.query_row(
+        &format!(
+            "SELECT EXISTS (SELECT 1 FROM ({members}) m CROSS JOIN thread t ON t.id = m.id
+                            WHERE t.reminder_at IS NOT NULL)",
+            members = member_ids_sql(true),
+        ),
+        params![attention_events::ids_json(&[thread_id.to_owned()])],
+        |row| row.get(0),
+    )
+}
+
 /// A notification of a pull request that is in the inbox: the pull request's own, or a CI
 /// notification of one of its runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
