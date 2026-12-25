@@ -34,6 +34,7 @@
     "debug:mock-app": "pnpm build:debug && GITTHREADS_MOCK=1 GITTHREADS_API_URL=http://127.0.0.1:4010 GITTHREADS_GRAPHQL_URL=http://127.0.0.1:4010/graphql GITTHREADS_OAUTH_URL=http://127.0.0.1:4010 GITTHREADS_UPDATE_URL=http://127.0.0.1:4010/updates/latest.json src-tauri/target/debug/bundle/macos/GitThreads.app/Contents/MacOS/GitThreads"
   },
   "dependencies": {
+    "@internationalized/date": "3.12.4",
     "@primer/css": "22.3.4",
     "@primer/octicons-react": "19.43.1",
     "@primer/primitives": "11.10.1",
@@ -42,6 +43,7 @@
     "@tauri-apps/api": "2.13.0",
     "@tauri-apps/plugin-os": "2.4.0",
     "react": "19.3.1",
+    "react-aria-components": "1.23.0",
     "react-dom": "19.3.1",
     "react-resizable-panels": "4.27.2",
     "zustand": "5.1.0"

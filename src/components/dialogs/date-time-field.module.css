@@ -1,0 +1,50 @@
+/* Matches Primer's TextInput, which can only wrap a native input. */
+.input {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--control-medium-size);
+  padding-inline: var(--base-size-12);
+  border: var(--borderWidth-thin) solid var(--control-borderColor-rest);
+  border-radius: var(--borderRadius-medium);
+  background-color: var(--bgColor-default);
+  box-shadow: var(--shadow-inset);
+  font-size: var(--text-body-size-medium);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--base-size-20);
+  /* Keeps the spaces between parts, which a flex container drops. */
+  white-space: pre;
+  cursor: text;
+}
+
+.input:focus-within {
+  border-color: var(--borderColor-accent-emphasis);
+  outline: var(--borderWidth-thick) solid var(--borderColor-accent-emphasis);
+  outline-offset: -1px;
+}
+
+.input[data-invalid] {
+  border-color: var(--borderColor-danger-emphasis);
+}
+
+.input[data-invalid]:focus-within {
+  outline-color: var(--borderColor-danger-emphasis);
+}
+
+.part {
+  padding-inline: var(--base-size-2);
+  border-radius: var(--borderRadius-small);
+}
+
+.part[data-type='literal'] {
+  padding-inline: 0;
+}
+
+.part[data-placeholder] {
+  color: var(--fgColor-muted);
+}
+
+.part[data-focused] {
+  background-color: var(--bgColor-accent-emphasis);
+  color: var(--fgColor-onEmphasis);
+  outline: none;
+}

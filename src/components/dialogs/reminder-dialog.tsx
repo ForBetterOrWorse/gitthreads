@@ -1,8 +1,9 @@
-import { Banner, Dialog, FormControl, Radio, RadioGroup, Stack, TextInput, type DialogButtonProps } from '@primer/react';
+import type { CalendarDateTime } from '@internationalized/date';
+import { Banner, Dialog, FormControl, Radio, RadioGroup, Stack, type DialogButtonProps } from '@primer/react';
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { flushSync } from 'react-dom';
 import { focusAfterLastInput, focusPane } from '../../hooks/focus-pane';
-import { checkCustomTime, defaultCustomTime, latestReminderTime, presetTime, reminderPresets, toFieldValue, type CustomTimeProblem, type PresetId } from '../../inbox/reminder-times';
+import { checkCustomTime, defaultCustomTime, presetTime, reminderPresets, type CustomTimeProblem, type PresetId } from '../../inbox/reminder-times';
 import type { Thread } from '../../ipc/bindings/Thread';
 import type { ThreadReminder } from '../../ipc/bindings/ThreadReminder';
 import { reminderState } from '../../inbox/reminder-state';
@@ -12,6 +13,7 @@ import { formatDateTime } from '../app-shell/format-time';
 import { leavesWhen } from '../thread-list/reminder-text';
 import { SubjectIcon } from '../thread-list/subject-icon';
 import { useStartOfToday } from '../thread-list/use-start-of-today';
+import { DateTimeField, type DateTimeFieldHandle } from './date-time-field';
 import styles from './reminder-dialog.module.css';
 
 const PRESET_LABELS: Record<PresetId, string> = { laterToday: 'Later today', tomorrow: 'Tomorrow', nextWeek: 'Next week' };
@@ -92,10 +94,10 @@ function ReminderForm({ thread }: { thread: Thread }) {
     return { presets: reminderPresets(now), openedAt: now };
   });
   const [choice, setChoice] = useState<PresetId | 'custom'>(presets[0].id);
-  const [value, setValue] = useState(() => toFieldValue(defaultCustomTime(openedAt)));
+  const [value, setValue] = useState<CalendarDateTime | null>(() => defaultCustomTime(openedAt));
   const [problem, setProblem] = useState<CustomTimeProblem | null>(null);
   const firstChoiceRef = useRef<HTMLInputElement>(null);
-  const fieldRef = useRef<HTMLInputElement>(null);
+  const fieldRef = useRef<DateTimeFieldHandle>(null);
   const formId = useId();
   const today = useStartOfToday();
   const title = reminder ? 'Change reminder' : 'Set reminder';
@@ -107,11 +109,13 @@ function ReminderForm({ thread }: { thread: Thread }) {
     </Stack>
   );
 
-  function submit() {
+  function handleSubmit(event: FormEvent) {
+    event.preventDefault();
     const now = new Date();
     let time: Date;
     if (choice === 'custom') {
-      const result = checkCustomTime(value, now);
+      const isBlank = value === null || fieldRef.current?.hasBlankPart();
+      const result = checkCustomTime(isBlank ? '' : value.toString(), now);
       if ('problem' in result) {
         // Rendered before focus moves, so the field is read with its message.
         flushSync(() => setProblem(result.problem));
@@ -126,15 +130,10 @@ function ReminderForm({ thread }: { thread: Thread }) {
     close();
   }
 
-  function handleSubmit(event: FormEvent) {
-    event.preventDefault();
-    submit();
-  }
-
-  function handleFieldKeyDown(event: KeyboardEvent) {
+  // The browser submits the form on Return in a radio button, which would save Custom before the user has seen its date.
+  function handleRadioKeyDown(event: KeyboardEvent) {
     if (event.key === 'Enter') {
       event.preventDefault();
-      submit();
     }
   }
 
@@ -150,8 +149,7 @@ function ReminderForm({ thread }: { thread: Thread }) {
 
   return (
     <Dialog title={title} subtitle={subtitle} width="large" position={{ narrow: 'fullscreen', regular: 'center' }} initialFocusRef={firstChoiceRef} onClose={close} footerButtons={footerButtons}>
-      {/* The field's own message replaces the browser's, which `min` and `max` would otherwise show. */}
-      <form id={formId} noValidate onSubmit={handleSubmit}>
+      <form id={formId} onSubmit={handleSubmit}>
         <Stack gap="normal">
           {reminder ? (
             <Banner
@@ -168,34 +166,20 @@ function ReminderForm({ thread }: { thread: Thread }) {
             <RadioGroup.Label>{reminder ? 'New time' : 'Time'}</RadioGroup.Label>
             {presets.map(({ id, time }, index) => (
               <FormControl key={id}>
-                <Radio ref={index === 0 ? firstChoiceRef : undefined} value={id} defaultChecked={index === 0} />
+                <Radio ref={index === 0 ? firstChoiceRef : undefined} value={id} defaultChecked={index === 0} onKeyDown={handleRadioKeyDown} />
                 <FormControl.Label>{PRESET_LABELS[id]}</FormControl.Label>
                 <FormControl.Caption>{formatPresetTime(time)}</FormControl.Caption>
               </FormControl>
             ))}
             <FormControl>
-              <Radio value="custom" />
+              <Radio value="custom" onKeyDown={handleRadioKeyDown} />
               <FormControl.Label>Custom</FormControl.Label>
             </FormControl>
           </RadioGroup>
           {choice === 'custom' ? (
-            <FormControl required className={styles.custom}>
-              <FormControl.Label>Date and time</FormControl.Label>
-              <TextInput
-                ref={fieldRef}
-                type="datetime-local"
-                value={value}
-                min={toFieldValue(openedAt)}
-                max={toFieldValue(latestReminderTime(openedAt))}
-                validationStatus={problem ? 'error' : undefined}
-                onChange={(event) => {
-                  setValue(event.target.value);
-                  setProblem(null);
-                }}
-                onKeyDown={handleFieldKeyDown}
-              />
-              {problem ? <FormControl.Validation variant="error">{PROBLEM_MESSAGES[problem]}</FormControl.Validation> : <FormControl.Caption>Up to 3 months from now.</FormControl.Caption>}
-            </FormControl>
+            <div className={styles.custom}>
+              <DateTimeField ref={fieldRef} label="Date and time" caption="Up to 3 months from now." error={problem && PROBLEM_MESSAGES[problem]} value={value} onChange={setValue} onEdit={() => setProblem(null)} />
+            </div>
           ) : null}
         </Stack>
       </form>
