@@ -76,7 +76,7 @@ export function ConversationHeader({ thread, attention = null, conversation, una
         </div>
         <Stack direction="horizontal" wrap="wrap" align="center" justify="end" gap="condensed" className={styles.actions}>
           <ActionBar aria-label="Thread actions" size="small" flush>
-            <ThreadActionButtons thread={thread} attention={attention} unavailableReason={unavailableReason} onAction={(kind, key) => runTriageAction(kind, [key])} limit={Infinity} inActionBar />
+            <ThreadActionButtons thread={thread} attention={attention} unavailableReason={unavailableReason} onAction={(kind, key) => runTriageAction(kind, [key])} limit={5} inActionBar />
           </ActionBar>
         </Stack>
       </Stack>

@@ -60,6 +60,7 @@ describe('ConversationHeader', () => {
     expect(screen.getByRole('button', { name: 'Remove bookmark' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Mark as done' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Unsubscribe' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'More actions' })).not.toBeInTheDocument();
   });
 
   it('should offer Subscribe instead of Unsubscribe on an unsubscribed thread and run it', async () => {
@@ -70,8 +71,9 @@ describe('ConversationHeader', () => {
     useInboxStore.setState({ threads: [thread] });
     render(<ConversationHeader thread={thread} conversation={null} unavailableReason={null} />);
 
-    expect(screen.queryByRole('button', { name: 'Unsubscribe' })).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Subscribe' }));
+    await user.click(screen.getByRole('button', { name: 'More actions' }));
+    expect(screen.queryByRole('menuitem', { name: /^Unsubscribe/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('menuitem', { name: /^Subscribe/ }));
 
     await vi.waitFor(() => expect(subscribe).toHaveBeenCalledWith({ ids: ['t1'] }));
   });
@@ -84,18 +86,19 @@ describe('ConversationHeader', () => {
     useInboxStore.setState({ threads: [thread] });
     render(<ConversationHeader thread={thread} conversation={null} unavailableReason="Unavailable offline" />);
 
-    for (const name of ['Mark as done', 'Unsubscribe']) {
-      const button = screen.getByRole('button', { name });
-      await user.click(button);
-      expect(button).toHaveAttribute('aria-disabled', 'true');
-      expect(button).not.toBeDisabled();
-      expect(button).toHaveAccessibleDescription('Unavailable offline');
-    }
+    const done = screen.getByRole('button', { name: 'Mark as done' });
+    await user.click(done);
+    expect(done).toHaveAttribute('aria-disabled', 'true');
+    expect(done).not.toBeDisabled();
+    expect(done).toHaveAccessibleDescription('Unavailable offline');
+    expect(screen.getByRole('button', { name: 'Mark as unread' })).not.toHaveAttribute('aria-disabled', 'true');
+
+    await user.click(screen.getByRole('button', { name: 'More actions' }));
+    const unsubscribe = screen.getByRole('menuitem', { name: /^Unsubscribe/ });
+    await user.click(unsubscribe);
+    expect(unsubscribe).toHaveTextContent('Unavailable offline');
     expect(command).not.toHaveBeenCalled();
-    for (const name of ['Mark as unread', 'Bookmark']) {
-      expect(screen.getByRole('button', { name })).not.toHaveAttribute('aria-disabled', 'true');
-    }
-    await user.click(screen.getByRole('button', { name: 'Bookmark' }));
+    await user.click(screen.getByRole('menuitem', { name: /^Bookmark/ }));
     await vi.waitFor(() => expect(command).toHaveBeenCalledOnce());
   });
 
