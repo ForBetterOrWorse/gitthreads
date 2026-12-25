@@ -270,6 +270,7 @@ A rule is a set of conditions on the author, label, repository, type, and status
 - **It marks Done and doesn't unsubscribe,** so a thread that is reopened comes back unless a rule covers it again (`docs/adr/2026-12-10-auto-done-by-redone.md`).
 - **Only new activity counts, and turning a rule On sweeps nothing.** A sweep would spend a burst of requests and take threads out of the list the user didn't expect to lose. The user can clear older threads with the Filter menu and a bulk Done. Changing a rule's conditions starts it afresh for the same reason, and so does an import that adds a rule or turns one On.
 - **The user's own Delete branch counts as new activity** on a merged or closed pull request. GitHub doesn't update a pull request when its branch is deleted, and pressing the button shows the user is finished with it. For a branch deleted elsewhere, the app asks GitHub on a timer. It doesn't use `git ls-remote`, because it keeps no clones, a private repository would need the token handed to a git process, and it costs a call per repository.
+- **With no rules, the page suggests a few that one press adds.** They are for a user new to the feature, so each is simple enough to add without opening the form: finished pull requests from one kind of author. Closed issues aren't suggested, because a user may follow an issue to learn how it ended. The page picks the suggestions when it opens, so a rule the user just deleted isn't offered straight back.
 
 ### Conditions
 

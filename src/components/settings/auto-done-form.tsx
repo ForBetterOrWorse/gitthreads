@@ -11,7 +11,7 @@ import type { AutoDoneFilterSave } from '../../ipc/bindings/AutoDoneFilterSave';
 import { countAutoDoneMatches, saveAutoDoneRule } from '../../ipc/commands';
 import { AUTO_DONE_RULE_EXISTS, AUTO_DONE_RULE_SAVE_FAILED } from '../feedback/github-errors';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
-import { conditionsFromDraft, describeDraft, describeMatches, draftProblems, emptyRow, isComplete, replaceRow, type DraftRow } from './auto-done-draft';
+import { conditionsFromDraft, describeDraft, describeMatches, draftProblems, emptyRow, isComplete, replaceRow, type DraftRow, type StillShown } from './auto-done-draft';
 import styles from './auto-done-form.module.css';
 import { ConditionRow } from './condition-row';
 import { TitledBox } from './titled-box';
@@ -43,6 +43,33 @@ function useMatchCount(conditions: AutoDoneFilterConditions | null): number | nu
   return answer !== null && answer.key === key ? answer.count : null;
 }
 
+/** The matches that stay in the inbox: a list when both open and ended ones can, else one sentence. */
+function StillShownText({ open, ended }: StillShown) {
+  const listedIn = (
+    <>
+      {ended} <Text weight="semibold">Mentioned you</Text>
+    </>
+  );
+  if (open === null || ended === null) {
+    return (
+      <Text as="p" size="medium" className={styles.line}>
+        {open ?? listedIn}.
+      </Text>
+    );
+  }
+  return (
+    <div>
+      <Text as="p" size="medium" className={styles.line}>
+        This rule won't mark these as done:
+      </Text>
+      <ul className={styles.stillShown}>
+        <li>{open}</li>
+        <li>{listedIn}</li>
+      </ul>
+    </div>
+  );
+}
+
 type AutoDoneFormProps = {
   /** The rule being edited, or `null` for a new one. */
   ruleId: number | null;
@@ -58,6 +85,7 @@ export function AutoDoneForm({ ruleId, initialRows, choices, onSaved, onCancel }
   const [saveError, setSaveError] = useState<string | null>(null);
   const [addedKey, setAddedKey] = useState<number | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
+  const rowsRef = useRef<HTMLUListElement>(null);
   const savingRef = useRef(false);
   const titleId = useId();
   const tooBroadId = useId();
@@ -70,7 +98,7 @@ export function AutoDoneForm({ ruleId, initialRows, choices, onSaved, onCancel }
   useAnnounceOnShow(saveError);
 
   function rowElement(index: number): HTMLElement | undefined {
-    return formRef.current?.querySelectorAll<HTMLElement>('li')[index];
+    return rowsRef.current?.querySelectorAll<HTMLElement>('li')[index];
   }
 
   // A frame later, so the Enter that opened the form from a menu can't also press the button that takes focus.
@@ -146,12 +174,12 @@ export function AutoDoneForm({ ruleId, initialRows, choices, onSaved, onCancel }
           title="Mark as done when all of these match"
           titleId={titleId}
           action={
-            <Button type="button" size="small" leadingVisual={PlusIcon} aria-describedby={tooBroad ? tooBroadId : undefined} data-add-condition onClick={addRow}>
+            <Button type="button" leadingVisual={PlusIcon} aria-describedby={tooBroad ? tooBroadId : undefined} data-add-condition onClick={addRow}>
               Add condition
             </Button>
           }
         >
-          <ul aria-labelledby={titleId} className={styles.rows}>
+          <ul ref={rowsRef} aria-labelledby={titleId} className={styles.rows}>
             {rows.map((row, index) => (
               <ConditionRow key={row.key} row={row} rows={rows} choices={choices} error={submitted ? problems.rows.get(row.key) : undefined} onChange={(next) => change(replaceRow(rows, next))} onRemove={() => removeRow(index)} />
             ))}
@@ -168,9 +196,7 @@ export function AutoDoneForm({ ruleId, initialRows, choices, onSaved, onCancel }
               {count === null ? null : `${describeMatches(rows, count)} `}
               {description.effect}
             </Text>
-            <Text as="p" size="medium" className={styles.line}>
-              {description.stillShown}
-            </Text>
+            <StillShownText {...description.stillShown} />
           </Stack>
         ) : null}
         <Stack direction="horizontal" align="center" gap="condensed" wrap="wrap">

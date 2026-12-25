@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AutoDoneFilter } from '../../ipc/bindings/AutoDoneFilter';
 import { installTauriMocks } from '../../test/tauri-mocks';
-import { AUTO_DONE_RULE_DELETE_FAILED, SETTING_SAVE_FAILED } from '../feedback/github-errors';
+import { AUTO_DONE_RULE_DELETE_FAILED, AUTO_DONE_RULE_SAVE_FAILED, SETTING_SAVE_FAILED } from '../feedback/github-errors';
 import { setAnnouncer } from '../live-region/announce';
 import { useViewStore } from '../../store/view-store';
 import { useSessionStore } from '../../store/session-store';
@@ -49,6 +49,13 @@ describe('AutoDoneSettings', () => {
         }
         saved.push(args);
       },
+      // The core stores a rule's conditions in its own order.
+      save_auto_done_rule: ({ conditions }) => {
+        if (failing) {
+          throw new Error('disk full');
+        }
+        return { kind: 'saved', rule: { id: 9, enabled: true, conditions: { ...conditions, conditions: [...conditions.conditions].reverse() } } };
+      },
       delete_auto_done_rule: ({ id }) => {
         if (failing) {
           throw new Error('disk full');
@@ -68,6 +75,15 @@ describe('AutoDoneSettings', () => {
     await screen.findByRole('button', { name: sentence('one') });
     return user;
   }
+
+  async function openEmptyPage() {
+    const user = userEvent.setup();
+    render(<SettingsPage onBack={() => undefined} />);
+    await screen.findByText('No rules yet.');
+    return user;
+  }
+
+  const suggestion = (name: string) => screen.getByRole('button', { name: `Add suggested rule: ${name}` });
 
   async function chooseDelete(user: ReturnType<typeof userEvent.setup>, label: string) {
     await user.click(screen.getByRole('button', { name: moreName(label) }));
@@ -175,5 +191,47 @@ describe('AutoDoneSettings', () => {
     await confirmDelete(user, 'one');
 
     await waitFor(() => expect(screen.getByRole('heading', { level: 2, name: 'Auto-done' })).toHaveFocus());
+  });
+
+  it('should add a suggestion in one press, focus its rule, and still offer the others', async () => {
+    stored = [];
+    const user = await openEmptyPage();
+    await user.click(suggestion('Merged or closed pull requests authored by bots'));
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'More actions for Pull request is merged or closed, and author is Any bot' })).toHaveFocus());
+    expect(screen.getAllByRole('button', { name: /^Add suggested rule/ }).map((button) => button.getAttribute('aria-label'))).toEqual([
+      'Add suggested rule: Merged or closed pull requests authored by other people',
+      'Add suggested rule: Merged pull requests authored by you',
+    ]);
+  });
+
+  it('should not offer a suggestion again after its rule is deleted', async () => {
+    stored = [];
+    const user = await openEmptyPage();
+    await user.click(suggestion('Merged pull requests authored by you'));
+    await user.click(await screen.findByRole('button', { name: 'More actions for Pull request is merged, and author is You' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Delete' }));
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Delete' }));
+
+    await screen.findByText('No rules yet.');
+    expect(screen.getAllByRole('button', { name: /^Add suggested rule/ })).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: 'Add suggested rule: Merged pull requests authored by you' })).not.toBeInTheDocument();
+  });
+
+  it('should keep a suggestion that fails to save, say why, and add it on a later press', async () => {
+    stored = [];
+    failing = true;
+    const user = await openEmptyPage();
+    const add = suggestion('Merged pull requests authored by you');
+    await user.click(add);
+
+    await screen.findByText(AUTO_DONE_RULE_SAVE_FAILED);
+    expect(add).toHaveAccessibleDescription(expect.stringContaining(AUTO_DONE_RULE_SAVE_FAILED));
+
+    failing = false;
+    await user.click(add);
+
+    expect(await screen.findByRole('button', { name: 'Pull request is merged, and author is You' })).toBeInTheDocument();
+    expect(screen.queryByText(AUTO_DONE_RULE_SAVE_FAILED)).not.toBeInTheDocument();
   });
 });

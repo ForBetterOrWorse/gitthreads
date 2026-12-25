@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AutoDoneFilterConditions } from '../../ipc/bindings/AutoDoneFilterConditions';
 import fixture from '../../test/auto-done-rules-fixture.json';
-import { describeDraft, describeMatches, draftFromConditions, draftProblems, emptyRow, isComplete, repositoryId, typedLogin, type DraftField, type DraftRow } from './auto-done-draft';
+import { describeDraft, describeMatches, draftFromConditions, draftProblems, emptyRow, isComplete, repositoryId, typedLogin, type DraftField, type DraftRow, type StillShown } from './auto-done-draft';
 
 const complete = (document: unknown) => isComplete(draftProblems(draftFromConditions(document as AutoDoneFilterConditions)));
 
@@ -12,10 +12,11 @@ function draft(authors: string[], ...rows: [DraftField, ...string[]][]): DraftRo
 const BOTH: [DraftField, ...string[]] = ['type', 'issue', 'pull-request'];
 const HIDDEN = 'Saving this rule only affects later matches, which are marked as done on GitHub and hidden in GitThreads';
 const BRANCH = 'Your merged pull requests are hidden only after their branch is deleted.';
-const PR_OPEN = 'Matches that mention you, request your review, or are assigned to you stay in GitThreads.';
-const ISSUE_OPEN = 'Matches that mention you or are assigned to you stay in GitThreads.';
-const ENDED = "Matches stay in GitThreads while they're listed in Mentioned you.";
-const openAnd = (ended: string, open: string) => `${open.replace('Matches', 'Open matches')} ${ended} matches stay while they're listed in Mentioned you.`;
+const PR_REASONS = 'mention you, request your review, or are assigned to you';
+const ISSUE_REASONS = 'mention you or are assigned to you';
+const onlyOpen = (noun: string, reasons: string) => ({ open: `This rule won't mark ${noun} as done if they ${reasons}`, ended: null });
+const onlyEnded = (noun: string) => ({ open: null, ended: `This rule won't mark ${noun} as done while they're listed in` });
+const openAnd = (ended: string, noun: string, reasons: string) => ({ open: `Open ${noun} that ${reasons}`, ended: `${ended} ones still listed in` });
 
 describe('the Auto-done rule draft', () => {
   it('should agree with the core on which rules are complete', () => {
@@ -30,19 +31,19 @@ describe('the Auto-done rule draft', () => {
     expect(new Set(rows.map((row) => row.key)).size).toBe(rows.length);
   });
 
-  it.each<[string, DraftRow[], string, string]>([
-    ['new pull requests', draft(['people'], ['type', 'pull-request'], ['status', 'new']), `${HIDDEN} until a person comments or reviews.`, PR_OPEN],
-    ['new issues', draft(['people'], ['type', 'issue'], ['status', 'new']), `${HIDDEN} until a person comments.`, ISSUE_OPEN],
-    ['merged, which only pull requests are', draft(['bots'], BOTH, ['status', 'merged']), `${HIDDEN}.`, ENDED],
-    ['your merged', draft(['you'], BOTH, ['status', 'merged']), `${HIDDEN} after their branch is deleted.`, ENDED],
-    ['your merged and closed', draft(['you'], ['type', 'pull-request'], ['status', 'closed', 'merged']), `${HIDDEN}. ${BRANCH}`, ENDED],
-    ['your open', draft(['you'], ['type', 'pull-request'], ['status', 'open']), `${HIDDEN}.`, ISSUE_OPEN],
-    ['three statuses of both types', draft(['people'], BOTH, ['status', 'new', 'open', 'closed']), `${HIDDEN}.`, openAnd('Closed', PR_OPEN)],
-    ['new and closed issues', draft(['people'], ['type', 'issue'], ['status', 'new', 'closed']), `${HIDDEN}. Newly opened matches come back when a person comments.`, openAnd('Closed', ISSUE_OPEN)],
-    ['your new and merged', draft(['you', 'people'], ['type', 'pull-request'], ['status', 'new', 'merged']), `${HIDDEN}. Newly opened matches come back when a person comments or reviews. ${BRANCH}`, openAnd('Merged', PR_OPEN)],
-    ['any status, you among the authors', draft(['you', 'bots'], BOTH, ['label', 'label:stale']), `${HIDDEN}. ${BRANCH}`, openAnd('Merged and closed', PR_OPEN)],
-    ['every state chosen', draft(['people'], ['type', 'pull-request'], ['status', 'open', 'draft', 'merged', 'closed']), `${HIDDEN}.`, openAnd('Merged and closed', PR_OPEN)],
-    ['closed of both types', draft(['people'], BOTH, ['status', 'closed']), `${HIDDEN}.`, ENDED],
+  it.each<[string, DraftRow[], string, StillShown]>([
+    ['new pull requests', draft(['people'], ['type', 'pull-request'], ['status', 'new']), `${HIDDEN} until a person comments or reviews.`, onlyOpen('pull requests', PR_REASONS)],
+    ['new issues', draft(['people'], ['type', 'issue'], ['status', 'new']), `${HIDDEN} until a person comments.`, onlyOpen('issues', ISSUE_REASONS)],
+    ['merged, which only pull requests are', draft(['bots'], BOTH, ['status', 'merged']), `${HIDDEN}.`, onlyEnded('pull requests')],
+    ['your merged', draft(['you'], BOTH, ['status', 'merged']), `${HIDDEN} after their branch is deleted.`, onlyEnded('pull requests')],
+    ['your merged and closed', draft(['you'], ['type', 'pull-request'], ['status', 'closed', 'merged']), `${HIDDEN}. ${BRANCH}`, onlyEnded('pull requests')],
+    ['your open', draft(['you'], ['type', 'pull-request'], ['status', 'open']), `${HIDDEN}.`, onlyOpen('pull requests', ISSUE_REASONS)],
+    ['three statuses of both types', draft(['people'], BOTH, ['status', 'new', 'open', 'closed']), `${HIDDEN}.`, openAnd('Closed', 'issues and pull requests', PR_REASONS)],
+    ['new and closed issues', draft(['people'], ['type', 'issue'], ['status', 'new', 'closed']), `${HIDDEN}. Newly opened matches come back when a person comments.`, openAnd('Closed', 'issues', ISSUE_REASONS)],
+    ['your new and merged', draft(['you', 'people'], ['type', 'pull-request'], ['status', 'new', 'merged']), `${HIDDEN}. Newly opened matches come back when a person comments or reviews. ${BRANCH}`, openAnd('Merged', 'pull requests', PR_REASONS)],
+    ['any status, you among the authors', draft(['you', 'bots'], BOTH, ['label', 'label:stale']), `${HIDDEN}. ${BRANCH}`, openAnd('Merged or closed', 'issues and pull requests', PR_REASONS)],
+    ['every state chosen', draft(['people'], ['type', 'pull-request'], ['status', 'open', 'draft', 'merged', 'closed']), `${HIDDEN}.`, openAnd('Merged or closed', 'pull requests', PR_REASONS)],
+    ['closed of both types', draft(['people'], BOTH, ['status', 'closed']), `${HIDDEN}.`, onlyEnded('issues and pull requests')],
   ])('should describe %s', (_, rows, effect, stillShown) => {
     expect(describeDraft(rows)).toEqual({ effect, stillShown });
   });

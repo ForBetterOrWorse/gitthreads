@@ -1,13 +1,14 @@
 import { CopyIcon, KebabHorizontalIcon, PencilIcon, PlusIcon, TrashIcon } from '@primer/octicons-react';
-import { ActionList, ActionMenu, Button, Dialog, IconButton, Stack, Text, ToggleSwitch } from '@primer/react';
+import { ActionList, ActionMenu, Button, Dialog, Heading, IconButton, Stack, Text, ToggleSwitch } from '@primer/react';
 import { InlineMessage } from '@primer/react/experimental';
 import { useEffect, useId, useRef, useState, type RefObject } from 'react';
 import { focusAfterLastInput } from '../../hooks/focus-pane';
 import type { AutoDoneFilter } from '../../ipc/bindings/AutoDoneFilter';
 import type { AutoDoneFilterChoices } from '../../ipc/bindings/AutoDoneFilterChoices';
 import type { AutoDoneFilterConditions } from '../../ipc/bindings/AutoDoneFilterConditions';
-import { deleteAutoDoneRule, getAutoDoneChoices, getAutoDoneRules, setAutoDoneRuleEnabled } from '../../ipc/commands';
-import { AUTO_DONE_RULE_DELETE_FAILED } from '../feedback/github-errors';
+import type { AutoDoneFilterSave } from '../../ipc/bindings/AutoDoneFilterSave';
+import { deleteAutoDoneRule, getAutoDoneChoices, getAutoDoneRules, saveAutoDoneRule, setAutoDoneRuleEnabled } from '../../ipc/commands';
+import { AUTO_DONE_RULE_DELETE_FAILED, AUTO_DONE_RULE_SAVE_FAILED } from '../feedback/github-errors';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
 import { draftFromConditions, newDraft, type DraftRow } from './auto-done-draft';
 import { AutoDoneForm } from './auto-done-form';
@@ -17,38 +18,52 @@ import { ChosenValue } from './chosen-value';
 import { SettingSaveError } from './setting-save-error';
 import { TitledBox } from './titled-box';
 
-/** Offered while there are no rules. */
-const SUGGESTIONS: AutoDoneFilterConditions[] = [
+/** The description runs on into "unless it has a mention of you that's still in Mentioned you.", because that holds for every suggestion. */
+type Suggestion = { name: string; description: string; conditions: AutoDoneFilterConditions };
+
+/** The name is plain text, so a suggestion doesn't look like a saved rule. */
+const SUGGESTIONS: Suggestion[] = [
   {
-    match: 'all',
-    conditions: [
-      { field: 'author', op: 'any', values: [{ group: 'bots' }] },
-      { field: 'type', op: 'any', values: ['pull-request'] },
-      { field: 'status', op: 'any', values: ['merged', 'closed'] },
-    ],
+    name: 'Merged or closed pull requests authored by bots',
+    description: "When a pull request from a bot, such as Dependabot, is merged or closed, it's marked as done",
+    conditions: {
+      match: 'all',
+      conditions: [
+        { field: 'author', op: 'any', values: [{ group: 'bots' }] },
+        { field: 'type', op: 'any', values: ['pull-request'] },
+        { field: 'status', op: 'any', values: ['merged', 'closed'] },
+      ],
+    },
   },
   {
-    match: 'all',
-    conditions: [
-      { field: 'author', op: 'any', values: [{ group: 'people' }] },
-      { field: 'type', op: 'any', values: ['issue'] },
-      { field: 'status', op: 'any', values: ['closed'] },
-    ],
+    name: 'Merged or closed pull requests authored by other people',
+    description: "When someone else's pull request is merged or closed, it's marked as done",
+    conditions: {
+      match: 'all',
+      conditions: [
+        { field: 'author', op: 'any', values: [{ group: 'people' }] },
+        { field: 'type', op: 'any', values: ['pull-request'] },
+        { field: 'status', op: 'any', values: ['merged', 'closed'] },
+      ],
+    },
   },
   {
-    match: 'all',
-    conditions: [
-      { field: 'author', op: 'any', values: [{ group: 'you' }] },
-      { field: 'type', op: 'any', values: ['pull-request'] },
-      { field: 'status', op: 'any', values: ['merged'] },
-    ],
+    name: 'Merged pull requests authored by you',
+    description: "After your pull request is merged, it stays in your inbox until its branch is deleted. Then it's marked as done",
+    conditions: {
+      match: 'all',
+      conditions: [
+        { field: 'author', op: 'any', values: [{ group: 'you' }] },
+        { field: 'type', op: 'any', values: ['pull-request'] },
+        { field: 'status', op: 'any', values: ['merged'] },
+      ],
+    },
   },
 ];
 
 // Selectors rather than elements, because the list leaves the page while the form is open.
 const ADD_BUTTON = '[data-auto-done-add]';
 const ruleButton = (id: number) => `[data-auto-done-rule="${id}"]`;
-const suggestionButton = (index: number) => `[data-auto-done-suggestion="${index}"]`;
 
 function moreButton(id: number): HTMLElement | null {
   return document.querySelector<HTMLElement>(ruleButton(id));
@@ -160,6 +175,40 @@ function RuleRow({ id, sentence, enabled, saveFailed, deleteFailed, onChange, on
   );
 }
 
+type SuggestionRowProps = { name: string; description: string; addFailed: boolean; onAdd: () => void };
+
+function SuggestionRow({ name, description, addFailed, onAdd }: SuggestionRowProps) {
+  const descriptionId = useId();
+  const errorId = useId();
+  const error = addFailed ? AUTO_DONE_RULE_SAVE_FAILED : null;
+  useAnnounceOnShow(error);
+
+  return (
+    <li>
+      <Stack direction="horizontal" align="start" justify="space-between" gap="spacious">
+        <Stack.Item grow className={styles.text}>
+          <Stack gap="tight">
+            <Text size="medium">{name}</Text>
+            <Text id={descriptionId} size="small" className={styles.suggestionDescription}>
+              {description} unless it has a mention of you that's still in <Text weight="semibold">Mentioned you</Text>.
+            </Text>
+          </Stack>
+        </Stack.Item>
+        <Stack.Item shrink={false}>
+          <Button type="button" size="small" aria-label={`Add suggested rule: ${name}`} aria-describedby={error ? `${descriptionId} ${errorId}` : descriptionId} onClick={onAdd}>
+            Add
+          </Button>
+        </Stack.Item>
+      </Stack>
+      {error ? (
+        <InlineMessage id={errorId} variant="critical">
+          {error}
+        </InlineMessage>
+      ) : null}
+    </li>
+  );
+}
+
 type AutoDoneSettingsProps = {
   /** The page's heading, which takes focus when the last rule is deleted. */
   headingRef: RefObject<HTMLHeadingElement | null>;
@@ -172,19 +221,24 @@ export function AutoDoneSettings({ headingRef }: AutoDoneSettingsProps) {
   const [deleteFailed, setDeleteFailed] = useState<ReadonlySet<number>>(new Set());
   const [confirming, setConfirming] = useState<AutoDoneFilter | null>(null);
   const [form, setForm] = useState<OpenForm | null>(null);
+  /** Chosen when the page opens. An added one leaves for good, so deleting its rule doesn't offer it again. */
+  const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
+  const [suggestionFailed, setSuggestionFailed] = useState<string | null>(null);
+  const addingRef = useRef(false);
   const returnFocusRef = useRef<HTMLElement | null>(null);
-  const afterFormRef = useRef<string | null>(null);
+  const focusNextRef = useRef<string | null>(null);
   const rulesTitleId = useId();
+  const suggestionsTitleId = useId();
 
   useEffect(() => {
-    if (form === null && afterFormRef.current !== null) {
-      focusAfterLastInput(document.querySelector<HTMLElement>(afterFormRef.current));
-      afterFormRef.current = null;
+    if (form === null && focusNextRef.current !== null) {
+      focusAfterLastInput(document.querySelector<HTMLElement>(focusNextRef.current));
+      focusNextRef.current = null;
     }
-  }, [form]);
+  }, [form, rules]);
 
   function closeForm(focus: string) {
-    afterFormRef.current = focus;
+    focusNextRef.current = focus;
     setForm(null);
   }
 
@@ -198,6 +252,7 @@ export function AutoDoneSettings({ headingRef }: AutoDoneSettingsProps) {
     void Promise.all([getAutoDoneRules(), getAutoDoneChoices()]).then(([loadedRules, loadedChoices]) => {
       if (active) {
         setRules(loadedRules);
+        setSuggestions(loadedRules.length === 0 ? SUGGESTIONS : []);
         setChoices(loadedChoices);
       }
     });
@@ -205,6 +260,31 @@ export function AutoDoneSettings({ headingRef }: AutoDoneSettingsProps) {
       active = false;
     };
   }, []);
+
+  async function addSuggestion({ name, conditions }: Suggestion) {
+    if (addingRef.current) {
+      return;
+    }
+    addingRef.current = true;
+    setSuggestionFailed(null);
+    let result: AutoDoneFilterSave;
+    try {
+      result = await saveAutoDoneRule(null, conditions);
+    } catch {
+      setSuggestionFailed(name);
+      return;
+    } finally {
+      addingRef.current = false;
+    }
+    setSuggestions((current) => current.filter((other) => other.name !== name));
+    // The user built the same rule in the form, so it's already in the list.
+    if (result.kind === 'alreadyExists') {
+      return;
+    }
+    const { rule } = result;
+    focusNextRef.current = ruleButton(rule.id);
+    setRules((current) => [...current, rule]);
+  }
 
   async function change(id: number, enabled: boolean) {
     try {
@@ -257,7 +337,7 @@ export function AutoDoneSettings({ headingRef }: AutoDoneSettingsProps) {
           title="Rules"
           titleId={rulesTitleId}
           action={
-            <Button type="button" size="small" leadingVisual={PlusIcon} data-auto-done-add onClick={() => setForm({ ruleId: null, rows: newDraft(), openedBy: ADD_BUTTON })}>
+            <Button type="button" leadingVisual={PlusIcon} data-auto-done-add onClick={() => setForm({ ruleId: null, rows: newDraft(), openedBy: ADD_BUTTON })}>
               Add rule
             </Button>
           }
@@ -279,40 +359,28 @@ export function AutoDoneSettings({ headingRef }: AutoDoneSettingsProps) {
                 />
               ))}
             </ul>
-          ) : (
-            <>
-              <Text as="p" size="medium" className={styles.empty}>
-                Start from a suggestion, or add your own rule.
-              </Text>
-              <ul aria-labelledby={rulesTitleId} className={styles.rules}>
-                {SUGGESTIONS.map((conditions, index) => {
-                  const sentence = describeAutoDoneRule(conditions, choices);
-                  return (
-                    <li key={index}>
-                      <Stack direction="horizontal" align="start" justify="space-between" gap="condensed">
-                        <Stack.Item grow className={styles.text}>
-                          <Text size="medium" className={styles.sentence}>
-                            <RuleSentence parts={sentence} />
-                          </Text>
-                        </Stack.Item>
-                        <Stack.Item shrink={false}>
-                          <Button
-                            type="button"
-                            size="small"
-                            aria-label={`Use suggestion: ${sentenceText(sentence)}`}
-                            data-auto-done-suggestion={index}
-                            onClick={() => setForm({ ruleId: null, rows: draftFromConditions(conditions), openedBy: suggestionButton(index) })}
-                          >
-                            Use
-                          </Button>
-                        </Stack.Item>
-                      </Stack>
-                    </li>
-                  );
-                })}
-              </ul>
-            </>
-          )}
+          ) : null}
+          {rules.length === 0 || suggestions.length > 0 ? (
+            <Stack gap="normal" padding="normal">
+              {rules.length === 0 ? (
+                <Text as="p" size="medium" className={styles.empty}>
+                  No rules yet.
+                </Text>
+              ) : null}
+              {suggestions.length > 0 ? (
+                <Stack gap="cozy" padding="normal" className={styles.suggestions}>
+                  <Heading as="h4" variant="small" id={suggestionsTitleId} className={styles.suggestionsTitle}>
+                    Suggested rules
+                  </Heading>
+                  <ul aria-labelledby={suggestionsTitleId} className={styles.suggestionList}>
+                    {suggestions.map((suggestion) => (
+                      <SuggestionRow key={suggestion.name} name={suggestion.name} description={suggestion.description} addFailed={suggestionFailed === suggestion.name} onAdd={() => void addSuggestion(suggestion)} />
+                    ))}
+                  </ul>
+                </Stack>
+              ) : null}
+            </Stack>
+          ) : null}
         </TitledBox>
       ) : null}
       {confirming && choices ? (

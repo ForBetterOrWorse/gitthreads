@@ -420,21 +420,6 @@ describe('the Auto-done rule form', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: returned })).toHaveFocus());
   });
 
-  it('should open a suggestion, return to it after Cancel, and focus the rule it saves', async () => {
-    stored = [];
-    const user = await openPage();
-    const use = () => screen.getByRole('button', { name: 'Use suggestion: Issue is closed, and author is Other people' });
-    await user.click(use());
-    await user.click(await screen.findByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect(use()).toHaveFocus());
-
-    await user.click(use());
-    await screen.findByRole('form', { name: 'Add rule' });
-    await save(user);
-
-    await waitFor(() => expect(screen.getByRole('button', { name: 'More actions for Issue is closed, and author is Other people' })).toHaveFocus());
-  });
-
   it('should list the chosen values first, and not reorder them while the list is open', async () => {
     const user = await openPage();
     await chooseFromMenu(user, 'Edit');

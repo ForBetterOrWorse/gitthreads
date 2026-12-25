@@ -188,8 +188,14 @@ function orList(items: string[]): string {
   return `${items.slice(0, -1).join(', ')}, or ${items[items.length - 1]}`;
 }
 
+/**
+ * Which matches the rule leaves in the inbox. `ended` stops before the name of the group that lists them, which
+ * the form sets apart. With both, each is a list item. With one, it is a sentence without its period.
+ */
+export type StillShown = { open: string; ended: string } | { open: string; ended: null } | { open: null; ended: string };
+
 /** What a complete draft does, and which of its matches the user still sees. */
-export function describeDraft(draft: DraftRow[]): { effect: string; stillShown: string } {
+export function describeDraft(draft: DraftRow[]): { effect: string; stillShown: StillShown } {
   const noun = subjectNoun(draft);
   const statuses = STATUSES.filter((status) => valuesOf(draft, 'status').includes(status));
   const authors = valuesOf(draft, 'author');
@@ -218,21 +224,24 @@ export function describeDraft(draft: DraftRow[]): { effect: string; stillShown: 
 }
 
 /** Which matches stay: open ones that ask something of the user, and ended ones with a listed mention. */
-function describeStillShown(noun: Noun, statuses: string[], onlyYou: boolean): string {
+function describeStillShown(noun: Noun, statuses: string[], onlyYou: boolean): StillShown {
   const canBe = (status: string) => statuses.length === 0 || statuses.includes(status);
   const ended = [...(noun !== 'issue' && canBe('merged') ? ['merged'] : []), ...(canBe('closed') ? ['closed'] : [])];
   const canBeOpen = ['new', 'open', 'draft'].some(canBe);
   if (!canBeOpen) {
-    return "Matches stay in GitThreads while they're listed in Mentioned you.";
+    return { open: null, ended: `This rule won't mark ${PLURALS[noun]} as done while they're listed in` };
   }
   // Nobody is asked to review an issue, or their own pull request.
   const reviews = noun !== 'issue' && !onlyYou;
   const reasons = orList(['mention you', ...(reviews ? ['request your review'] : []), 'are assigned to you']);
   if (ended.length === 0) {
-    return `Matches that ${reasons} stay in GitThreads.`;
+    return { open: `This rule won't mark ${PLURALS[noun]} as done if they ${reasons}`, ended: null };
   }
-  const endedMatches = ended.join(' and ');
-  return `Open matches that ${reasons} stay in GitThreads. ${endedMatches[0].toUpperCase()}${endedMatches.slice(1)} matches stay while they're listed in Mentioned you.`;
+  const endedStatuses = ended.join(' or ');
+  return {
+    open: `Open ${PLURALS[noun]} that ${reasons}`,
+    ended: `${endedStatuses[0].toUpperCase()}${endedStatuses.slice(1)} ones still listed in`,
+  };
 }
 
 /** How many threads in the app a complete draft matches. */
