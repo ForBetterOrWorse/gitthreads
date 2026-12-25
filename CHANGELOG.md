@@ -1,5 +1,48 @@
 # Changelog
 
+## [0.7.0](https://github.com/ForBetterOrWorse/gitthreads/compare/v0.6.0...v0.7.0) (2026-12-25)
+
+
+### Features
+
+* add an All post list ([#97](https://github.com/ForBetterOrWorse/gitthreads/issues/97)) ([d8aab7e](https://github.com/ForBetterOrWorse/gitthreads/commit/d8aab7e2cd4c264956cfee3ff4862a5263dc2128))
+* add author and checks to thread items  ([#95](https://github.com/ForBetterOrWorse/gitthreads/issues/95)) ([fc3baa7](https://github.com/ForBetterOrWorse/gitthreads/commit/fc3baa7160d36ee71fbc91c5c43a5a201b863c5c))
+* close the open thread with Escape or the sidebar ([#124](https://github.com/ForBetterOrWorse/gitthreads/issues/124)) ([6d8eae2](https://github.com/ForBetterOrWorse/gitthreads/commit/6d8eae2b24cf9b5ebcbeb4ddf59fd7405b5d9c96))
+* collapsible sidebar ([#96](https://github.com/ForBetterOrWorse/gitthreads/issues/96)) ([97b6110](https://github.com/ForBetterOrWorse/gitthreads/commit/97b6110e76290705eb51a9a7500622af17f141b0))
+* log why sign-ins, syncs, and other background work fail ([#113](https://github.com/ForBetterOrWorse/gitthreads/issues/113)) ([39019d0](https://github.com/ForBetterOrWorse/gitthreads/commit/39019d0051683d1ba3fe96c52ee39ca76af02546))
+* rework auto-done feature ([#132](https://github.com/ForBetterOrWorse/gitthreads/issues/132)) ([ba3a0ec](https://github.com/ForBetterOrWorse/gitthreads/commit/ba3a0ec9b629d63b61c2c5e343805bfb41580a41))
+* set reminders on threads ([#133](https://github.com/ForBetterOrWorse/gitthreads/issues/133)) ([9cba90d](https://github.com/ForBetterOrWorse/gitthreads/commit/9cba90d1f978ceb5c77a90be93e05f41f5052ad5))
+* show a pull request's workflow runs as the pull request ([#129](https://github.com/ForBetterOrWorse/gitthreads/issues/129)) ([1fd3d90](https://github.com/ForBetterOrWorse/gitthreads/commit/1fd3d90fed0e6899b0d418f98f96654b7e6d1aeb))
+* show and filter draft issues ([#127](https://github.com/ForBetterOrWorse/gitthreads/issues/127)) ([251e833](https://github.com/ForBetterOrWorse/gitthreads/commit/251e833381c53f7e0b5360b1f15e2533daa4f69b))
+* show workflow runs from your pull requests in Your PRs ([#126](https://github.com/ForBetterOrWorse/gitthreads/issues/126)) ([3f98a31](https://github.com/ForBetterOrWorse/gitthreads/commit/3f98a318ad492e83c629bd3dcd23cc058ebc5034))
+* store issue and PR labels ([#131](https://github.com/ForBetterOrWorse/gitthreads/issues/131)) ([7789d26](https://github.com/ForBetterOrWorse/gitthreads/commit/7789d26e0ed981a1178107ad8e81a21464a15d1d))
+
+
+### Bug Fixes
+
+* check thread ids and repo names in an imported backup and bring back missing bookmarks ([#111](https://github.com/ForBetterOrWorse/gitthreads/issues/111)) ([563b971](https://github.com/ForBetterOrWorse/gitthreads/commit/563b971a8a53c300bb6feee3247a16332b9b636a))
+* correct search scrolling, image sizes, and sign-in messages ([#116](https://github.com/ForBetterOrWorse/gitthreads/issues/116)) ([d3a7440](https://github.com/ForBetterOrWorse/gitthreads/commit/d3a7440ed4abaa3fec67abbbf31b8bde8330a351))
+* drop the idle thread count from the list toolbar ([#94](https://github.com/ForBetterOrWorse/gitthreads/issues/94)) ([59fdd1b](https://github.com/ForBetterOrWorse/gitthreads/commit/59fdd1b0a0c07eb893c9a20a2e78bf0039468b80))
+* explain how each auto-done rule works ([#109](https://github.com/ForBetterOrWorse/gitthreads/issues/109)) ([6fdb93e](https://github.com/ForBetterOrWorse/gitthreads/commit/6fdb93e0e501aff4e746e5f7e7a277444f2413f4))
+* hide bullets in markdown checklists ([#92](https://github.com/ForBetterOrWorse/gitthreads/issues/92)) ([95da20a](https://github.com/ForBetterOrWorse/gitthreads/commit/95da20a033b86544c9d8d34e80c26d127383f472))
+* keep alerts and catch up after a sync fails ([#115](https://github.com/ForBetterOrWorse/gitthreads/issues/115)) ([9a47875](https://github.com/ForBetterOrWorse/gitthreads/commit/9a478751fc8e495fe6f138f7e8a3176934a5488b))
+* keep pane focus rings above thread rows ([#108](https://github.com/ForBetterOrWorse/gitthreads/issues/108)) ([6ac7747](https://github.com/ForBetterOrWorse/gitthreads/commit/6ac77472084192f55c21a182b41792eee0536bb9))
+* keep pull request checks and saved conversations current ([#117](https://github.com/ForBetterOrWorse/gitthreads/issues/117)) ([f1809b3](https://github.com/ForBetterOrWorse/gitthreads/commit/f1809b31b8dd3057e9a61ab8693da5bf673ff299))
+* keep push and update history when an update rechecks threads ([#110](https://github.com/ForBetterOrWorse/gitthreads/issues/110)) ([c0ed2d0](https://github.com/ForBetterOrWorse/gitthreads/commit/c0ed2d07581a53941fde020091320ba67a50cc95))
+* keep uploaded images and videos working after their links expire ([#119](https://github.com/ForBetterOrWorse/gitthreads/issues/119)) ([1abba9d](https://github.com/ForBetterOrWorse/gitthreads/commit/1abba9d02fdd8599bc3b2b972cd1a0866268e06a))
+* link display in GH news ([#90](https://github.com/ForBetterOrWorse/gitthreads/issues/90)) ([e0bb614](https://github.com/ForBetterOrWorse/gitthreads/commit/e0bb6146ce2c6cdc2e9e6757d44077d861c646e1))
+* log when UI memory falls ([#99](https://github.com/ForBetterOrWorse/gitthreads/issues/99)) ([9beebc0](https://github.com/ForBetterOrWorse/gitthreads/commit/9beebc06c32bbb35fd7d9b3b480a8f4e4ab7eacd))
+* move focus to the next post when one leaves the news list ([#106](https://github.com/ForBetterOrWorse/gitthreads/issues/106)) ([ec20be5](https://github.com/ForBetterOrWorse/gitthreads/commit/ec20be5e2e4a20fe184b2c8630e504d979297afd))
+* put Open on GitHub third in the thread actions ([#102](https://github.com/ForBetterOrWorse/gitthreads/issues/102)) ([7aed9cf](https://github.com/ForBetterOrWorse/gitthreads/commit/7aed9cf27e453b585602d0d77d52dc26490684e7))
+* remember which sidebar rows are expanded after a restart ([#93](https://github.com/ForBetterOrWorse/gitthreads/issues/93)) ([54ee9be](https://github.com/ForBetterOrWorse/gitthreads/commit/54ee9be7cd9f260d516266d131f87f1c10576b27))
+* show blog post tags in blue ([#128](https://github.com/ForBetterOrWorse/gitthreads/issues/128)) ([dbacb67](https://github.com/ForBetterOrWorse/gitthreads/commit/dbacb67875d8d6eb49f6e920ade806411aa6e1f8))
+* show replies to inline review comments and count them as new activity ([#121](https://github.com/ForBetterOrWorse/gitthreads/issues/121)) ([ed30a67](https://github.com/ForBetterOrWorse/gitthreads/commit/ed30a673fb8e2d06d264aca18877a8a94c07676c))
+* show the focus ring after a key press in menus ([#100](https://github.com/ForBetterOrWorse/gitthreads/issues/100)) ([3f1a5df](https://github.com/ForBetterOrWorse/gitthreads/commit/3f1a5df3b01d01d01d4f441ceabacbca9832c1f1))
+* show the N shortcut on the new updates button ([#101](https://github.com/ForBetterOrWorse/gitthreads/issues/101)) ([a94bf77](https://github.com/ForBetterOrWorse/gitthreads/commit/a94bf773788bc8dff32ede3ec853de6745247352))
+* skip GitHub requests for draft icons and while the screen is locked ([#120](https://github.com/ForBetterOrWorse/gitthreads/issues/120)) ([feb039e](https://github.com/ForBetterOrWorse/gitthreads/commit/feb039e9eddb40249d8e4aeadce84d10d964cc8b))
+* take removed and read threads out of the held changes ([#130](https://github.com/ForBetterOrWorse/gitthreads/issues/130)) ([e58ea2c](https://github.com/ForBetterOrWorse/gitthreads/commit/e58ea2c6bca475cd5a91925c53e09ae3eb71cada))
+* update draft icons during inbox sync ([#107](https://github.com/ForBetterOrWorse/gitthreads/issues/107)) ([f8fc32b](https://github.com/ForBetterOrWorse/gitthreads/commit/f8fc32b8737b22e09b5080f20714a95fd325c8ef))
+
 ## [0.6.0](https://github.com/ForBetterOrWorse/gitthreads/compare/v0.5.1...v0.6.0) (2026-12-20)
 
 
