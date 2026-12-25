@@ -2,6 +2,7 @@ import {
   AlertIcon,
   BellIcon,
   CheckIcon,
+  ClockIcon,
   CommentDiscussionIcon,
   DotFillIcon,
   GitCommitIcon,
@@ -26,6 +27,7 @@ import { Avatar, Label } from '@primer/react';
 import { memo, type KeyboardEvent } from 'react';
 import { ATTENTION_LABELS, ATTENTION_ORDER } from '../../inbox/build-nav-tree';
 import { shownCheckStatus } from '../../inbox/check-status';
+import { reminderState } from '../../inbox/reminder-state';
 import { isItemUnread, type ListItem } from '../../inbox/select-items';
 import type { CiRunOutcome } from '../../ipc/bindings/CiRunOutcome';
 import type { SubjectType } from '../../ipc/bindings/SubjectType';
@@ -36,6 +38,7 @@ import { AUTHOR_TAG_LABELS, AuthorTag } from '../author-tag';
 import { sizedAvatarUrl } from '../sized-avatar-url';
 import { ListRow, type RowLayout } from './list-row';
 import { formatRelative, ROW_HEIGHT, rowHeight } from './list-metrics';
+import { reminderText } from './reminder-text';
 import { RowActions } from './row-actions';
 import { UPDATE_LABELS, updateSummary } from './update-labels';
 import styles from './list-row.module.css';
@@ -133,6 +136,8 @@ type ThreadRowProps = {
   showCategory?: boolean;
   /** A team list names the teams each item mentions or requests. */
   showTeams?: boolean;
+  /** Set in the Reminders list only, to local midnight today. The row then says its reminder's state, which decides its dot and emphasis in place of its read state. */
+  reminderDay?: number;
   open: boolean;
   /** The one row (and its controls) in the tab order. */
   tabbable: boolean;
@@ -163,6 +168,7 @@ export const ThreadRow = memo(function ThreadRow({
   showRepoName,
   showCategory = false,
   showTeams = false,
+  reminderDay,
   open,
   tabbable,
   selected,
@@ -188,6 +194,9 @@ export const ThreadRow = memo(function ThreadRow({
   const updates = unread ? thread.updates : [];
   const updateNames = updates.map((kind) => UPDATE_LABELS[kind]);
   const { authorLogin, authorAssociation } = thread;
+  const reminder = reminderDay === undefined || thread.reminder === null ? null : { state: reminderState(thread.reminder), text: reminderText(thread.reminder, reminderDay) };
+  // A bare time would sound like the row's activity time, so an upcoming one is named as a reminder.
+  const stateName = reminder === null ? (unread ? 'Unread' : null) : reminder.state === 'upcoming' ? `Reminder: ${reminder.text}` : reminder.text;
   // As GitHub's lists write it. The stored login is the bare name.
   const authorName = authorLogin !== null && thread.openedByBot ? `${authorLogin}[bot]` : authorLogin;
   const status = authorLogin === null ? null : shownCheckStatus(thread);
@@ -195,7 +204,7 @@ export const ThreadRow = memo(function ThreadRow({
   // Without the repository line the author line is line 2, and its tag is pill-height.
   const layout: RowLayout = showRepoName ? (badges.length === 0 ? 'meta' : 'labeledMeta') : authorLogin !== null ? 'labeledMeta' : updateNames.length === 0 ? 'title' : 'updateLine';
   const label = [
-    unread ? 'Unread' : null,
+    stateName,
     state,
     thread.number === null ? thread.title : `${thread.title} #${thread.number}`,
     ...categories,
@@ -217,7 +226,8 @@ export const ThreadRow = memo(function ThreadRow({
       offset={offset}
       label={label}
       title={thread.title}
-      unread={unread}
+      unread={reminder === null && unread}
+      due={reminder?.state === 'due'}
       time={time}
       update={updateSummary(updates)}
       layout={layout}
@@ -243,8 +253,14 @@ export const ThreadRow = memo(function ThreadRow({
         {thread.number === null ? null : <span className={styles.number}>{`#${thread.number}`}</span>}
       </div>
       {showRepoName ? (
-        <div className={styles.meta}>
+        <div className={reminder === null ? styles.meta : `${styles.meta} ${styles.reminderLine}`}>
           <span className={styles.repo}>{thread.repoFullName}</span>
+          {reminder === null ? null : (
+            <span className={styles.reminder}>
+              <ClockIcon size={12} />
+              {reminder.text}
+            </span>
+          )}
           {badges.map((badge) => (
             <Label key={badge} variant="secondary">
               {badge}

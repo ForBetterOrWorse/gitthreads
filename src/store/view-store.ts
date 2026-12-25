@@ -4,7 +4,7 @@ import type { Source } from '../ipc/bindings/Source';
 import type { ThreadCheckStatus } from '../ipc/bindings/ThreadCheckStatus';
 import { parseItemKey } from '../inbox/select-items';
 
-export type NavKey = { kind: 'inbox' } | { kind: 'attention'; category?: AttentionCategory } | { kind: 'bookmarked' } | { kind: 'authored'; subject: 'pr' | 'issue' } | { kind: 'repo'; repo: string };
+export type NavKey = { kind: 'inbox' } | { kind: 'attention'; category?: AttentionCategory } | { kind: 'bookmarked' } | { kind: 'reminders' } | { kind: 'authored'; subject: 'pr' | 'issue' } | { kind: 'repo'; repo: string };
 
 /** `other` is every subject that is not a pull request or an issue, such as a discussion, a release, or a CI run. */
 export type TypeFilter = 'pull-request' | 'issue' | 'other';
@@ -18,13 +18,24 @@ export type ReadFilter = 'read' | 'unread';
 /** A thread opened by a GitHub App account is `bot`. Every other thread, including one with no author or not yet checked, is `people`. */
 export type AuthorFilter = 'people' | 'bot';
 
+/** The state of a thread's reminder, which the Reminders list filters by (`reminderState`). */
+export type ReminderFilter = 'due' | 'upcoming' | 'opened';
+
 /**
  * An empty array leaves that part unfiltered. Choices within a part combine with OR, and the parts combine with AND.
  * `teams` holds team handles (`org/slug`) and narrows a team list to the items that name one of them.
  */
-export type ListFilters = { types: readonly TypeFilter[]; statuses: readonly StatusFilter[]; checks: readonly ThreadCheckStatus[]; authors: readonly AuthorFilter[]; readStates: readonly ReadFilter[]; teams: readonly string[] };
+export type ListFilters = {
+  types: readonly TypeFilter[];
+  statuses: readonly StatusFilter[];
+  checks: readonly ThreadCheckStatus[];
+  authors: readonly AuthorFilter[];
+  readStates: readonly ReadFilter[];
+  teams: readonly string[];
+  reminders: readonly ReminderFilter[];
+};
 
-export const NO_FILTERS: ListFilters = { types: [], statuses: [], checks: [], authors: [], readStates: [], teams: [] };
+export const NO_FILTERS: ListFilters = { types: [], statuses: [], checks: [], authors: [], readStates: [], teams: [], reminders: [] };
 
 /**
  * `blocked` is true when the app does not allow the action right now ("Can't …"), and absent when an attempt failed ("Couldn't …").
@@ -41,10 +52,13 @@ export type NewUpdatesRefusal = { rowKey: string; holdId: number; message: strin
 /** The thread the reminder dialog is open on, by row key, with the list item and the control it was opened from, which get focus back. */
 export type ReminderTarget = { rowKey: string; itemKey: string; opener: HTMLElement | null };
 
-/** The Desktop alerts and Sidebar settings pages, one per part of the inbox sidebar. Inbox has none, because it always shows and has no alert of its own. */
-export type AlertPage = 'bookmarked' | 'priority' | 'viewer' | 'organizations' | 'people';
+/** The Sidebar settings pages, one per part of the inbox sidebar that can be hidden. */
+export type SidebarPage = 'bookmarked' | 'priority' | 'viewer' | 'organizations' | 'people';
 
-export type SettingsSection = 'general' | 'data' | 'permissions' | 'about' | 'replace-token' | 'auto-done' | `alerts-${AlertPage}` | `sidebar-${AlertPage}`;
+/** The Desktop alerts settings pages. Inbox has none, because it has no alert of its own. Reminders has no Sidebar page, because its row shows whenever a reminder exists. */
+export type AlertPage = SidebarPage | 'reminders';
+
+export type SettingsSection = 'general' | 'data' | 'permissions' | 'about' | 'replace-token' | 'auto-done' | `alerts-${AlertPage}` | `sidebar-${SidebarPage}`;
 
 /** One changelog type or blog section. */
 export type NewsScope = { source: Source; kind: string };
@@ -98,7 +112,7 @@ type ViewState = {
   setNewsFocusedId: (focusedId: string | null) => void;
   setNewsOpenId: (openId: string | null) => void;
   /**
-   * Resets `scope` to `'view'`, clears `selection`, and clears the type, status, and author filters, which could hide a whole list: a type picked in Inbox would empty Your issues, where the Type group is hidden, and a Bots choice would empty it, where the Author group is hidden.
+   * Resets `scope` to `'view'`, clears `selection`, and clears every filter but the read state, which could hide a whole list: a type picked in Inbox would empty Your issues, where the Type group is hidden, and a Bots choice would empty it, where the Author group is hidden.
    * The query and the read state filter stay, since reading only unread threads is a mode the user keeps across lists, as in an email app.
    */
   setNav: (nav: NavKey) => void;

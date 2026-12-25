@@ -3,7 +3,7 @@ import { useCallback } from 'react';
 import { ruleId } from '../../inbox/rule-id';
 import type { AlertScope } from '../../ipc/bindings/AlertScope';
 import { isSidebarRowOn, usePreferencesStore } from '../../store/preferences-store';
-import type { AlertPage } from '../../store/view-store';
+import type { SidebarPage } from '../../store/view-store';
 import styles from './sidebar-settings.module.css';
 import { InboxGroupSettings, type GroupWording, type SwitchWrite } from './inbox-group-settings';
 
@@ -29,7 +29,7 @@ export function SidebarIntro() {
   );
 }
 
-export function SidebarSettings({ page }: { page: AlertPage }) {
+export function SidebarSettings({ page }: { page: SidebarPage }) {
   const sidebarRows = usePreferencesStore((state) => state.sidebarRows);
   const isOn = useCallback((scope: AlertScope, key: string) => isSidebarRowOn(sidebarRows, ruleId(scope, key)), [sidebarRows]);
 

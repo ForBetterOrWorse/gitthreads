@@ -31,6 +31,8 @@ export type GroupWording = {
   /** Each group's switch names its own group, so it never reads as every repository in the inbox. */
   ownerGroups: Record<OwnerGroupKey, { name: string; caption: string }>;
   categoryCaptions?: Partial<Record<AttentionCategory, string>>;
+  /** Only Desktop alerts has a Reminders page. */
+  remindersCaption?: string;
 };
 
 type IsOn = (scope: AlertScope, key: string) => boolean;
@@ -55,6 +57,7 @@ function ownerGroup(key: OwnerGroupKey, owners: OwnerNode[], wording: GroupWordi
 function buildSwitchTree(groups: ReturnType<typeof buildNavTree>['groups'], wording: GroupWording, categories: readonly AttentionCategory[]): Record<AlertPage, SwitchNode[]> {
   return {
     bookmarked: [{ scope: 'group', key: 'bookmarked', name: 'Bookmarked', icon: PRIORITY_ICONS.bookmarked, children: [] }],
+    reminders: [{ scope: 'group', key: 'reminders', name: 'Reminders', icon: PRIORITY_ICONS.reminders, caption: wording.remindersCaption, children: [] }],
     priority: [
       {
         scope: 'group',

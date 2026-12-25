@@ -67,7 +67,7 @@
   opacity: 0;
 }
 
-.row[data-unread='true'] {
+.row:is([data-unread='true'], [data-due='true']) {
   --row-tint: var(--bgColor-muted);
 }
 
@@ -136,6 +136,10 @@
 
 .row[data-unread='true'] .dot {
   background-color: var(--bgColor-accent-emphasis);
+}
+
+.row[data-due='true'] .dot {
+  background-color: var(--bgColor-severe-emphasis);
 }
 
 .icon {
@@ -207,7 +211,7 @@
   white-space: nowrap;
 }
 
-.row[data-unread='true'] .title {
+.row:is([data-unread='true'], [data-due='true']) .title {
   color: var(--fgColor-default);
   font-weight: var(--base-text-weight-semibold);
 }
@@ -225,6 +229,19 @@
   color: var(--fgColor-muted);
   font-size: var(--text-body-size-small);
   line-height: var(--text-body-lineHeight-medium);
+}
+
+/* The reminder never shrinks, so the repository name truncates first. In a narrow list the row's actions clip the line. */
+.reminderLine {
+  overflow: hidden;
+}
+
+.reminder {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--base-size-4);
+  white-space: nowrap;
 }
 
 /* The updateLine layout (a repository view row with an update) reserves the line below the title for the label. */

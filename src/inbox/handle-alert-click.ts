@@ -1,16 +1,26 @@
-import { focusOpenedContent } from '../hooks/focus-pane';
 import type { AlertClicked } from '../ipc/bindings/AlertClicked';
 import { useInboxStore } from '../store/inbox-store';
 import { NO_FILTERS, useViewStore, type NavKey } from '../store/view-store';
 import { homeNav } from './home-of';
+import { openItem } from './open-item';
+import { hasReminder } from './reminder-state';
 import { itemKey, selectItems } from './select-items';
 
-/** Shows what a clicked desktop alert points at: its item in the list it belongs to, or Inbox for a summary or an item that is gone. */
+/**
+ * Shows what a clicked desktop alert points at: its item in the list it belongs to, or Inbox for a summary or an item that is gone.
+ * A reminder alert points at the Reminders list while its reminder, or for a summary any reminder, is still there.
+ */
 export function handleAlertClick({ target }: AlertClicked) {
   const view = useViewStore.getState();
   useViewStore.setState({ screen: 'inbox' });
   const inbox = useInboxStore.getState();
   inbox.showHeld();
+  if (target.kind === 'reminder' && target.threadId === null && hasReminder(useInboxStore.getState().visibleThreads())) {
+    // A search left over from before could hide the due threads the alert is about.
+    view.setQuery('');
+    view.setNav({ kind: 'reminders' });
+    return;
+  }
   if (target.kind === 'summary' || target.threadId === null) {
     view.setNav({ kind: 'inbox' });
     return;
@@ -23,7 +33,12 @@ export function handleAlertClick({ target }: AlertClicked) {
     view.setNav({ kind: 'inbox' });
     return;
   }
-  const nav: NavKey = category === null ? homeNav(thread) : { kind: 'attention', category };
+  let nav: NavKey;
+  if (target.kind === 'reminder' && thread.reminder !== null) {
+    nav = { kind: 'reminders' };
+  } else {
+    nav = category === null ? homeNav(thread) : { kind: 'attention', category };
+  }
   const key = itemKey(thread, category);
   const listed = selectItems(threads, { nav, filters: NO_FILTERS, query: '', scope: 'view' }).some((item) => item.key === key);
   if (!listed) {
@@ -32,7 +47,5 @@ export function handleAlertClick({ target }: AlertClicked) {
   }
   view.setQuery('');
   view.setNav(nav);
-  view.setOpenId(key);
-  view.setFocusedId(key);
-  focusOpenedContent('key');
+  openItem(key, 'key');
 }

@@ -59,6 +59,24 @@ function logins(nodes: { login: string }[]): string[] {
 }
 
 describe('buildNavTree', () => {
+  it('should count due reminders, on Done and read threads too, and not unread threads whose reminder is not due', () => {
+    const dueAt = '2026-02-01T09:00:00Z';
+    const due = { dueAt, isDue: true, leavesAt: null };
+    const upcoming = { dueAt, isDue: false, leavesAt: null };
+    const opened = { dueAt, isDue: false, leavesAt: '2026-02-09T09:00:00Z' };
+
+    const tree = buildNavTree([makeThread({ isDone: true, reminder: due }), makeThread({ unread: false, reminder: due }), makeThread({ reminder: upcoming }), makeThread({ reminder: opened }), makeThread()], 'me');
+
+    expect(tree.remindersDue).toBe(2);
+  });
+
+  it.each([
+    ['only a Done thread with an upcoming reminder', [{ isDone: true, reminder: { dueAt: '2026-02-01T09:00:00Z', isDue: false, leavesAt: null } }], true],
+    ['no thread with a reminder', [{}], false],
+  ])('should say whether there are reminders with %s', (_name, overrides, expected) => {
+    expect(buildNavTree(overrides.map(makeThread), 'me').hasReminders).toBe(expected);
+  });
+
   it('should take the owner avatar from the first thread that has one', () => {
     const tree = buildNavTree([makeThread({ orgAvatarUrl: '' }), makeThread({ orgAvatarUrl: 'https://a/1' }), makeThread({ orgAvatarUrl: 'https://a/2' })], 'me');
 

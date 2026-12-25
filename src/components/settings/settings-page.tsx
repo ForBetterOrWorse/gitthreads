@@ -3,7 +3,7 @@ import { Heading, IconButton, NavList, Stack } from '@primer/react';
 import { useEffect, useRef, type ReactNode } from 'react';
 import { backShortcut } from '../../hooks/use-back-shortcut';
 import { useSessionStore } from '../../store/session-store';
-import { useViewStore, type AlertPage, type SettingsSection } from '../../store/view-store';
+import { useViewStore, type AlertPage, type SettingsSection, type SidebarPage } from '../../store/view-store';
 import { FadePanel, FadeStack } from '../fade-panel/fade-panel';
 import { AboutHeading, AboutSettings } from './about-settings';
 import { AlertIntro, AlertSettings } from './alert-settings';
@@ -16,7 +16,7 @@ import { SidebarIntro, SidebarSettings } from './sidebar-settings';
 import { ConnectionBanner } from './connection-banner';
 import styles from './settings-page.module.css';
 
-type Section = { id: SettingsSection; label: string; rulePage?: { kind: 'alerts' | 'sidebar'; page: AlertPage } };
+type Section = { id: SettingsSection; label: string; rulePage?: { kind: 'alerts'; page: AlertPage } | { kind: 'sidebar'; page: SidebarPage } };
 
 const GENERAL: Section = { id: 'general', label: 'General' };
 const AUTO_DONE: Section = { id: 'auto-done', label: 'Auto-done' };
@@ -28,6 +28,7 @@ const ABOUT: Section = { id: 'about', label: 'About' };
 /** One page per part of the inbox sidebar, so each page stays short. */
 const ALERT_SECTIONS: Section[] = [
   { id: 'alerts-bookmarked', label: 'Bookmarked', rulePage: { kind: 'alerts', page: 'bookmarked' } },
+  { id: 'alerts-reminders', label: 'Reminders', rulePage: { kind: 'alerts', page: 'reminders' } },
   { id: 'alerts-priority', label: 'Priority', rulePage: { kind: 'alerts', page: 'priority' } },
   { id: 'alerts-viewer', label: 'Your repositories', rulePage: { kind: 'alerts', page: 'viewer' } },
   { id: 'alerts-organizations', label: 'Organizations', rulePage: { kind: 'alerts', page: 'organizations' } },

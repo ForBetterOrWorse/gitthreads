@@ -27,6 +27,10 @@
   background-color: var(--bgColor-danger-emphasis);
 }
 
+.tileNeutral {
+  background-color: var(--bgColor-neutral-emphasis);
+}
+
 .box {
   position: relative;
   min-inline-size: 0;

@@ -6,8 +6,9 @@ import type { ActionOutcome } from '../ipc/bindings/ActionOutcome';
 import type { Thread } from '../ipc/bindings/Thread';
 import type { TriageKind } from '../ipc/bindings/TriageKind';
 import type { AttentionCategory } from '../ipc/bindings/AttentionCategory';
-import { clearAttention, getInbox, markDone, markRead, markUnread, removeReminder, setAttentionRead, setBookmarked, setReminder, subscribe, unsubscribe } from '../ipc/commands';
+import { clearAttention, getInbox, markDone, markRead, markReminderSeen, markUnread, removeReminder, setAttentionRead, setBookmarked, setReminder, subscribe, unsubscribe } from '../ipc/commands';
 import { isWholeThread } from '../inbox/home-of';
+import { hasReminder } from '../inbox/reminder-state';
 import { isItemUnread, itemKey, parseItemKey, resolveItem, selectItems, type ListItem } from '../inbox/select-items';
 import { buildNavTree } from '../inbox/build-nav-tree';
 import { isNavShown } from '../inbox/sidebar-rows';
@@ -163,7 +164,7 @@ function sentNotificationIds(kind: TriageKind, row: Thread): string[] {
   return kind === 'subscribe' || kind === 'unsubscribe' ? [row.id] : row.notificationIds;
 }
 
-/** What changed a thread: a triage action, or setting or removing its reminder. */
+/** What changed a thread: a triage action, or a change to its reminder. */
 type ChangeSource = TriageKind | 'reminder';
 
 /**
@@ -253,6 +254,11 @@ function keepHeldAttention(thread: Thread, held: Thread, openId: string | null):
   return changed ? attention : thread.attention;
 }
 
+/** By their fields, because every snapshot holds new objects. */
+function isSameReminder(a: Thread['reminder'], b: Thread['reminder']): boolean {
+  return a?.dueAt === b?.dueAt && a?.isDue === b?.isDue && a?.leavesAt === b?.leavesAt;
+}
+
 /**
  * The shown rows with the held changes that bring nothing new to read. No button offers to load those, so held back they would leave
  * the list wrong and its counts different from the dock badge, which is never held.
@@ -260,6 +266,7 @@ function keepHeldAttention(thread: Thread, held: Thread, openId: string | null):
  * - A row that left the inbox leaves the list, and one that was read turns read, whatever else is held for it. The open row stays
  *   until the reader opens something else.
  * - The check status is always taken, and the draft status while the subject stays open.
+ * - The reminder is always taken, so one that comes due shows at once.
  * - A failed run that settled, and a merge or close, are taken only when nothing newer is held for the row, and otherwise wait for it.
  *
  * `updatedAt` stays as shown, because a new one fetches the conversation again.
@@ -276,6 +283,9 @@ function takeSilentChanges(shown: Thread[], incoming: Thread[], openId: string |
       return isOpen ? [thread] : [];
     }
     const patch: ThreadPatch = {};
+    if (!isSameReminder(held.reminder, thread.reminder)) {
+      patch.reminder = held.reminder;
+    }
     if (held.checkStatus !== thread.checkStatus) {
       patch.checkStatus = held.checkStatus;
     }
@@ -488,6 +498,11 @@ type InboxState = {
   setReminder: (rowKey: string, dueAt: string) => Promise<void>;
   /** Removes the thread's reminder, in the same way. */
   removeReminder: (rowKey: string) => Promise<void>;
+  /**
+   * Records that the user opened the thread after its reminder came due. Nothing changes on screen until Rust answers, because
+   * only Rust knows when the reminder then leaves.
+   */
+  markReminderSeen: (rowKey: string) => Promise<void>;
   /** Loads the launch snapshot and returns it whole, so the caller can hand the rest (sync status, rate limit) to its store. */
   load: () => Promise<Inbox>;
   subscribe: () => Promise<UnlistenFn>;
@@ -586,6 +601,17 @@ export const useInboxStore = create<InboxState>()((set, get) => ({
   },
   setReminder: (rowKey, dueAt) => changeReminder(rowKey, dueAt),
   removeReminder: (rowKey) => changeReminder(rowKey, null),
+  markReminderSeen: async (rowKey) => {
+    const { notificationIds } = shownRow(get().threads, rowKey);
+    let outcome: ActionOutcome;
+    try {
+      outcome = await markReminderSeen(notificationIds);
+    } catch {
+      useViewStore.getState().setFailure({ message: describeReminderFailure('seen') });
+      return;
+    }
+    applyToSnapshots((current) => applyOutcome(current, outcome, 'reminder'));
+  },
   load: async () => {
     try {
       const { inbox, threads } = await fetchLatestInbox();
@@ -653,10 +679,23 @@ function applyToSnapshots(apply: (threads: Thread[]) => Thread[]) {
   useInboxStore.setState((state) => ({ threads: apply(state.threads), incoming: state.incoming && apply(state.incoming) }));
 }
 
+/** Takes the thread's keys that left the list in view out of the selection. */
+function deselectUnlisted(rowKey: string) {
+  const view = useViewStore.getState();
+  const listed = new Set(selectItems(useInboxStore.getState().visibleThreads(), view).map((item) => item.key));
+  const kept = [...view.selection].filter((key) => parseItemKey(key).rowKey !== rowKey || listed.has(key));
+  if (kept.length < view.selection.size) {
+    view.setSelection(new Set(kept));
+  }
+}
+
 async function changeReminder(rowKey: string, dueAt: string | null) {
   const { threads, visibleThreads } = useInboxStore.getState();
   const row = shownRow(threads, rowKey);
   const settle = writePending(new Map([[rowKey, reminderChange(shownRow(visibleThreads(), rowKey), dueAt)]]));
+  if (dueAt === null) {
+    deselectUnlisted(rowKey);
+  }
   let outcome: ActionOutcome;
   try {
     outcome = await (dueAt === null ? removeReminder(row.notificationIds) : setReminder(row.notificationIds, dueAt));
@@ -680,6 +719,17 @@ usePreferencesStore.subscribe((state, previous) => {
   const tree = buildNavTree(useInboxStore.getState().visibleThreads(), useSessionStore.getState().session?.account?.login);
   if (!isNavShown(nav, tree, state.sidebarRows)) {
     useViewStore.getState().setNav({ kind: 'inbox' });
+  }
+});
+
+// The sidebar row of Reminders goes with the last reminder, whatever removed it, so the open list moves to Inbox.
+useInboxStore.subscribe((state, previous) => {
+  if (state.threads === previous.threads && state.pending === previous.pending) {
+    return;
+  }
+  const view = useViewStore.getState();
+  if (view.nav.kind === 'reminders' && !hasReminder(state.visibleThreads())) {
+    view.setNav({ kind: 'inbox' });
   }
 });
 

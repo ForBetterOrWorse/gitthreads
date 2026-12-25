@@ -15,7 +15,10 @@ type ListRowProps = {
   label: string;
   /** Used for the checkbox name, "Select {title}". */
   title: string;
+  /** Draws the blue dot, the bold title, and the tint. */
   unread: boolean;
+  /** A due reminder: the same bold title and tint, with an orange dot. */
+  due?: boolean;
   /** ISO time shown in the time cell. */
   time: string;
   /** What changed since the user last read it, shown under the time. The accessible name in `label` lists it in full. */
@@ -56,6 +59,7 @@ export function ListRow({
   label,
   title,
   unread,
+  due = false,
   time,
   update = null,
   layout,
@@ -115,6 +119,7 @@ export function ListRow({
     <div
       {...interactive}
       data-unread={unread}
+      data-due={due}
       data-layout={layout}
       data-tall={tall}
       data-selected={selected}
