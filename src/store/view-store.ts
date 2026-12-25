@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import type { AttentionCategory } from '../ipc/bindings/AttentionCategory';
 import type { Source } from '../ipc/bindings/Source';
 import type { ThreadCheckStatus } from '../ipc/bindings/ThreadCheckStatus';
+import { parseItemKey } from '../inbox/select-items';
 
 export type NavKey = { kind: 'inbox' } | { kind: 'attention'; category?: AttentionCategory } | { kind: 'bookmarked' } | { kind: 'authored'; subject: 'pr' | 'issue' } | { kind: 'repo'; repo: string };
 
@@ -36,6 +37,9 @@ export type Failure = { message: string; blocked?: true; action?: { label: strin
  * `holdId` is the inbox store's hold it was refused in, so updates held after those were shown start without it.
  */
 export type NewUpdatesRefusal = { rowKey: string; holdId: number; message: string };
+
+/** The thread the reminder dialog is open on, by row key, with the list item and the control it was opened from, which get focus back. */
+export type ReminderTarget = { rowKey: string; itemKey: string; opener: HTMLElement | null };
 
 /** The Desktop alerts and Sidebar settings pages, one per part of the inbox sidebar. Inbox has none, because it always shows and has no alert of its own. */
 export type AlertPage = 'bookmarked' | 'priority' | 'viewer' | 'organizations' | 'people';
@@ -73,6 +77,7 @@ type ViewState = {
   news: NewsView;
   failure: Failure | null;
   newUpdatesRefusal: NewUpdatesRefusal | null;
+  reminderDialog: ReminderTarget | null;
   /** The open thread's unread anchor, captured when it opened and before marking it read. `since` is `null` when the thread had nothing new. Open on GitHub sends it so the page opens at the first new event. */
   dividerSince: { rowKey: string; since: string | null } | null;
   /** Shows the Settings page. Without a section it keeps the one last shown. */
@@ -107,6 +112,9 @@ type ViewState = {
   setOpenId: (openId: string | null) => void;
   setFailure: (failure: Failure | null) => void;
   setNewUpdatesRefusal: (refusal: NewUpdatesRefusal | null) => void;
+  /** Takes a list item key. A reminder belongs to the whole thread, whichever of its items was picked. */
+  openReminderDialog: (itemKey: string, opener: HTMLElement | null) => void;
+  closeReminderDialog: () => void;
   setDividerSince: (dividerSince: { rowKey: string; since: string | null } | null) => void;
 };
 
@@ -127,6 +135,7 @@ export const useViewStore = create<ViewState>()((set, get) => ({
   news: INITIAL_NEWS_VIEW,
   failure: null,
   newUpdatesRefusal: null,
+  reminderDialog: null,
   dividerSince: null,
   openSettings: (section) =>
     set((state) => ({
@@ -168,5 +177,7 @@ export const useViewStore = create<ViewState>()((set, get) => ({
   setOpenId: (openId) => set((state) => ({ openId, newUpdatesRefusal: state.openId === openId ? state.newUpdatesRefusal : null })),
   setFailure: (failure) => set({ failure }),
   setNewUpdatesRefusal: (newUpdatesRefusal) => set({ newUpdatesRefusal }),
+  openReminderDialog: (itemKey, opener) => set({ reminderDialog: { rowKey: parseItemKey(itemKey).rowKey, itemKey, opener } }),
+  closeReminderDialog: () => set({ reminderDialog: null }),
   setDividerSince: (dividerSince) => set({ dividerSince }),
 }));

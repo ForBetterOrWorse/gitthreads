@@ -439,6 +439,11 @@ export function describeLocalFailure(kind: TriageKind, noun: Noun): string {
   return `${LOCAL_FAILURES[kind](noun)} Free up disk space on your computer, then try again.`;
 }
 
+/** A reminder could not be saved on the user's computer, for the same likely cause. */
+export function describeReminderFailure(change: 'set' | 'remove'): string {
+  return `Couldn't ${change} the reminder. Free up disk space on your computer, then try again.`;
+}
+
 const LOCAL_FAILURES: Record<TriageKind, (noun: Noun) => string> = {
   done: (noun) => `Couldn't mark ${noun} as done.`,
   read: (noun) => `Couldn't mark ${noun} as read.`,

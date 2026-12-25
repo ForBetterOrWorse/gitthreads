@@ -63,7 +63,7 @@ describe('RowActions', () => {
   it.each([
     { name: 'an unread thread', thread: makeThread(), labels: ['Mark as done', 'Mark as read', 'Open on GitHub', 'More actions'] },
     { name: 'a read, bookmarked thread', thread: makeThread({ unread: false, bookmarked: true }), labels: ['Mark as done', 'Mark as unread', 'Open on GitHub', 'More actions'] },
-    { name: 'a Done, bookmarked thread', thread: makeThread({ isDone: true, bookmarked: true }), labels: ['Open on GitHub', 'Remove bookmark', 'Copy link'] },
+    { name: 'a Done, bookmarked thread', thread: makeThread({ isDone: true, bookmarked: true }), labels: ['Open on GitHub', 'Set reminder', 'Remove bookmark', 'Copy link'] },
   ])('should offer $labels for $name', ({ thread, labels }) => {
     renderActions(thread);
 

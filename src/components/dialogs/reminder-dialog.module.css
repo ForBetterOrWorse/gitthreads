@@ -1,0 +1,20 @@
+.current {
+  margin: 0;
+}
+
+/* Sits at the start of the footer, apart from Cancel and the submit button. */
+.remove {
+  margin-inline-end: auto;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .custom {
+    animation: reveal var(--motion-duration-short) var(--motion-easing-enter);
+  }
+}
+
+@keyframes reveal {
+  from {
+    opacity: 0;
+  }
+}

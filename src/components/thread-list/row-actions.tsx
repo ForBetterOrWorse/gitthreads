@@ -1,11 +1,12 @@
 import { CopyIcon, KebabHorizontalIcon } from '@primer/octicons-react';
 import { ActionList, ActionMenu, IconButton, Stack, type IconButtonProps } from '@primer/react';
-import { forwardRef } from 'react';
+import { forwardRef, useRef } from 'react';
 import { reasonFor } from '../../inbox/github-availability';
 import { itemKey } from '../../inbox/select-items';
 import type { Thread } from '../../ipc/bindings/Thread';
 import type { ThreadAttention } from '../../ipc/bindings/ThreadAttention';
 import type { TriageKind } from '../../store/inbox-store';
+import { useViewStore } from '../../store/view-store';
 import { copyItemLink, openItemOnGithub } from '../conversation/open-on-github';
 import { OpenOnGithubButton } from '../external-button';
 import { ShortcutIconButton } from '../shortcut-icon-button';
@@ -56,6 +57,7 @@ const MoreActionsButton = forwardRef<HTMLButtonElement, MoreActionsButtonProps>(
 export function ThreadActionButtons({ thread, attention, unavailableReason, onAction, limit, inActionBar = false }: ThreadActionButtonsProps) {
   const key = itemKey(thread, attention?.category);
   const { buttons, menu } = splitActions(threadActions(thread, attention), limit);
+  const moreActionsRef = useRef<HTMLButtonElement>(null);
   const buttonProps = inActionBar ? { inActionBar } : ({ variant: 'invisible', size: 'small', tabIndex: -1 } as const);
 
   function run(kind: TriageKind, reason: string | null) {
@@ -64,12 +66,19 @@ export function ThreadActionButtons({ thread, attention, unavailableReason, onAc
     }
   }
 
+  /** `opener` gets focus back when the dialog closes. */
+  function openReminder(opener: HTMLElement | null) {
+    useViewStore.getState().openReminderDialog(key, opener);
+  }
+
   function renderButton(action: ThreadAction) {
     switch (action.type) {
       case 'openOnGithub':
         return <OpenOnGithubButton key={action.type} {...buttonProps} link={{ itemKey: key }} />;
       case 'copyLink':
         return <ShortcutIconButton key={action.type} {...buttonProps} icon={CopyIcon} aria-label="Copy link" shortcut="Mod+Shift+C" onClick={() => copyItemLink(key)} />;
+      case 'reminder':
+        return <ShortcutIconButton key={action.type} {...buttonProps} icon={action.icon} aria-label={action.label} shortcut="h" onClick={(event) => openReminder(event.currentTarget)} />;
       case 'triage': {
         const { kind, label, icon } = action;
         const reason = reasonFor(kind, unavailableReason);
@@ -84,6 +93,8 @@ export function ThreadActionButtons({ thread, attention, unavailableReason, onAc
         return <OpenOnGithubMenuItem key={action.type} onSelect={() => openItemOnGithub(key)} />;
       case 'copyLink':
         return <CopyLinkMenuItem key={action.type} onSelect={() => copyItemLink(key)} />;
+      case 'reminder':
+        return <ActionMenuItem key={action.type} label={action.label} icon={action.icon} shortcut="h" onSelect={() => openReminder(moreActionsRef.current)} />;
       case 'triage': {
         const { kind, label, icon } = action;
         const reason = reasonFor(kind, unavailableReason);
@@ -96,7 +107,7 @@ export function ThreadActionButtons({ thread, attention, unavailableReason, onAc
     <>
       {buttons.map(renderButton)}
       {menu.length > 0 ? (
-        <ActionMenu>
+        <ActionMenu anchorRef={moreActionsRef}>
           <ActionMenu.Anchor>
             <MoreActionsButton inActionBar={inActionBar} />
           </ActionMenu.Anchor>

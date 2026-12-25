@@ -310,6 +310,9 @@ export function useKeyboardShortcuts({ onShowShortcuts }: UseKeyboardShortcutsOp
         case 'x':
           toggleSelected(cursor, id);
           break;
+        case 'h':
+          useViewStore.getState().openReminderDialog(id, document.activeElement instanceof HTMLElement ? document.activeElement : null);
+          break;
         default:
           return;
       }
