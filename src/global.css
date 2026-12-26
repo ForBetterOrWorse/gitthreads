@@ -1,6 +1,8 @@
 /* Primer themes scope their tokens to [data-color-mode], set on <html> in index.html. */
 body {
   background-color: var(--bgColor-default);
+  /* Primer's BaseStyles sets no font size, so text without its own would show at the webview's 16px. */
+  font-size: var(--text-body-size-medium);
 }
 
 /* Tells the webview which theme the app shows, so scrollbars, built-in controls, and images that adapt to dark mode (such as bot score badges in comments) match it. Without it the webview draws them for a light page. */
