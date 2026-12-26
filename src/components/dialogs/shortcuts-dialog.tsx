@@ -29,6 +29,7 @@ function navigationShortcuts(): Shortcut[] {
     { keys: [backShortcut()], action: 'Go back from Settings, GitHub status, or sign-in' },
     { keys: ['Escape'], action: "Close the thread or post you're reading" },
     { keys: ['/'], action: 'Go to search' },
+    { keys: ['Mod+K'], action: 'Open the command palette' },
     { keys: ['Shift+S'], action: 'Open the filter menu' },
     { keys: ['n'], action: 'Load new notifications or posts' },
     { keys: ['?'], action: 'Show keyboard shortcuts' },

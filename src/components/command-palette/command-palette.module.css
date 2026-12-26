@@ -1,0 +1,45 @@
+/* The one scroller in the dialog. In a narrow window the dialog fills the screen, so only its header takes room. */
+.scroller {
+  overflow-y: auto;
+  max-block-size: calc(100dvh - 4rem);
+}
+
+@media (min-width: 768px) {
+  .scroller {
+    max-block-size: min(28rem, calc(100dvh - 12rem));
+  }
+}
+
+.note {
+  margin: 0;
+  color: var(--fgColor-muted);
+  font-size: var(--text-body-size-medium);
+}
+
+.title {
+  overflow-wrap: anywhere;
+}
+
+.number {
+  color: var(--fgColor-muted);
+  font-weight: var(--base-text-weight-normal);
+  white-space: nowrap;
+}
+
+.jump {
+  visibility: hidden;
+  white-space: nowrap;
+}
+
+.jump[data-shown='true'] {
+  visibility: visible;
+}
+
+.visuallyHidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

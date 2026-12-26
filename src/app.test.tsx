@@ -1,8 +1,8 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './app';
-import { makeThread } from './components/conversation/conversation-fixtures';
+import { makeConversation, makeThread } from './components/conversation/conversation-fixtures';
 import type { AlertRule } from './ipc/bindings/AlertRule';
 import type { LaunchState } from './ipc/bindings/LaunchState';
 import type { Session } from './ipc/bindings/Session';
@@ -331,5 +331,48 @@ describe('App', () => {
 
     expect(await screen.findByRole('heading', { level: 2, name: 'General' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'General' })).toHaveAttribute('aria-current', 'page');
+  });
+
+  describe('the command palette', () => {
+    const thread = makeThread({ title: 'Flaky test', unread: false });
+
+    /** The signed-in app with focus in the search field, so a wrong focus restore has somewhere to go. */
+    async function renderFromSearchField() {
+      const user = userEvent.setup();
+      usePreferencesStore.setState({ singleKeyShortcuts: true });
+      installTauriMocks({
+        get_launch_state: ready,
+        get_session: () => signedIn,
+        get_inbox: () => ({ ...inbox, threads: [thread] }),
+        search_threads: () => ({ threads: [thread], github: { url: 'https://github.com/search?q=flaky', item: null } }),
+        fetch_conversation: () => makeConversation(),
+      });
+      // Strict mode, as the development build runs, mounts the dialog's focus handling twice.
+      render(<App />, { reactStrictMode: true });
+      const search = await screen.findByRole('textbox', { name: /Search/ });
+      act(() => search.focus());
+      await user.keyboard('{Control>}k{/Control}');
+      expect(await screen.findByRole('combobox')).toHaveFocus();
+      return { user, search };
+    }
+
+    it('should end in the conversation after Enter on a match', async () => {
+      const { user } = await renderFromSearchField();
+
+      await user.keyboard('flaky{Enter}');
+
+      // eslint-disable-next-line testing-library/no-node-access -- which element inside the pane has focus is what's asked.
+      await waitFor(() => expect(screen.getByRole('region', { name: 'Conversation' })).toContainElement(document.activeElement as HTMLElement));
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    it.each(['{Escape}', '{Control>}k{/Control}'])('should close on %s and return focus to where it was', async (keys) => {
+      const { user, search } = await renderFromSearchField();
+
+      await user.keyboard(keys);
+
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(search).toHaveFocus();
+    });
   });
 });

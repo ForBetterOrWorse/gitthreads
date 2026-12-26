@@ -92,6 +92,7 @@ type ViewState = {
   failure: Failure | null;
   newUpdatesRefusal: NewUpdatesRefusal | null;
   reminderDialog: ReminderTarget | null;
+  paletteOpen: boolean;
   /** The open thread's unread anchor, captured when it opened and before marking it read. `since` is `null` when the thread had nothing new. Open on GitHub sends it so the page opens at the first new event. */
   dividerSince: { rowKey: string; since: string | null } | null;
   /** Shows the Settings page. Without a section it keeps the one last shown. */
@@ -129,6 +130,8 @@ type ViewState = {
   /** Takes a list item key. A reminder belongs to the whole thread, whichever of its items was picked. */
   openReminderDialog: (itemKey: string, opener: HTMLElement | null) => void;
   closeReminderDialog: () => void;
+  openPalette: () => void;
+  closePalette: () => void;
   setDividerSince: (dividerSince: { rowKey: string; since: string | null } | null) => void;
 };
 
@@ -150,6 +153,7 @@ export const useViewStore = create<ViewState>()((set, get) => ({
   failure: null,
   newUpdatesRefusal: null,
   reminderDialog: null,
+  paletteOpen: false,
   dividerSince: null,
   openSettings: (section) =>
     set((state) => ({
@@ -193,5 +197,7 @@ export const useViewStore = create<ViewState>()((set, get) => ({
   setNewUpdatesRefusal: (newUpdatesRefusal) => set({ newUpdatesRefusal }),
   openReminderDialog: (itemKey, opener) => set({ reminderDialog: { rowKey: parseItemKey(itemKey).rowKey, itemKey, opener } }),
   closeReminderDialog: () => set({ reminderDialog: null }),
+  openPalette: () => set({ paletteOpen: true }),
+  closePalette: () => set({ paletteOpen: false }),
   setDividerSince: (dividerSince) => set({ dividerSince }),
 }));

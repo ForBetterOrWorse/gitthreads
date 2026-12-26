@@ -44,14 +44,24 @@ function hasListShortcuts(): boolean {
   return screen === 'inbox' || screen === 'news';
 }
 
+/** Whether the key is held with Cmd on macOS, or Ctrl elsewhere, with Shift as given and nothing else. */
+function isPrimaryChord(event: KeyboardEvent, shiftKey: boolean): boolean {
+  const isMac = platform() === 'macos';
+  const primary = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+  return primary && !event.altKey && event.shiftKey === shiftKey && !event.isComposing;
+}
+
+/** Cmd+K on macOS, Ctrl+K elsewhere, which opens the command palette and closes it. */
+export function isPaletteChord(event: KeyboardEvent): boolean {
+  return isPrimaryChord(event, false) && event.key.toLowerCase() === 'k';
+}
+
 /**
  * Whether a chord with Cmd on macOS, or Ctrl elsewhere, is one of the app's. A modifier cannot be typed as text, so the chords also work from the search field.
  * Only dialogs and menus, which handle their own keys, keep them.
  */
 function isAppChord(event: KeyboardEvent, shiftKey: boolean): boolean {
-  const isMac = platform() === 'macos';
-  const primary = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
-  if (!primary || event.altKey || event.shiftKey !== shiftKey || event.isComposing || !hasListShortcuts()) {
+  if (!isPrimaryChord(event, shiftKey) || !hasListShortcuts()) {
     return false;
   }
   const target = event.target instanceof Element ? event.target : null;
@@ -191,10 +201,10 @@ function handleNewsKey(event: KeyboardEvent, inContent: boolean) {
 }
 
 /**
- * Escape, the pane keys, Copy link, Collapse sidebar, the screen-navigation sequence, and the single-key triage, search, filter, and help shortcuts. Everything but Escape runs only while the keyboard shortcuts preference is on. The arrow keys and `Enter` belong to the thread list.
+ * Escape, the pane keys, the command palette, Copy link, Collapse sidebar, the screen-navigation sequence, and the single-key triage, search, filter, and help shortcuts. Everything but Escape runs only while the keyboard shortcuts preference is on. The arrow keys and `Enter` belong to the thread list.
  * Settings takes only the screen-navigation sequence, which leaves the page for the screen it picks.
  *
- * The pane keys, Copy link, Collapse sidebar, the screen-navigation sequence, and the single keys that work from anywhere (`/`, Shift+S, `n`, `?`) are handled in the capture phase and stopped there, before any component sees them. Primer's `TreeView` type-ahead would otherwise take them from a focused tree item: it stops every printable key.
+ * The pane keys, the command palette, Copy link, Collapse sidebar, the screen-navigation sequence, and the single keys that work from anywhere (`/`, Shift+S, `n`, `?`) are handled in the capture phase and stopped there, before any component sees them. Primer's `TreeView` type-ahead would otherwise take them from a focused tree item: it stops every printable key.
  * Escape and the keys that act on list items run in the bubble phase and skip keys a component already handled, so the tree keeps its letter type-ahead. It also gets `n` while nothing new is held.
  */
 export function useKeyboardShortcuts({ onShowShortcuts }: UseKeyboardShortcutsOptions) {
@@ -222,6 +232,15 @@ export function useKeyboardShortcuts({ onShowShortcuts }: UseKeyboardShortcutsOp
       if (pane !== null) {
         clearScreenSequence();
         focusPane(pane);
+      } else if (isPaletteChord(event) && isAppChord(event, false)) {
+        clearScreenSequence();
+        // Focus can be on the page's body while a dialog is open, which the event's target doesn't show.
+        if (document.querySelector(OWN_KEYS_SELECTOR) !== null) {
+          return;
+        }
+        if (!event.repeat) {
+          useViewStore.getState().openPalette();
+        }
       } else if (isCollapseSidebarChord(event)) {
         clearScreenSequence();
         const { collapsed, toggle } = useSidebarCollapseStore.getState();

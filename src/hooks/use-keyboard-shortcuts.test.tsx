@@ -255,6 +255,55 @@ describe('useKeyboardShortcuts', () => {
     });
   });
 
+  describe('the command palette chord', () => {
+    const paletteOpen = () => useViewStore.getState().paletteOpen;
+
+    beforeEach(() => useViewStore.setState({ paletteOpen: false }));
+
+    it.each([
+      { from: 'a text field', singleKeyShortcuts: true, screen: 'inbox' as const, opens: true },
+      { from: 'a text field with shortcuts off', singleKeyShortcuts: false, screen: 'inbox' as const, opens: false },
+      { from: 'Settings', singleKeyShortcuts: true, screen: 'settings' as const, opens: false },
+    ])('should open from $from: $opens', ({ singleKeyShortcuts, screen: current, opens }) => {
+      usePreferencesStore.setState({ singleKeyShortcuts });
+      useViewStore.setState({ screen: current });
+      render(
+        <>
+          <Harness />
+          <input aria-label="Field" />
+        </>
+      );
+
+      fireEvent.keyDown(screen.getByRole('textbox', { name: 'Field' }), { key: 'k', ctrlKey: true });
+
+      expect(paletteOpen()).toBe(opens);
+    });
+
+    it.each(['the dialog', 'the body'])('should not open over a dialog with focus on %s', (focused) => {
+      render(
+        <>
+          <Harness />
+          <div role="dialog" aria-label="Other">
+            <button type="button">Inside</button>
+          </div>
+        </>
+      );
+      const target = focused === 'the body' ? document.body : screen.getByRole('button', { name: 'Inside' });
+
+      fireEvent.keyDown(target, { key: 'k', ctrlKey: true });
+
+      expect(paletteOpen()).toBe(false);
+    });
+
+    it('should not open again from a held key', () => {
+      render(<Harness />);
+
+      fireEvent.keyDown(document.body, { key: 'k', ctrlKey: true, repeat: true });
+
+      expect(paletteOpen()).toBe(false);
+    });
+  });
+
   describe('screen navigation', () => {
     it.each([
       ['gn', 'news', 'inbox'],
