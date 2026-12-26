@@ -150,7 +150,7 @@ export function SettingsPage({ showTokenForOAuth = false, onBack }: SettingsPage
                     {rulePage?.kind === 'sidebar' ? (
                       <SidebarIntro page={rulePage.page} />
                     ) : rulePage?.kind === 'alerts' ? (
-                      <AlertIntro />
+                      <AlertIntro page={rulePage.page} />
                     ) : id === 'auto-done' ? (
                       <AutoDoneSettings headingRef={autoDoneHeadingRef} />
                     ) : id === 'permissions' ? (

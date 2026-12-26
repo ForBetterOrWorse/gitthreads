@@ -1,4 +1,5 @@
 import { RepoIcon } from '@primer/octicons-react';
+import { Stack } from '@primer/react';
 import { Blankslate } from '@primer/react/experimental';
 import { useId, useMemo, type ReactNode } from 'react';
 import { ATTENTION_LABELS, ATTENTION_ORDER, buildNavTree, type OwnerNode } from '../../inbox/build-nav-tree';
@@ -17,7 +18,7 @@ export type SwitchNode = {
   scope: AlertScope;
   key: string;
   name: string;
-  caption?: string;
+  description?: string;
   /** The icon or avatar the inbox sidebar shows for this row. */
   icon?: ReactNode;
   children: SwitchNode[];
@@ -28,14 +29,22 @@ export type SwitchWrite = { node: SwitchNode; enabled: boolean };
 type OwnerGroupKey = 'viewer' | 'organizations' | 'people';
 
 export type GroupWording = {
-  attentionCaption: string;
-  /** Each group's switch names its own group, so it never reads as every repository in the inbox. */
-  ownerGroups: Record<OwnerGroupKey, { name: string; caption: string }>;
-  categoryCaptions?: Partial<Record<AttentionCategory, string>>;
+  bookmarked: string;
   /** Only Desktop alerts has a Reminders page. */
-  remindersCaption?: string;
+  reminders?: string;
   /** Only Sidebar has a Done page. */
-  doneCaption?: string;
+  done?: string;
+  needAttention: string;
+  yourPrs: string;
+  yourIssues: string;
+  /** Each group's switch names its own group, so it never reads as every repository in the inbox. */
+  ownerGroups: Record<OwnerGroupKey, { name: string; description: string }>;
+};
+
+/** Only the categories whose names don't explain themselves. */
+const CATEGORY_DESCRIPTIONS: Partial<Record<AttentionCategory, string>> = {
+  'approval-requested': 'Deployments waiting for your approval.',
+  'security-alert': 'Vulnerabilities in your repositories, and security advisories.',
 };
 
 type IsOn = (scope: AlertScope, key: string) => boolean;
@@ -52,34 +61,38 @@ function ownerNode(owner: OwnerNode, square: boolean): SwitchNode {
 }
 
 /** A group's own switch heads its page and gates every owner below it. */
-function ownerGroup(key: OwnerGroupKey, owners: OwnerNode[], wording: GroupWording): SwitchNode[] {
-  return [{ scope: 'group', key, ...wording.ownerGroups[key], children: owners.map((owner) => ownerNode(owner, key === 'organizations')) }];
+function ownerGroup(key: OwnerGroupKey, owners: OwnerNode[], wording: GroupWording): SwitchNode[][] {
+  return [[{ scope: 'group', key, ...wording.ownerGroups[key], children: owners.map((owner) => ownerNode(owner, key === 'organizations')) }]];
 }
 
-/** Each page lists its rows in the order the inbox sidebar shows them. */
-function buildSwitchTree(groups: ReturnType<typeof buildNavTree>['groups'], wording: GroupWording, categories: readonly AttentionCategory[]): Record<AlertPage | SidebarPage, SwitchNode[]> {
+/** The boxes on each page, each with its rows in the order the inbox sidebar shows them. */
+function buildSwitchTree(groups: ReturnType<typeof buildNavTree>['groups'], wording: GroupWording, categories: readonly AttentionCategory[]): Record<AlertPage | SidebarPage, SwitchNode[][]> {
   return {
-    bookmarked: [{ scope: 'group', key: 'bookmarked', name: 'Bookmarked', icon: PRIORITY_ICONS.bookmarked, children: [] }],
-    reminders: [{ scope: 'group', key: 'reminders', name: 'Reminders', icon: PRIORITY_ICONS.reminders, caption: wording.remindersCaption, children: [] }],
-    done: [{ scope: 'group', key: 'done', name: 'Done', icon: PRIORITY_ICONS.done, caption: wording.doneCaption, children: [] }],
+    bookmarked: [[{ scope: 'group', key: 'bookmarked', name: 'Bookmarked', icon: PRIORITY_ICONS.bookmarked, description: wording.bookmarked, children: [] }]],
+    reminders: [[{ scope: 'group', key: 'reminders', name: 'Reminders', icon: PRIORITY_ICONS.reminders, description: wording.reminders, children: [] }]],
+    done: [[{ scope: 'group', key: 'done', name: 'Done', icon: PRIORITY_ICONS.done, description: wording.done, children: [] }]],
     priority: [
-      {
-        scope: 'group',
-        key: 'need-attention',
-        name: 'Need attention',
-        icon: PRIORITY_ICONS['need-attention'],
-        caption: wording.attentionCaption,
-        children: ATTENTION_ORDER.filter((category) => categories.includes(category)).map((category) => ({
-          scope: 'category',
-          key: category,
-          name: ATTENTION_LABELS[category],
-          icon: ATTENTION_ICONS[category],
-          caption: wording.categoryCaptions?.[category],
-          children: [],
-        })),
-      },
-      { scope: 'group', key: 'your-prs', name: 'Your PRs', icon: PRIORITY_ICONS['your-prs'], children: [] },
-      { scope: 'group', key: 'your-issues', name: 'Your issues', icon: PRIORITY_ICONS['your-issues'], children: [] },
+      [
+        {
+          scope: 'group',
+          key: 'need-attention',
+          name: 'Need attention',
+          icon: PRIORITY_ICONS['need-attention'],
+          description: wording.needAttention,
+          children: ATTENTION_ORDER.filter((category) => categories.includes(category)).map((category) => ({
+            scope: 'category',
+            key: category,
+            name: ATTENTION_LABELS[category],
+            icon: ATTENTION_ICONS[category],
+            description: CATEGORY_DESCRIPTIONS[category],
+            children: [],
+          })),
+        },
+      ],
+      [
+        { scope: 'group', key: 'your-prs', name: 'Your PRs', icon: PRIORITY_ICONS['your-prs'], description: wording.yourPrs, children: [] },
+        { scope: 'group', key: 'your-issues', name: 'Your issues', icon: PRIORITY_ICONS['your-issues'], description: wording.yourIssues, children: [] },
+      ],
     ],
     viewer: ownerGroup('viewer', groups.viewer, wording),
     organizations: ownerGroup('organizations', groups.organizations, wording),
@@ -134,7 +147,7 @@ function SwitchNodeRow({ node, ancestors, parentLabelIds, isOn, hasFailed, onCha
       label={node.name}
       labelId={labelId}
       contextIds={node.scope === 'repo' ? parentLabelIds : undefined}
-      description={node.caption}
+      description={node.description}
       icon={node.icon}
       strong={isBlock}
       checked={checked}
@@ -184,18 +197,22 @@ export function InboxGroupSettings({ page, isOn, hasFailed, onChange, wording, c
   const threads = useInboxStore((state) => state.threads);
   const pending = useInboxStore((state) => state.pending);
   const accountLogin = useSessionStore((state) => state.session?.account?.login);
-  const tree = useMemo(() => buildSwitchTree(buildNavTree(applyPending(threads, pending), accountLogin).groups, wording, categories)[page], [threads, pending, accountLogin, page, wording, categories]);
+  const boxes = useMemo(() => buildSwitchTree(buildNavTree(applyPending(threads, pending), accountLogin).groups, wording, categories)[page], [threads, pending, accountLogin, page, wording, categories]);
 
   const empty = EMPTY_GROUPS[page];
 
   return (
     <div>
-      <SettingBox>
-        {tree.map((node) => (
-          <SwitchNodeRow key={ruleId(node.scope, node.key)} node={node} ancestors={[]} parentLabelIds={[]} isOn={isOn} hasFailed={hasFailed} onChange={(ancestors, changed, next) => void onChange(writesFor(isOn, ancestors, changed, next))} />
+      <Stack gap="normal">
+        {boxes.map((nodes) => (
+          <SettingBox key={ruleId(nodes[0].scope, nodes[0].key)}>
+            {nodes.map((node) => (
+              <SwitchNodeRow key={ruleId(node.scope, node.key)} node={node} ancestors={[]} parentLabelIds={[]} isOn={isOn} hasFailed={hasFailed} onChange={(ancestors, changed, next) => void onChange(writesFor(isOn, ancestors, changed, next))} />
+            ))}
+          </SettingBox>
         ))}
-      </SettingBox>
-      {empty !== undefined && tree[0].children.length === 0 ? <EmptyGroup {...empty} /> : null}
+      </Stack>
+      {empty !== undefined && boxes[0][0].children.length === 0 ? <EmptyGroup {...empty} /> : null}
     </div>
   );
 }

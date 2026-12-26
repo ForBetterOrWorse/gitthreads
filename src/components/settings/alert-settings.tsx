@@ -8,18 +8,25 @@ import type { AlertPage } from '../../store/view-store';
 import { InboxGroupSettings, type GroupWording, type SwitchWrite } from './inbox-group-settings';
 import { SectionIntro } from './section-intro';
 
+const OWN_ALERT_SETTINGS = 'Need attention, Your PRs, and Your issues have their own alert settings.';
+
 const WORDING: GroupWording = {
-  attentionCaption: 'Turning this off stops alerts for every group below.',
-  remindersCaption: "Other alert switches don't affect reminder alerts.",
+  bookmarked: 'Send an alert when a bookmarked thread has new activity.',
+  reminders: "Send an alert when a reminder is due. Other alert settings don't affect reminders.",
+  needAttention: 'Send an alert for activity that asks something of you, such as mentions and review requests.',
+  yourPrs: 'Send an alert when a pull request you opened has new activity, a failed workflow run, or is merged or closed.',
+  yourIssues: 'Send an alert when an issue you opened has new activity or is closed.',
+  // The groups add up, so an owner's switch doesn't stop the alerts the other groups send for the same repositories.
   ownerGroups: {
-    viewer: { name: 'All your repositories', caption: 'Turning this off stops alerts for every repository below.' },
-    organizations: { name: 'All organizations', caption: 'Turning this off stops alerts for every organization below.' },
-    people: { name: 'All people', caption: "Turning this off stops alerts for every person's repositories below." },
+    viewer: { name: 'All your repositories', description: `Send an alert for new activity in repositories you own. ${OWN_ALERT_SETTINGS}` },
+    organizations: { name: 'All organizations', description: `Send an alert for new activity in your organizations' repositories. ${OWN_ALERT_SETTINGS}` },
+    people: { name: 'All people', description: `Send an alert for new activity in other people's repositories. ${OWN_ALERT_SETTINGS}` },
   },
 };
 
-export function AlertIntro() {
-  return <SectionIntro paragraphs={['Choose which notifications send a desktop alert.']} />;
+/** A page with one setting has no intro, because the setting's description says it all. */
+export function AlertIntro({ page }: { page: AlertPage }) {
+  return page === 'bookmarked' || page === 'reminders' ? null : <SectionIntro paragraphs={['Choose which notifications send a desktop alert.']} />;
 }
 
 export function AlertSettings({ page }: { page: AlertPage }) {

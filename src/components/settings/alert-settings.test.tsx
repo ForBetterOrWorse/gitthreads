@@ -225,19 +225,19 @@ describe('AlertSettings', () => {
   });
 
   it.each([
-    { page: 'priority' as const, name: 'Need attention', caption: 'Turning this off stops alerts for every group below.' },
-    { page: 'viewer' as const, name: 'All your repositories', caption: 'Turning this off stops alerts for every repository below.' },
-    { page: 'organizations' as const, name: 'All organizations', caption: 'Turning this off stops alerts for every organization below.' },
-    { page: 'people' as const, name: 'All people', caption: "Turning this off stops alerts for every person's repositories below." },
-  ])('should describe the $name switch with what turning it off stops', async ({ page, name, caption: text }) => {
+    { page: 'priority' as const, name: 'Need attention', description: 'Send an alert for activity that asks something of you, such as mentions and review requests.' },
+    { page: 'viewer' as const, name: 'All your repositories', description: 'Send an alert for new activity in repositories you own. Need attention, Your PRs, and Your issues have their own alert settings.' },
+    { page: 'organizations' as const, name: 'All organizations', description: "Send an alert for new activity in your organizations' repositories. Need attention, Your PRs, and Your issues have their own alert settings." },
+    { page: 'people' as const, name: 'All people', description: "Send an alert for new activity in other people's repositories. Need attention, Your PRs, and Your issues have their own alert settings." },
+  ])('should describe the $name switch with what it sends alerts for', async ({ page, name, description }) => {
     render(<AlertSettings page={page} />);
 
     const toggle = await screen.findByRole('button', { name });
-    const captions = screen.getAllByText(text);
+    const descriptions = screen.getAllByText(description);
 
     // jsdom computes an empty description for a Primer ToggleSwitch, so check the reference itself.
     const describedBy = toggle.getAttribute('aria-describedby')?.split(' ') ?? [];
-    expect(captions.some((caption) => describedBy.includes(caption.id))).toBe(true);
+    expect(descriptions.some((element) => describedBy.includes(element.id))).toBe(true);
   });
 
   it('should show a message under a switch that fails to save, keep the switch as it was, and clear the message after a later save works', async () => {
