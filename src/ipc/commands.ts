@@ -28,6 +28,7 @@ import type { LaunchState } from './bindings/LaunchState';
 import type { LinkTarget } from './bindings/LinkTarget';
 import type { PullRequestChecks } from './bindings/PullRequestChecks';
 import type { ReadProjectChangesSettings } from './bindings/ReadProjectChangesSettings';
+import type { SearchLevel } from './bindings/SearchLevel';
 import type { SendQueuedResult } from './bindings/SendQueuedResult';
 import type { Session } from './bindings/Session';
 import type { SignInError } from './bindings/SignInError';
@@ -56,7 +57,7 @@ export type CommandTable = {
   get_github_status: { args: undefined; result: GithubStatusCheck | null };
   refresh_github_status: { args: undefined; result: void };
   get_inbox: { args: undefined; result: Inbox };
-  search_threads: { args: { query: string }; result: ThreadSearch };
+  search_threads: { args: { query: string; level: SearchLevel | null }; result: ThreadSearch };
   refresh_inbox: { args: undefined; result: void };
   check_now: { args: undefined; result: void };
   mark_read: { args: { ids: string[] }; result: ActionOutcome };
@@ -307,9 +308,12 @@ export function getInbox(): Promise<Inbox> {
   return call('get_inbox');
 }
 
-/** Searches every stored thread, Done ones included. Reads SQLite only. Rejects with the error message string. */
-export function searchThreads(query: string): Promise<ThreadSearch> {
-  return call('search_threads', { query });
+/**
+ * Searches every stored thread, Done ones included, inside `level` if given, and suggests owners and repositories to search inside.
+ * Reads SQLite only. Rejects with the error message string.
+ */
+export function searchThreads(query: string, level: SearchLevel | null): Promise<ThreadSearch> {
+  return call('search_threads', { query, level });
 }
 
 export function refreshInbox(): Promise<void> {

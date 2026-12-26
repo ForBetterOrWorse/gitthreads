@@ -32,6 +32,8 @@ pub enum AppError {
     InvalidAutoDoneFilter,
     #[error("the reminder time is not valid")]
     InvalidReminderTime,
+    #[error("the search level is not valid")]
+    InvalidSearchLevel,
     #[error("Use only letters, numbers, and hyphens.")]
     InvalidBotLogin,
     #[error("a whole-thread item is read through its thread")]

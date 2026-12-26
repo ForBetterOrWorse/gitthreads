@@ -8,8 +8,8 @@ use crate::alerts;
 use crate::db::{account, attention_events, log_failure, thread_search, threads};
 use crate::diagnostics::event::DbOp;
 use crate::dto::{
-    ActionOutcome, AttentionCategory, Inbox, RateLimitHold, SendQueuedResult, SyncStatus,
-    ThreadSearch,
+    ActionOutcome, AttentionCategory, Inbox, RateLimitHold, SearchLevel, SendQueuedResult,
+    SyncStatus, ThreadSearch,
 };
 use crate::error::AppError;
 use crate::state::{AppState, ClosableDb, lock_db};
@@ -54,16 +54,22 @@ pub async fn get_inbox(app: AppHandle) -> Result<Inbox, AppError> {
     )
 }
 
-/// Searches every stored thread, Done ones included. Sends no request.
+/// Searches every stored thread, Done ones included, inside `level` if given, and suggests owners and
+/// repositories to search inside. Sends no request.
 #[tauri::command]
-pub async fn search_threads(app: AppHandle, query: String) -> Result<ThreadSearch, AppError> {
-    let query = thread_search::Query::parse(&query);
-    let threads = in_account(&app.state::<AppState>().db, DbOp::Read, |conn| {
+pub async fn search_threads(
+    app: AppHandle,
+    query: String,
+    level: Option<SearchLevel>,
+) -> Result<ThreadSearch, AppError> {
+    let query = thread_search::Query::parse(&query, level)?;
+    let found = in_account(&app.state::<AppState>().db, DbOp::Read, |conn| {
         thread_search::search(conn, &query)
     })?;
     Ok(ThreadSearch {
-        threads,
+        threads: found.threads,
         github: query.github()?,
+        suggestions: found.suggestions,
     })
 }
 

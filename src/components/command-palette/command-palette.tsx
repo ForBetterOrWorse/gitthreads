@@ -113,7 +113,7 @@ function Palette() {
       setAnswer(null);
       return;
     }
-    void searchThreads(query).then((result) => {
+    void searchThreads(query, null).then((result) => {
       if (request !== latestRequest.current) {
         return;
       }

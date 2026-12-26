@@ -12,7 +12,7 @@ const alpha = makeThread({ id: 'a', rowKey: 'a', title: 'Alpha', isDone: true })
 const beta = makeThread({ id: 'b', rowKey: 'b', title: 'Beta', isDone: true });
 
 function found(threads: ThreadSearch['threads'], github: Partial<ThreadSearch['github']> = {}): ThreadSearch {
-  return { threads, github: { url: 'https://github.com/search?q=x', item: null, ...github } };
+  return { threads, github: { url: 'https://github.com/search?q=x', item: null, ...github }, suggestions: [] };
 }
 
 describe('CommandPalette', () => {

@@ -947,6 +947,18 @@ pub struct ThreadSearch {
     /// The matching rows, the ones not Done first, then newest first.
     pub threads: Vec<Thread>,
     pub github: GithubSearch,
+    /// The owners and repositories the typed text starts to name, to search inside one of them.
+    pub suggestions: Vec<SearchLevel>,
+}
+
+/// An owner, or one of its repositories, that a search stays inside.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct SearchLevel {
+    pub owner: String,
+    /// `None` for all of the owner's repositories.
+    pub repo: Option<String>,
 }
 
 /// Where the same search goes on GitHub.

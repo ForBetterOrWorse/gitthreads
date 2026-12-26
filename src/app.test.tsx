@@ -344,7 +344,7 @@ describe('App', () => {
         get_launch_state: ready,
         get_session: () => signedIn,
         get_inbox: () => ({ ...inbox, threads: [thread] }),
-        search_threads: () => ({ threads: [thread], github: { url: 'https://github.com/search?q=flaky', item: null } }),
+        search_threads: () => ({ threads: [thread], github: { url: 'https://github.com/search?q=flaky', item: null }, suggestions: [] }),
         fetch_conversation: () => makeConversation(),
       });
       // Strict mode, as the development build runs, mounts the dialog's focus handling twice.
