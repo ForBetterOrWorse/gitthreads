@@ -265,20 +265,23 @@ A reminder is upcoming until its time comes. It is then due until the user opens
 
 ## Command palette
 
-The palette, opened with `Cmd+K`, or `Ctrl+K` on Windows and Linux, finds and opens any thread the app holds. Its main use is a thread that no list shows, such as a pull request an Auto-done rule marked Done, so the user can read it again or set a reminder on it. It is modeled on GitHub's own palette.
+The palette, opened with `Cmd+K`, or `Ctrl+K` on Windows and Linux, finds and opens any thread the app holds. Its main use is a thread that no list shows, such as a pull request an Auto-done rule marked Done, so the user can read it again or set a reminder on it. It is for finding threads, not for getting around the app, which the sidebar does, so it lists no pages and runs no commands. How its field works is modeled on [GitHub's own palette](https://docs.github.com/en/get-started/accessibility/github-command-palette) (checked 2026-12-26).
 
-- **It searches every stored thread, in every repository and state.** List search answers "which threads in this list", and leaves out Done threads outside Bookmarked and Reminders. Both match text by the same rule: each word is part of the title or is the complete number. Threads that are not Done come first.
+- **It searches every stored thread, in every state.** List search answers "which threads in this list", and leaves out Done threads outside Bookmarked and Reminders. Both match text by the same rule: each word is part of the title or is the complete number. Threads that are not Done come first.
 - **A pasted GitHub link or `owner/repo#123` names one item.** A link to a comment counts as its item.
 - **The last row always leads to GitHub,** to its issue search or to the item the user named, so a thread the app doesn't hold is one key away. The app sends no request itself and doesn't check that the page exists.
 - **Enter acts on what the user typed.** Pressed before the results arrive, it waits for them, because pasting a link and pressing Enter at once is common.
 - **A result opens in the list that shows it:** Inbox, or for a Done thread Reminders or Bookmarked. A Done thread in neither opens in the conversation pane alone. It joins no list and no count until the user sets a reminder or a bookmark on it.
-- **It has no repository scope,** unlike GitHub's palette, which starts from the page the user is on ([GitHub Command Palette](https://docs.github.com/en/get-started/accessibility/github-command-palette), checked 2026-12-26). Each result names its repository instead.
+- **A level narrows the search to an owner, or to one of its repositories.** Text matches only titles and numbers, so a level is the only way to narrow by repository. As the user types, the palette suggests owners and repositories whose name starts with the text, and picking one makes it the level. A pasted link or `owner/repo#123` already names its item, so it ignores the level.
+- **It starts in the repository open in the inbox, and in no level anywhere else.** The user already chose where to look. When nothing matches there, the palette offers the same search in all repositories, for a thread that is somewhere else.
+- **Enter opens a thread first.** Suggestions sit above the threads, but the first thread is highlighted, because opening one is what the palette is for.
+- **It has no Close button,** although Primer's Dialog guidelines ask for one, because it follows the look of GitHub's palette. Esc, the shortcut, and a click outside all close it. It never fills a narrow window, so there is always an outside to click.
 - **No button opens it.** It is in the Keyboard shortcuts dialog, and follows the Keyboard shortcuts setting, which is On by default.
 
 ### Known gaps
 
 - GitHub keeps notifications for 3 months, so an older thread isn't found unless it is bookmarked or has a reminder.
-- The palette doesn't run commands, and doesn't show GitHub's own search results.
+- The palette doesn't show GitHub's own search results.
 
 ## Read, unread, and Done
 

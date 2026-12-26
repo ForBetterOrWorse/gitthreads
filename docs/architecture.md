@@ -109,7 +109,7 @@ The database is SQLite through `rusqlite`, and the code is in `src-tauri/src/db/
 
 The inbox lists rows, and `thread` stores one row per GitHub notification. `db/rows.rs` builds the listed rows when they are read: a pull request's own notification and the CI notifications of its runs make one, and every other thread is one by itself. Storage stays per notification because the action queue, the done listing, the full walk, and backups all work by notification id.
 
-`db/thread_search.rs` searches every stored thread for the command palette. It reads a few columns of each notification, picks the matching rows by the same rules that `db/rows.rs` builds them with, and then builds only those. A Done row that no list shows is built for a search alone (`Listing::Search`).
+`db/thread_search.rs` searches every stored thread for the command palette, or those of one owner or repository, and suggests the owners and repositories to search inside. It reads a few columns of each notification, picks the matching rows by the same rules that `db/rows.rs` builds them with, and then builds only those. A Done row that no list shows is built for a search alone (`Listing::Search`).
 
 - **Row key.** `owner/repo#number` for a pull request, else the thread id. It never changes while the row's notifications come and go, so the window keys rows, selection, and pending changes by it (`rowKey`).
 - **Row id.** Requests for one conversation go by the row's `id`, the notification that stands for it. When a pull request's first own notification shows, the `id` changes, and the open pane loads its conversation again under the new one.
