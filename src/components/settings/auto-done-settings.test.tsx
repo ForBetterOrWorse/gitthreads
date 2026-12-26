@@ -193,19 +193,35 @@ describe('AutoDoneSettings', () => {
     await waitFor(() => expect(screen.getByRole('heading', { level: 2, name: 'Auto-done' })).toHaveFocus());
   });
 
-  it('should add a suggestion in one press, focus its rule, and still offer the others', async () => {
+  it('should add a suggestion in one press, focus its rule, and stop offering suggestions', async () => {
     stored = [];
     const user = await openEmptyPage();
     await user.click(suggestion('Merged or closed pull requests authored by bots'));
 
     await waitFor(() => expect(screen.getByRole('button', { name: 'More actions for Pull request is merged or closed, and author is Any bot' })).toHaveFocus());
-    expect(screen.getAllByRole('button', { name: /^Add suggested rule/ }).map((button) => button.getAttribute('aria-label'))).toEqual([
-      'Add suggested rule: Merged or closed pull requests authored by other people',
-      'Add suggested rule: Merged pull requests authored by you',
-    ]);
+    expect(screen.queryByRole('button', { name: /^Add suggested rule/ })).not.toBeInTheDocument();
   });
 
-  it('should not offer a suggestion again after its rule is deleted', async () => {
+  it('should stop offering suggestions once a rule is saved from the form, even after it is deleted', async () => {
+    stored = [];
+    const user = await openEmptyPage();
+    await user.click(screen.getByRole('button', { name: 'Add rule' }));
+    // A new rule saves once its empty Label condition is gone and it covers only one type.
+    await user.click(await screen.findByRole('button', { name: 'Remove label condition' }));
+    await user.click(await screen.findByRole('button', { name: /^Type \(required\): / }));
+    await user.click(await screen.findByRole('menuitemcheckbox', { name: 'Issue' }));
+    await user.keyboard('{Escape}');
+    await user.click(screen.getByRole('button', { name: 'Save rule' }));
+
+    await user.click(await screen.findByRole('button', { name: /^More actions for/ }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Delete' }));
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Delete' }));
+
+    await screen.findByText('No rules yet.');
+    expect(screen.queryByRole('button', { name: /^Add suggested rule/ })).not.toBeInTheDocument();
+  });
+
+  it('should not offer suggestions again after the added rule is deleted', async () => {
     stored = [];
     const user = await openEmptyPage();
     await user.click(suggestion('Merged pull requests authored by you'));
@@ -214,8 +230,7 @@ describe('AutoDoneSettings', () => {
     await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Delete' }));
 
     await screen.findByText('No rules yet.');
-    expect(screen.getAllByRole('button', { name: /^Add suggested rule/ })).toHaveLength(2);
-    expect(screen.queryByRole('button', { name: 'Add suggested rule: Merged pull requests authored by you' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Add suggested rule/ })).not.toBeInTheDocument();
   });
 
   it('should keep a suggestion that fails to save, say why, and add it on a later press', async () => {

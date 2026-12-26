@@ -221,8 +221,8 @@ export function AutoDoneSettings({ headingRef }: AutoDoneSettingsProps) {
   const [deleteFailed, setDeleteFailed] = useState<ReadonlySet<number>>(new Set());
   const [confirming, setConfirming] = useState<AutoDoneFilter | null>(null);
   const [form, setForm] = useState<OpenForm | null>(null);
-  /** Chosen when the page opens. An added one leaves for good, so deleting its rule doesn't offer it again. */
-  const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
+  /** Set when the page opens with no rules, and cleared by the first save, so deleting that rule doesn't offer them again. */
+  const [suggesting, setSuggesting] = useState(false);
   const [suggestionFailed, setSuggestionFailed] = useState<string | null>(null);
   const addingRef = useRef(false);
   const returnFocusRef = useRef<HTMLElement | null>(null);
@@ -243,6 +243,7 @@ export function AutoDoneSettings({ headingRef }: AutoDoneSettingsProps) {
   }
 
   function saved(rule: AutoDoneFilter) {
+    setSuggesting(false);
     setRules((current) => (current.some((other) => other.id === rule.id) ? current.map((other) => (other.id === rule.id ? rule : other)) : [...current, rule]));
     closeForm(ruleButton(rule.id));
   }
@@ -252,7 +253,7 @@ export function AutoDoneSettings({ headingRef }: AutoDoneSettingsProps) {
     void Promise.all([getAutoDoneRules(), getAutoDoneChoices()]).then(([loadedRules, loadedChoices]) => {
       if (active) {
         setRules(loadedRules);
-        setSuggestions(loadedRules.length === 0 ? SUGGESTIONS : []);
+        setSuggesting(loadedRules.length === 0);
         setChoices(loadedChoices);
       }
     });
@@ -276,11 +277,10 @@ export function AutoDoneSettings({ headingRef }: AutoDoneSettingsProps) {
     } finally {
       addingRef.current = false;
     }
-    setSuggestions((current) => current.filter((other) => other.name !== name));
-    // The user built the same rule in the form, so it's already in the list.
     if (result.kind === 'alreadyExists') {
-      return;
+      throw new Error('Suggestions show only while there are no rules');
     }
+    setSuggesting(false);
     const { rule } = result;
     focusNextRef.current = ruleButton(rule.id);
     setRules((current) => [...current, rule]);
@@ -360,20 +360,18 @@ export function AutoDoneSettings({ headingRef }: AutoDoneSettingsProps) {
               ))}
             </ul>
           ) : null}
-          {rules.length === 0 || suggestions.length > 0 ? (
+          {rules.length === 0 ? (
             <Stack gap="normal" padding="normal">
-              {rules.length === 0 ? (
-                <Text as="p" size="medium" className={styles.empty}>
-                  No rules yet.
-                </Text>
-              ) : null}
-              {suggestions.length > 0 ? (
+              <Text as="p" size="medium" className={styles.empty}>
+                No rules yet.
+              </Text>
+              {suggesting ? (
                 <Stack gap="cozy" padding="normal" className={styles.suggestions}>
                   <Heading as="h4" variant="small" id={suggestionsTitleId} className={styles.suggestionsTitle}>
                     Suggested rules
                   </Heading>
                   <ul aria-labelledby={suggestionsTitleId} className={styles.suggestionList}>
-                    {suggestions.map((suggestion) => (
+                    {SUGGESTIONS.map((suggestion) => (
                       <SuggestionRow key={suggestion.name} name={suggestion.name} description={suggestion.description} addFailed={suggestionFailed === suggestion.name} onAdd={() => void addSuggestion(suggestion)} />
                     ))}
                   </ul>
