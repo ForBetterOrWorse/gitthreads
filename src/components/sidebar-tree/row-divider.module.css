@@ -1,0 +1,13 @@
+/* A divider above a top-level row. A border, so it is not announced, and so nothing but rows sits inside the tree. */
+.divided {
+  margin-block-start: var(--base-size-8);
+  padding-block-start: var(--base-size-8);
+  border-block-start: 1px solid var(--borderColor-muted);
+}
+
+/* A row that opens the sidebar has nothing above it to divide from. */
+.divided:first-child {
+  margin-block-start: 0;
+  padding-block-start: 0;
+  border-block-start: none;
+}

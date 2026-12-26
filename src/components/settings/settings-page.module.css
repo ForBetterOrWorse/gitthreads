@@ -74,12 +74,3 @@
   padding-block-end: var(--stack-padding-normal);
   padding-inline: var(--stack-padding-normal);
 }
-
-/*
- * Primer indents a sub-item by one 8px step, which leaves its label left of the parent's label
- * when the parent has a leading icon. The extra 16px lines it up with the parent's label, as
- * GitHub's own settings sidebar does.
- */
-.nav :global([data-component='NavList.SubNav'] [data-component='ActionList.Item.Label']) {
-  margin-inline-start: var(--base-size-16);
-}

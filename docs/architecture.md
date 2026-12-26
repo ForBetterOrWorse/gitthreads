@@ -355,9 +355,11 @@ The functions in `src/inbox/` that turn threads into lists, counts, and rows are
 
 ### Sidebar
 
-The inbox sidebar and the news screen's left pane are each one Primer `TreeView`, built from `src/components/sidebar-tree/`. Primer's guidelines steer navigation to `NavList`, and the app departs from them on purpose. `NavList` rows are links reached one Tab press at a time, while a desktop sidebar is one outline with arrow-key movement, and a long repository list would put dozens of Tab presses before the thread list. The tree sits inside a `nav` landmark, so assistive technologies still announce it as navigation.
+The inbox sidebar, the news screen's left pane, and the Settings page's left pane are each one Primer `TreeView`, built from `src/components/sidebar-tree/`. Primer's guidelines steer navigation to `NavList`, and the app departs from them on purpose. `NavList` rows are links reached one Tab press at a time, while a desktop sidebar is one outline with arrow-key movement, and a long repository list would put dozens of Tab presses before the thread list. Settings has a short list, and uses a tree so the same keys work in every left pane. The W3C's [navigation tree example](https://www.w3.org/WAI/ARIA/apg/patterns/treeview/examples/treeview-navigation/) warns that most websites don't need a tree's extra keys, which are the reason the app uses one. The tree sits inside a `nav` landmark, so assistive technologies still announce it as navigation.
 
-- **Both trees share one store of expanded rows,** keyed by tree item id, so their group ids must not collide.
+- **The inbox and news trees share one store of expanded rows,** keyed by tree item id and kept across launches, so their group ids must not collide.
+- **Settings starts with its groups folded on each visit.** Users open it rarely and for one page, so a short list helps more than the last state. Focus starts on the current page's row, so the arrow keys work at once.
+- **Tree item ids are also element ids.** The inbox or news tree stays mounted behind Settings, so Settings ids have their own prefix.
 - **The collapsed strip reads the same data as its tree,** so the two forms never disagree.
 
 ### Keyboard and focus

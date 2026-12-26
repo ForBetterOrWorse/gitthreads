@@ -1,9 +1,9 @@
-import { InboxIcon, OrganizationIcon, PeopleIcon, RepoIcon } from '@primer/octicons-react';
+import { InboxIcon } from '@primer/octicons-react';
 import { ActionList } from '@primer/react';
 import type { ElementType } from 'react';
 import { ATTENTION_LABELS } from '../../inbox/build-nav-tree';
 import { useViewStore, type NavKey } from '../../store/view-store';
-import { PRIORITY_ICONS } from '../nav-icons';
+import { OWNER_GROUP_ICONS, PRIORITY_ICONS } from '../nav-icons';
 import type { CountNoun } from './count-name';
 import { NavStripButton } from './nav-strip-button';
 import { NavStripMenuButton, NavStripMenuItem } from './nav-strip-menu-button';
@@ -17,9 +17,7 @@ const ICONS = {
   yourPrs: () => PRIORITY_ICONS['your-prs'],
   yourIssues: () => PRIORITY_ICONS['your-issues'],
   needAttention: () => PRIORITY_ICONS['need-attention'],
-  viewer: RepoIcon,
-  organizations: OrganizationIcon,
-  people: PeopleIcon,
+  ...OWNER_GROUP_ICONS,
 };
 
 /** The collapsed inbox sidebar: the sidebar's lists as icon buttons, with a menu for Need attention's categories and one per group of repositories. */

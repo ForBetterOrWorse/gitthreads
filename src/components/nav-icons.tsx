@@ -1,6 +1,7 @@
-import { BookmarkIcon, CheckIcon, ClockIcon, CodeReviewIcon, EyeIcon, FlameIcon, GitPullRequestIcon, HubotIcon, IssueOpenedIcon, MentionIcon, OrganizationIcon, PeopleIcon, PersonIcon, ShieldIcon } from '@primer/octicons-react';
+import { BookmarkIcon, CheckIcon, ClockIcon, CodeReviewIcon, EyeIcon, FlameIcon, GitPullRequestIcon, HubotIcon, IssueOpenedIcon, MentionIcon, OrganizationIcon, PeopleIcon, PersonIcon, RepoIcon, ShieldIcon } from '@primer/octicons-react';
 import { Avatar } from '@primer/react';
-import { useState, type ReactNode } from 'react';
+import { useState, type ElementType, type ReactNode } from 'react';
+import type { OwnerGroupKey } from '../inbox/sidebar-rows';
 import type { AttentionCategory } from '../ipc/bindings/AttentionCategory';
 import { sizedAvatarUrl } from './sized-avatar-url';
 
@@ -23,6 +24,13 @@ export const PRIORITY_ICONS = {
   'your-prs': <GitPullRequestIcon />,
   'your-issues': <IssueOpenedIcon />,
 } as const;
+
+/** The icons of the owner groups, for the collapsed sidebar and the settings pages. In the expanded sidebar, a group's row is a text heading. */
+export const OWNER_GROUP_ICONS: Record<OwnerGroupKey, ElementType> = {
+  viewer: RepoIcon,
+  organizations: OrganizationIcon,
+  people: PeopleIcon,
+};
 
 /** The avatar, or the fallback icon while there is no URL or when the image fails to load. */
 function AvatarOrIcon({ avatarUrl, square, fallback }: { avatarUrl: string; square: boolean; fallback: ReactNode }) {
