@@ -78,6 +78,15 @@ describe('CommandPalette', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
+  it('should name a Done result as Done, and not one in Inbox', async () => {
+    const { user, field } = openPalette();
+    await user.type(field, 'a');
+    await answer('a', found([alpha, makeThread({ id: 'c', rowKey: 'c', title: 'Gamma' })]));
+
+    expect(screen.getByRole('option', { name: /Alpha/ })).toHaveAccessibleName(/, Done$/);
+    expect(screen.getByRole('option', { name: /Gamma/ })).not.toHaveAccessibleName(/Done/);
+  });
+
   it('should drop the answer to an older query that arrives late', async () => {
     const { user, field } = openPalette();
     await user.type(field, 'ab');

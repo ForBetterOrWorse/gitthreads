@@ -1,5 +1,5 @@
-import { OrganizationIcon, RepoIcon, SearchIcon, XCircleFillIcon } from '@primer/octicons-react';
-import { ActionList, Dialog, Stack, TextInput } from '@primer/react';
+import { CheckIcon, OrganizationIcon, RepoIcon, SearchIcon, XCircleFillIcon } from '@primer/octicons-react';
+import { ActionList, Dialog, Label, Stack, TextInput } from '@primer/react';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { flushSync } from 'react-dom';
 import type { OpenInput } from '../../hooks/focus-pane';
@@ -312,7 +312,7 @@ function Palette() {
         key={thread.rowKey}
         {...rowProps(index)}
         // Primer's own name would leave out the state and take in "Jump to".
-        aria-label={[state, name, thread.repoFullName].filter(Boolean).join(', ')}
+        aria-label={[state, name, thread.repoFullName, thread.isDone ? 'Done' : null].filter(Boolean).join(', ')}
         aria-labelledby={undefined}
         aria-describedby={undefined}
         onSelect={() => choose(from, index, 'pointer')}
@@ -322,7 +322,15 @@ function Palette() {
         </ActionList.LeadingVisual>
         <span className={styles.title}>{thread.title}</span>
         {thread.number === null ? null : <span className={styles.number}> #{thread.number}</span>}
-        <ActionList.Description variant="block">{thread.repoFullName}</ActionList.Description>
+        <ActionList.Description variant="block">
+          {thread.repoFullName}
+          {thread.isDone ? (
+            <Label variant="secondary" className={styles.done}>
+              <CheckIcon size={12} />
+              Done
+            </Label>
+          ) : null}
+        </ActionList.Description>
         {/* Holds its place on every row, so titles don't rewrap as the highlight moves. */}
         <ActionList.TrailingVisual>
           <span className={styles.jump} data-shown={index === highlighted}>
@@ -402,6 +410,7 @@ function Palette() {
     <Dialog
       title="Command palette"
       width="xlarge"
+      className={styles.dialog}
       align="top"
       initialFocusRef={inputRef}
       returnFocusRef={returnFocusRef}

@@ -1,7 +1,14 @@
+/* The page's color, as in GitHub's palette, in place of Primer's dialog color. */
+.dialog {
+  background-color: var(--bgColor-default);
+}
+
 /* The one scroller in the dialog. The rest of the height goes to the header and a margin outside the dialog, which closes it on a click. */
 .scroller {
   overflow-y: auto;
   max-block-size: min(28rem, calc(100dvh - 12rem));
+  /* Keeps the highlighted row's side bar off the dialog's edge, in line with the field's. */
+  padding-inline: var(--base-size-8);
 }
 
 /* An input otherwise keeps its default width beside a long level, and pushes the Clear button out. */
@@ -44,6 +51,11 @@
 .completion[data-clipped='true'],
 .typed {
   visibility: hidden;
+}
+
+.done {
+  gap: var(--base-size-4);
+  margin-inline-start: var(--base-size-8);
 }
 
 .external {
