@@ -219,7 +219,7 @@ Start `pnpm dev:mock` again. With no pointer file, the app opens at the sign-in 
 
 The reset leaves each account's webview data store, which holds the theme, keyboard shortcuts toggle, panel widths, expanded sidebar rows, and cached avatars. An account keeps its settings after it signs in again. On macOS, the stores of `pnpm dev` and `pnpm dev:mock` live in `~/Library/WebKit/GitThreads/WebsiteDataStore/<uuid>/`, one folder per account and one for the sign-in screen (`docs/platform-notes.md`, "Webview data stores"). To reset them too, quit the app and move that `WebsiteDataStore` folder to the trash. It holds the stores of real and mock accounts alike. On Linux and Windows, each store is a folder in `webview/` (see "Local data"). Quit the app and move that folder to the trash instead. It holds the stores of real and mock accounts too.
 
-To erase one mock account while the app runs, sign in as it and choose **Erase account data** in the Danger zone of Settings, Data. It:
+To erase one mock account while the app runs, sign in as it and choose **Erase account data** in the Danger zone of Settings, Data, then type its username to confirm. It:
 
 - Deletes that account's `mock-token-<id>` file.
 - Deletes its `accounts-mock/<id>/` folder.

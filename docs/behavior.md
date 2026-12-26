@@ -456,7 +456,7 @@ Known gaps:
 One account is signed in at a time, and each account's data lives in its own folder on the user's computer (`docs/adr/2026-11-29-per-account-storage.md`). Signing in as a different account while one is signed in is refused. Sign-in methods are in `docs/adr/2026-11-17-sign-in-methods.md`.
 
 - **Sign out** keeps the account's local data, so signing back in restores the inbox, bookmarks, reminders, and settings. It first tries to send the changes still waiting to reach GitHub.
-- **Erase account data** deletes the signed-in account's data from the user's computer and signs out. Other accounts are untouched (`docs/adr/2026-11-26-local-data-retention.md`). It sits in Settings, Data beside the backup controls, not next to Sign out, because signing out is frequent and reversible and erasing is neither.
+- **Erase account data** deletes the signed-in account's data from the user's computer and signs out. Other accounts are untouched (`docs/adr/2026-11-26-local-data-retention.md`). It sits in Settings, Data beside the backup controls, not next to Sign out, because signing out is frequent and reversible and erasing is neither. The confirmation asks the user to type their username, as GitHub does before it deletes a repository, so a stray click or key press can't erase anything.
 
 ## Closing the window
 

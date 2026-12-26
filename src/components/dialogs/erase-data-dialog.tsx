@@ -1,8 +1,9 @@
-import { Banner, Dialog, Stack, Text } from '@primer/react';
-import { useRef, useState, type RefObject } from 'react';
+import { Banner, Dialog, FormControl, Stack, Text, TextInput } from '@primer/react';
+import { useId, useRef, useState, type FormEvent, type RefObject } from 'react';
 import type { SignOutError } from '../../ipc/bindings/SignOutError';
 import { isSignOutError } from '../../ipc/commands';
 import { useSessionStore } from '../../store/session-store';
+import { announce } from '../live-region/announce';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
 import styles from './erase-data-dialog.module.css';
 
@@ -28,11 +29,24 @@ export function EraseDataDialog({ onClose, returnFocusRef }: EraseDataDialogProp
   const [error, setError] = useState<SignOutError | null>(null);
   const [pending, setPending] = useState(false);
   const pendingRef = useRef(false);
+  const [typedLogin, setTypedLogin] = useState('');
+  const [loginProblem, setLoginProblem] = useState<string | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const formId = useId();
   const errorText = error ? eraseErrorText(error) : null;
   useAnnounceOnShow(errorText, { key: error });
 
-  function handleErase() {
+  function handleSubmit(event: FormEvent) {
+    event.preventDefault();
     if (pendingRef.current) {
+      return;
+    }
+    // GitHub usernames ignore case.
+    if (typedLogin.toLowerCase() !== login.toLowerCase()) {
+      const problem = typedLogin === '' ? 'Enter your username.' : "The username doesn't match.";
+      setLoginProblem(problem);
+      announce(problem);
+      inputRef.current?.focus();
       return;
     }
     pendingRef.current = true;
@@ -50,11 +64,12 @@ export function EraseDataDialog({ onClose, returnFocusRef }: EraseDataDialogProp
       role="alertdialog"
       title={`Erase ${login}'s data?`}
       width="large"
+      initialFocusRef={inputRef}
       returnFocusRef={returnFocusRef}
       onClose={onClose}
       footerButtons={[
-        { buttonType: 'default', content: 'Cancel', autoFocus: true, onClick: onClose },
-        { buttonType: 'danger', content: 'Erase account data', loading: pending, onClick: handleErase },
+        { buttonType: 'default', content: 'Cancel', onClick: onClose },
+        { buttonType: 'danger', content: 'Erase account data', type: 'submit', form: formId, loading: pending },
       ]}
     >
       <Stack gap="normal">
@@ -69,6 +84,26 @@ export function EraseDataDialog({ onClose, returnFocusRef }: EraseDataDialogProp
         <Text as="p" size="medium" className={styles.line}>
           To keep a copy of this account&apos;s data, export a backup first.
         </Text>
+        <form id={formId} onSubmit={handleSubmit}>
+          <FormControl>
+            <FormControl.Label>{`To confirm, type "${login}"`}</FormControl.Label>
+            <TextInput
+              ref={inputRef}
+              block
+              autoComplete="off"
+              autoCapitalize="off"
+              autoCorrect="off"
+              spellCheck={false}
+              value={typedLogin}
+              readOnly={pending}
+              onChange={(event) => {
+                setTypedLogin(event.target.value);
+                setLoginProblem(null);
+              }}
+            />
+            {loginProblem ? <FormControl.Validation variant="error">{loginProblem}</FormControl.Validation> : null}
+          </FormControl>
+        </form>
       </Stack>
     </Dialog>
   );

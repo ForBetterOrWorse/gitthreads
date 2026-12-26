@@ -8,17 +8,21 @@ import { EraseDataDialog } from './erase-data-dialog';
 
 const returnFocusRef = { current: null };
 
+function usernameField() {
+  return screen.getByRole('textbox', { name: 'To confirm, type "octocat"' });
+}
+
 describe('EraseDataDialog', () => {
   beforeEach(() => {
     usePreferencesStore.setState({ singleKeyShortcuts: true, colorMode: 'dark' });
     useSessionStore.setState({ session: { status: 'signedIn', account: { id: 1, login: 'octocat', avatarUrl: '' }, authMethod: 'pat', tokenExpiresAt: null, mockMode: true } });
   });
 
-  it('should name the account in the title and focus Cancel', () => {
+  it('should name the account in the title and focus the username field', () => {
     render(<EraseDataDialog returnFocusRef={returnFocusRef} onClose={vi.fn()} />);
 
     expect(screen.getByRole('alertdialog', { name: "Erase octocat's data?" })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus();
+    expect(usernameField()).toHaveFocus();
   });
 
   it('should close and erase nothing on Cancel', async () => {
@@ -35,12 +39,45 @@ describe('EraseDataDialog', () => {
     expect(usePreferencesStore.getState().colorMode).toBe('dark');
   });
 
+  it.each([
+    ['nothing', '{Enter}', 'Enter your username.'],
+    ['part of the username', 'octo{Enter}', "The username doesn't match."],
+  ])('should erase nothing and explain why with %s typed, until the user types again', async (_name, typed, problem) => {
+    const user = userEvent.setup();
+    const erase = vi.fn();
+    installTauriMocks({ erase_account_data: erase });
+    render(<EraseDataDialog returnFocusRef={returnFocusRef} onClose={vi.fn()} />);
+
+    // Return in the field and a press on the button must both obey the check.
+    await user.type(usernameField(), typed);
+    await user.click(screen.getByRole('button', { name: 'Erase account data' }));
+
+    expect(erase).not.toHaveBeenCalled();
+    expect(usernameField()).toHaveFocus();
+    expect(usernameField()).toHaveAccessibleDescription(problem);
+
+    await user.type(usernameField(), 'c');
+    expect(screen.queryByText(problem)).not.toBeInTheDocument();
+  });
+
+  it('should accept the username in another case', async () => {
+    const user = userEvent.setup();
+    const erase = vi.fn(() => new Promise<void>(() => {}));
+    installTauriMocks({ erase_account_data: erase });
+    render(<EraseDataDialog returnFocusRef={returnFocusRef} onClose={vi.fn()} />);
+
+    await user.type(usernameField(), 'OctoCat{Enter}');
+
+    expect(erase).toHaveBeenCalledTimes(1);
+  });
+
   it('should ignore a second confirm while the first is pending', async () => {
     const user = userEvent.setup();
     const erase = vi.fn(() => new Promise<void>(() => {}));
     installTauriMocks({ erase_account_data: erase });
     render(<EraseDataDialog returnFocusRef={returnFocusRef} onClose={vi.fn()} />);
 
+    await user.type(usernameField(), 'octocat');
     await user.click(screen.getByRole('button', { name: 'Erase account data' }));
     await user.click(screen.getByRole('button', { name: 'Erase account data' }));
 
@@ -58,6 +95,7 @@ describe('EraseDataDialog', () => {
     installTauriMocks({ erase_account_data: erase });
     render(<EraseDataDialog returnFocusRef={returnFocusRef} onClose={vi.fn()} />);
 
+    await user.type(usernameField(), 'octocat');
     await user.click(screen.getByRole('button', { name: 'Erase account data' }));
     expect(await screen.findByText(text)).toBeInTheDocument();
     expect(screen.getByRole('alertdialog')).toBeInTheDocument();

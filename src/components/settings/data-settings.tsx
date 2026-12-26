@@ -4,6 +4,7 @@ import { InlineMessage } from '@primer/react/experimental';
 import { useRef, useState } from 'react';
 import { importData, isBackupError } from '../../ipc/commands';
 import { usePreferencesStore } from '../../store/preferences-store';
+import { useSessionStore } from '../../store/session-store';
 import { BannerSlot } from '../app-shell/banner-slot';
 import { EraseDataDialog } from '../dialogs/erase-data-dialog';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
@@ -32,6 +33,7 @@ function importErrorText(error: unknown): string {
 }
 
 export function DataSettings() {
+  const login = useSessionStore((state) => state.session?.account?.login);
   const [result, setResult] = useState<BackupResult | null>(null);
   const [eraseOpen, setEraseOpen] = useState(false);
   const eraseButtonRef = useRef<HTMLButtonElement>(null);
@@ -83,11 +85,13 @@ export function DataSettings() {
         </Title>
         <div className={styles.dangerZone}>
           <Stack direction="horizontal" align="center" justify="space-between" gap="spacious">
-            <Stack gap="none">
+            <Stack gap="tight">
               <Text size="medium" weight="semibold">
                 Erase account data
               </Text>
-              <Text size="medium">Erase this account&apos;s GitThreads data from this computer, including its inbox and settings. GitThreads signs you out in the process.</Text>
+              <Text size="medium">
+                Erase <Text weight="semibold">{login}</Text>&apos;s GitThreads data from this computer, including its inbox and settings. GitThreads signs you out in the process.
+              </Text>
             </Stack>
             <Button ref={eraseButtonRef} variant="danger" onClick={() => setEraseOpen(true)}>
               Erase account data
