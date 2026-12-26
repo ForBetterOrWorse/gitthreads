@@ -61,6 +61,8 @@ jobs:
       # The Tauri build refuses a Tauri crate and its JS package on different minor releases, and
       # no pull request runs the Tauri build.
       - run: pnpm check:tauri-versions
+      # Fails on a second unreleased migration, or a change to a released one.
+      - run: pnpm db:migration
       - uses: dtolnay/rust-toolchain@v1
         with:
           toolchain: stable
