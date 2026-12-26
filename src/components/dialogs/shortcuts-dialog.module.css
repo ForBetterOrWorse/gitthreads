@@ -3,7 +3,6 @@
   inline-size: 100%;
   border-collapse: collapse;
   table-layout: fixed;
-  font-size: var(--text-body-size-medium);
 }
 
 /* Radius goes on the cells because a collapsed table ignores it on rows. */

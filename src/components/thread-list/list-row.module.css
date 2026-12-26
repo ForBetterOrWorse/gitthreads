@@ -198,14 +198,12 @@
 .number {
   flex: none;
   color: var(--fgColor-muted);
-  font-size: var(--text-body-size-medium);
 }
 
 .title {
   min-inline-size: 0;
   overflow: hidden;
   color: var(--fgColor-muted);
-  font-size: var(--text-body-size-medium);
   line-height: var(--text-body-lineHeight-medium);
   text-overflow: ellipsis;
   white-space: nowrap;

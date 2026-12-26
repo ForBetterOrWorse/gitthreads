@@ -567,7 +567,6 @@
   border-radius: var(--borderRadius-medium);
   background-color: var(--bgColor-default);
   color: var(--fgColor-muted);
-  font-size: var(--text-body-size-medium);
   text-align: center;
 }
 

@@ -60,7 +60,6 @@
 
 .description {
   margin: var(--base-size-4) 0 0;
-  font-size: var(--text-body-size-medium);
   color: var(--fgColor-muted);
   overflow-wrap: anywhere;
 }

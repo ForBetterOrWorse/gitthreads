@@ -41,7 +41,7 @@ export function AboutSettings() {
   const notes = parseReleaseNotes(changelog, currentVersion);
 
   return (
-    <Stack gap="spacious" className={styles.page}>
+    <Stack gap="spacious">
       <Stack gap="spacious">
         <Stack gap="condensed">
           <Text size="medium">An unofficial desktop inbox for GitHub notifications.</Text>
