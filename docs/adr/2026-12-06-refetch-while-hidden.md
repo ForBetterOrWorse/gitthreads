@@ -7,7 +7,7 @@ status: accepted
 
 ## Context
 
-While the window is unfocused, a sync applies at once, and an open thread whose `updatedAt` moved fetches its conversation again. A busy pull request left open costs one full multi-page fetch per update, even when nobody can see the window. Mail clients and GitHub keep an open view current through pushed updates, which are cheap; here each refresh is a GraphQL fetch of every page.
+While the window is unfocused, a sync applies at once, and an open thread whose `updatedAt` moved fetches its conversation again. A busy pull request left open costs one full multi-page fetch per update, even when nobody can see the window. GitHub keeps an open view current through pushed updates, which are cheap; here each refresh is a GraphQL fetch of every page.
 
 ## Decision
 

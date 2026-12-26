@@ -80,7 +80,7 @@ function paneForEvent(event: KeyboardEvent): Pane | null {
   return isAppChord(event, false) ? (PANE_KEYS[event.key] ?? null) : null;
 }
 
-/** Cmd+Shift+C on macOS, Ctrl+Shift+C elsewhere: the key Arc and copy-URL browser extensions use to copy the page's link. */
+/** Cmd+Shift+C on macOS, Ctrl+Shift+C elsewhere. */
 function isCopyLinkChord(event: KeyboardEvent): boolean {
   return isAppChord(event, true) && event.key.toLowerCase() === 'c';
 }

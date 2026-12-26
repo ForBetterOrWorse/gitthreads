@@ -505,7 +505,7 @@
   content: none;
 }
 
-/* A line with its text in the middle, like the unread line in chat apps. It sits between timeline items, so it also breaks the connector. */
+/* A line with its text in the middle. It sits between timeline items, so it also breaks the connector. */
 .newDivider {
   display: flex;
   align-items: center;

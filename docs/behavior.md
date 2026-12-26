@@ -60,7 +60,7 @@ Each thread has one home list, so the user can tell where it went:
 
 Need attention, Bookmarked, Reminders, and Done also list threads that live elsewhere. Done shows only while the user turns it on (see "Done list"). Inbox lists every non-Done thread once, newest first, and is the view the app opens with. An Inbox entry is the whole thread, and Done there marks the thread Done. Inbox rows carry no category labels, because the categories have their own lists. The parent Need attention list keeps the labels, because there the label says why each row is in the list.
 
-Counts work like an email app's. A badge counts unread list items, where a list item is an attention item in Need attention and a row everywhere else, so a pull request counts once. A thread is unread, in every list, while the thread or one of its attention items is. Inbox counts each unread thread once, and its count is the dock badge's number. Reminders is the exception: its badge counts due reminders, whether or not their threads are unread. Done has no badge, because a Done thread asks nothing of the user.
+A badge counts unread list items, where a list item is an attention item in Need attention and a row everywhere else, so a pull request counts once. A thread is unread, in every list, while the thread or one of its attention items is. Inbox counts each unread thread once, and its count is the dock badge's number. Reminders is the exception: its badge counts due reminders, whether or not their threads are unread. Done has no badge, because a Done thread asks nothing of the user.
 
 Search filters the open list by title and by pull request or issue number. A number matches only when it is complete, because a short prefix would match hundreds of threads in a busy repository. Repository names don't match, because a short word such as "ui" would bring up every thread of a repository with it in its name. Search does not cover conversation text (`docs/adr/2026-11-30-conversation-content-search.md`).
 
@@ -72,7 +72,7 @@ Filters narrow the open list, so the user can work through one kind of thread at
 - **Every thread is exactly one of People or Bots.** Bots is a thread a bot opened, and People is every other thread, including subjects with no author.
 - **Author is its own group, not a choice in Type.** Inside Type, Bots would turn Pull requests with Bots into every pull request plus every bot thread. As its own group, the same choice shows only pull requests a bot opened.
 - **An attention item filters by its thread's facts and its own read state.** A thread can be read while one of its attention items is not.
-- **Opening another list clears every filter but the read state.** A type or author picked in Inbox could otherwise empty Your issues, where those groups are hidden. Unread is a reading mode the user keeps across lists, as in an email app.
+- **Opening another list clears every filter but the read state.** A type or author picked in Inbox could otherwise empty Your issues, where those groups are hidden. Unread is a reading mode the user keeps across lists.
 - **Reminders filters only by reminder and type.** The list is about when to come back to a thread, and the other filters are about the state of the work. An Unread choice carried over from another list doesn't apply there, because the user couldn't see or clear it. Past due covers due and opened reminders alike, so opening a thread doesn't drop it from the filtered list.
 - **Done filters only by type, status, and author.** A Done thread is read and shows no check status, so an Unread or Checks choice carried over from another list doesn't apply there.
 - **Counts ignore filters.** A badge counts the list, not the current view of it.
@@ -111,7 +111,7 @@ The sidebar collapses to a narrow strip of icons, for a user who wants the width
 - **Need attention is a menu too.** The whole list takes a second click, in exchange for reaching a category without expanding the sidebar.
 - **Choosing a list leaves the sidebar collapsed.** The strip is a way to work, not a shortcut to the full sidebar.
 - **No button or setting collapses the sidebar.** The user drags or arrow-keys its border, or presses Cmd+Shift+S (Ctrl+Shift+S on Windows and Linux). A button would take a place in the footer for something most users set once.
-- **Cmd+Shift+S over the usual sidebar keys.** Cmd+B is bold in GitHub's Markdown editor, Cmd+. is Cancel on macOS, and Cmd+0 resets zoom by convention. Finder's Option+Cmd+S would be Ctrl+Alt+S on Windows, which types a letter on some keyboard layouts.
+- **Cmd+Shift+S over other sidebar keys.** Cmd+B is bold in GitHub's Markdown editor, Cmd+. is Cancel on macOS, and Cmd+0 resets zoom by convention. Finder's Option+Cmd+S would be Ctrl+Alt+S on Windows, which types a letter on some keyboard layouts.
 - **The sidebar keeps its width when the window resizes.** One that scaled with the window could shrink past the point where a drag collapses it, and collapse on its own when the user moves from a large monitor to a laptop.
 
 ### Sidebar settings
@@ -381,7 +381,7 @@ While the window is focused, a sync doesn't move what the user is reading. The a
 - **A settled failure, and a merge or close that brings no new activity, update the row in place.** Neither gives the user anything to read, so no button would offer to load them, and the row would keep saying something that is no longer true. When the row also has new activity held, they wait and load with it.
 - **Updates skip the hold when they can't disturb the user:** while the window is unfocused or another screen shows, after a Refresh click or an import, and during the first sync after sign-in.
 - **The dock badge and desktop alerts are never held.**
-- **N loads held changes from any pane.** A single key fits because loading is frequent and harmless. The period key, which loads new posts on some social sites, opens the web editor on GitHub.
+- **N loads held changes from any pane.** A single key fits because loading is frequent and harmless. The period key opens the web editor on GitHub.
 - **The news screen holds posts the same way,** and the button counts only what the screen in view would gain.
 
 ## Checking for new notifications

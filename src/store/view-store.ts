@@ -114,7 +114,7 @@ type ViewState = {
   setNewsOpenId: (openId: string | null) => void;
   /**
    * Resets `scope` to `'view'`, clears `selection`, and clears every filter but the read state, which could hide a whole list: a type picked in Inbox would empty Your issues, where the Type group is hidden, and a Bots choice would empty it, where the Author group is hidden.
-   * The query and the read state filter stay, since reading only unread threads is a mode the user keeps across lists, as in an email app.
+   * The query and the read state filter stay, since reading only unread threads is a mode the user keeps across lists.
    */
   setNav: (nav: NavKey) => void;
   /** Shows the list the user picked in the sidebar and closes the open thread, even when that list is already showing. */
