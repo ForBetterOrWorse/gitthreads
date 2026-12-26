@@ -32,33 +32,38 @@ type BulkActionBarProps = {
   unavailableReason?: string | null;
   /** Whether any selected thread has a subscription to change. Without one, Subscribe and Unsubscribe are not offered. */
   canUnsubscribe?: boolean;
+  /** Only Done threads can be acted on, which offer Bookmark and Open on GitHub. */
+  doneOnly?: boolean;
 };
 
-export function BulkActionBar({ onAction, onOpen, unavailableReason = null, canUnsubscribe = true }: BulkActionBarProps) {
-  const isOffered = ({ kind }: BulkAction) => canUnsubscribe || (kind !== 'subscribe' && kind !== 'unsubscribe');
+export function BulkActionBar({ onAction, onOpen, unavailableReason = null, canUnsubscribe = true, doneOnly = false }: BulkActionBarProps) {
+  const isOffered = ({ kind }: BulkAction) => (!doneOnly || kind === 'bookmark') && (canUnsubscribe || (kind !== 'subscribe' && kind !== 'unsubscribe'));
+  const barActions = BAR_ACTIONS.filter(isOffered);
   return (
     <Stack direction="horizontal" align="center" gap="condensed">
-      <ActionBar aria-label="Bulk actions" size="small" flush className={styles.bar}>
-        {BAR_ACTIONS.filter(isOffered).map(({ kind, label, icon }) => {
-          const reason = reasonFor(kind, unavailableReason);
-          return (
-            <ShortcutIconButton
-              key={kind}
-              inActionBar
-              icon={icon}
-              aria-label={label}
-              description={reason ?? undefined}
-              shortcut={SHORTCUT_KEYS[kind]}
-              aria-disabled={reason !== null}
-              onClick={() => {
-                if (reason === null) {
-                  onAction(kind);
-                }
-              }}
-            />
-          );
-        })}
-      </ActionBar>
+      {barActions.length > 0 ? (
+        <ActionBar aria-label="Bulk actions" size="small" flush className={styles.bar}>
+          {barActions.map(({ kind, label, icon }) => {
+            const reason = reasonFor(kind, unavailableReason);
+            return (
+              <ShortcutIconButton
+                key={kind}
+                inActionBar
+                icon={icon}
+                aria-label={label}
+                description={reason ?? undefined}
+                shortcut={SHORTCUT_KEYS[kind]}
+                aria-disabled={reason !== null}
+                onClick={() => {
+                  if (reason === null) {
+                    onAction(kind);
+                  }
+                }}
+              />
+            );
+          })}
+        </ActionBar>
+      ) : null}
       <ActionMenu>
         <ActionMenu.Anchor>
           <IconButton icon={KebabHorizontalIcon} aria-label="More bulk actions" size="small" variant="invisible" />

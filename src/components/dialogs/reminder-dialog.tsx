@@ -58,7 +58,8 @@ export function ReminderDialog() {
   const threads = useInboxStore((state) => state.threads);
   const pending = useInboxStore((state) => state.pending);
   const openedThread = useInboxStore((state) => state.openedThread);
-  const thread = useMemo(() => (target === null ? undefined : lookupThreads(threads, pending, openedThread).find((candidate) => candidate.rowKey === target.rowKey)), [target, threads, pending, openedThread]);
+  const doneThreads = useInboxStore((state) => state.doneThreads);
+  const thread = useMemo(() => (target === null ? undefined : lookupThreads(threads, pending, doneThreads, openedThread).find((candidate) => candidate.rowKey === target.rowKey)), [target, threads, pending, doneThreads, openedThread]);
   // A sync removed the thread.
   const gone = target !== null && thread === undefined;
 

@@ -10,11 +10,15 @@ import { parseItemKey } from './select-items';
  */
 export function openItem(key: string, input: OpenInput) {
   const view = useViewStore.getState();
+  const { rowKey } = parseItemKey(key);
+  const inbox = useInboxStore.getState();
+  // A row only the Done list has goes when the list does, or when a sync returns the thread to Inbox, so the pane keeps its own.
+  if (!inbox.threads.some((thread) => thread.rowKey === rowKey)) {
+    useInboxStore.setState({ openedThread: inbox.lookupThreads().find((thread) => thread.rowKey === rowKey) ?? null });
+  }
   view.setOpenId(key);
   view.setFocusedId(key);
   focusOpenedContent(input);
-  const { rowKey } = parseItemKey(key);
-  const inbox = useInboxStore.getState();
   const reminder = inbox.visibleThreads().find((thread) => thread.rowKey === rowKey)?.reminder;
   if (reminder && reminderState(reminder) === 'due') {
     void inbox.markReminderSeen(rowKey);

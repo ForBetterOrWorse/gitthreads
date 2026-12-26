@@ -7,7 +7,7 @@ import type { AlertScope } from '../../ipc/bindings/AlertScope';
 import type { AttentionCategory } from '../../ipc/bindings/AttentionCategory';
 import { applyPending, useInboxStore } from '../../store/inbox-store';
 import { useSessionStore } from '../../store/session-store';
-import type { AlertPage } from '../../store/view-store';
+import type { AlertPage, SidebarPage } from '../../store/view-store';
 import { ATTENTION_ICONS, OwnerLogo, PRIORITY_ICONS } from '../nav-icons';
 import styles from './inbox-group-settings.module.css';
 import { SettingSwitchList, SettingSwitchRow } from './setting-switch-list';
@@ -33,6 +33,8 @@ export type GroupWording = {
   categoryCaptions?: Partial<Record<AttentionCategory, string>>;
   /** Only Desktop alerts has a Reminders page. */
   remindersCaption?: string;
+  /** Only Sidebar has a Done page. */
+  doneCaption?: string;
 };
 
 type IsOn = (scope: AlertScope, key: string) => boolean;
@@ -54,10 +56,11 @@ function ownerGroup(key: OwnerGroupKey, owners: OwnerNode[], wording: GroupWordi
 }
 
 /** Each page lists its rows in the order the inbox sidebar shows them. */
-function buildSwitchTree(groups: ReturnType<typeof buildNavTree>['groups'], wording: GroupWording, categories: readonly AttentionCategory[]): Record<AlertPage, SwitchNode[]> {
+function buildSwitchTree(groups: ReturnType<typeof buildNavTree>['groups'], wording: GroupWording, categories: readonly AttentionCategory[]): Record<AlertPage | SidebarPage, SwitchNode[]> {
   return {
     bookmarked: [{ scope: 'group', key: 'bookmarked', name: 'Bookmarked', icon: PRIORITY_ICONS.bookmarked, children: [] }],
     reminders: [{ scope: 'group', key: 'reminders', name: 'Reminders', icon: PRIORITY_ICONS.reminders, caption: wording.remindersCaption, children: [] }],
+    done: [{ scope: 'group', key: 'done', name: 'Done', icon: PRIORITY_ICONS.done, caption: wording.doneCaption, children: [] }],
     priority: [
       {
         scope: 'group',
@@ -151,7 +154,7 @@ function SwitchNodeRow({ node, ancestors, parentLabelIds, isOn, hasFailed, onCha
 }
 
 /** The owner group pages, which list owners and say so when there are none yet. */
-const EMPTY_GROUPS: Partial<Record<AlertPage, { heading: string; description: string }>> = {
+const EMPTY_GROUPS: Partial<Record<AlertPage | SidebarPage, { heading: string; description: string }>> = {
   viewer: { heading: 'No repositories yet', description: 'Repositories you own show here when your inbox has notifications from them.' },
   organizations: { heading: 'No organizations yet', description: 'Organizations show here when your inbox has notifications from their repositories.' },
   people: { heading: 'No people yet', description: 'People show here when your inbox has notifications from their repositories.' },
@@ -167,7 +170,7 @@ function EmptyGroup({ heading, description }: { heading: string; description: st
 }
 
 type InboxGroupSettingsProps = {
-  page: AlertPage;
+  page: AlertPage | SidebarPage;
   isOn: IsOn;
   hasFailed?: HasFailed;
   onChange: (writes: SwitchWrite[]) => void | Promise<void>;

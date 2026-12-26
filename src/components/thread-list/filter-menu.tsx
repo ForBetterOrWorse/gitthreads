@@ -116,6 +116,11 @@ export function reminderFilterGroups(listShown: boolean): FilterGroup[] {
   return listShown ? [REMINDER_GROUP, types] : [types];
 }
 
+/** The groups of the Done view. Its threads are all finished with, so Read and Checks don't apply. */
+export function doneFilterGroups(): FilterGroup[] {
+  return (['types', 'statuses', 'authors'] as const).map((id) => ({ id, heading: INBOX_HEADINGS[id], options: INBOX_OPTIONS[id] }));
+}
+
 type FilterMenuProps<Selection extends Record<string, readonly string[]>> = {
   groups: FilterGroup[];
   /** The chosen values of each group, by group id. */

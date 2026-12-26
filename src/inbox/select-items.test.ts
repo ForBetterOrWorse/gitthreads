@@ -409,6 +409,27 @@ describe('selectItems', () => {
   });
 });
 
+describe('the Done list', () => {
+  const done: NavKey = { kind: 'done' };
+  const finished = () => [makeThread({ id: 'older', isDone: true, unread: false }), makeThread({ id: 'newer', isDone: true, unread: false, activityAt: '2026-02-01T00:00:00Z' })];
+
+  it('should list the Done threads newest first, which Inbox leaves out', () => {
+    const threads = [...finished(), makeThread({ id: 'open' })];
+
+    expect(select(threads, { nav: done })).toEqual(['newer', 'older']);
+    expect(select(threads)).toEqual(['open']);
+  });
+
+  it.each<[string, Partial<ListFilters>, string[]]>([
+    ['a Read and a check filter carried over, which are hidden there', { readStates: ['unread'], checks: ['failing'] }, ['newer', 'older']],
+    ['a Type filter', { types: ['pull-request'] }, []],
+    ['an Author filter', { authors: ['bot'] }, []],
+    ['a Status filter', { statuses: ['merged'] }, []],
+  ])('should apply only the filters it shows, given %s', (_name, filters, expected) => {
+    expect(select(finished(), { nav: done, filters: { ...NO_FILTERS, ...filters } })).toEqual(expected);
+  });
+});
+
 describe('the Reminders list', () => {
   const reminders: NavKey = { kind: 'reminders' };
   const due = (dueAt: string) => ({ dueAt, isDue: true, leavesAt: null });

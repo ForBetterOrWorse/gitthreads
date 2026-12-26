@@ -53,8 +53,9 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   const threads = useInboxStore((state) => state.threads);
   const pending = useInboxStore((state) => state.pending);
   const openedThread = useInboxStore((state) => state.openedThread);
+  const doneThreads = useInboxStore((state) => state.doneThreads);
   const authMethod = useSessionStore((state) => state.session?.authMethod ?? null);
-  const item = useMemo(() => (openId === null ? null : resolveItem(lookupThreads(threads, pending, openedThread), openId)), [threads, pending, openedThread, openId]);
+  const item = useMemo(() => (openId === null ? null : resolveItem(lookupThreads(threads, pending, doneThreads, openedThread), openId)), [threads, pending, doneThreads, openedThread, openId]);
   const thread = item?.thread ?? null;
   // Requests, and the errors and results they bring, go by the notification that stands for the row. What the reader opened goes by
   // the row's key, which stays the same when that notification changes.

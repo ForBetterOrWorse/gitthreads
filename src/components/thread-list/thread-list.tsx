@@ -1,5 +1,5 @@
 import { SkeletonText } from '@primer/react/experimental';
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { openItemsOnGithub } from '../conversation/open-on-github';
 import { ATTENTION_LABELS } from '../../inbox/build-nav-tree';
 import { HiddenHeading } from '../hidden-heading';
@@ -7,13 +7,13 @@ import { useGithubUnavailableReason } from '../../hooks/use-rate-limit-hold';
 import { runTriageAction } from '../../inbox/run-triage-action';
 import { sectionStarts } from '../../inbox/date-sections';
 import { openItem } from '../../inbox/open-item';
-import { isTeamList, listNoun, selectItems, showsReminders, showsRepoName, teamsInList, type ListNoun } from '../../inbox/select-items';
-import { applyPending, useInboxStore, type TriageKind } from '../../store/inbox-store';
+import { isTeamList, listNoun, selectItems, showsReminders, showsRepoName, teamsInList, showsDone, type ListNoun } from '../../inbox/select-items';
+import { listRows, useInboxStore, type TriageKind } from '../../store/inbox-store';
 import { selectLoadingInbox, useSyncStore } from '../../store/sync-store';
 import { NO_FILTERS, useViewStore, type NavKey } from '../../store/view-store';
 import styles from './thread-list.module.css';
 import { BulkActionBar, type BulkActionKind } from './bulk-action-bar';
-import { FilterMenu, inboxFilterGroups, reminderFilterGroups } from './filter-menu';
+import { FilterMenu, doneFilterGroups, inboxFilterGroups, reminderFilterGroups } from './filter-menu';
 import { SearchBox } from './search-box';
 import { SectionedGrid } from './sectioned-grid';
 import { ThreadListToolbar } from './thread-list-toolbar';
@@ -40,6 +40,8 @@ function viewName(nav: NavKey): string {
       return 'Bookmarked';
     case 'reminders':
       return 'Reminders';
+    case 'done':
+      return 'Done';
     case 'authored':
       return nav.subject === 'pr' ? 'Your PRs' : 'Your issues';
     case 'repo':
@@ -53,6 +55,9 @@ function emptyHeading(nav: NavKey, noun: ListNoun): string {
   }
   if (nav.kind === 'bookmarked') {
     return 'No bookmarked threads';
+  }
+  if (nav.kind === 'done') {
+    return 'No done threads';
   }
   return `No ${noun}s in ${viewName(nav)}`;
 }
@@ -69,6 +74,7 @@ function handleRowAction(kind: TriageKind, id: string) {
 export function ThreadList() {
   const threads = useInboxStore((state) => state.threads);
   const pending = useInboxStore((state) => state.pending);
+  const doneThreads = useInboxStore((state) => state.doneThreads);
   const nav = useViewStore((state) => state.nav);
   const filters = useViewStore((state) => state.filters);
   const query = useViewStore((state) => state.query);
@@ -79,7 +85,7 @@ export function ThreadList() {
   const unavailableReason = useGithubUnavailableReason();
   const firstSync = useSyncStore(selectLoadingInbox);
 
-  const visible = useMemo(() => applyPending(threads, pending), [threads, pending]);
+  const visible = useMemo(() => listRows(threads, pending, doneThreads, { nav, scope, query }), [threads, pending, doneThreads, nav, scope, query]);
   const items = useMemo(() => selectItems(visible, { nav, filters, query, scope }), [visible, nav, filters, query, scope]);
   const ids = useMemo(() => items.map((item) => item.key), [items]);
   const showRepoName = showsRepoName(nav, scope, query);
@@ -110,6 +116,23 @@ export function ThreadList() {
     setSelection: useViewStore.getState().setSelection,
   });
 
+  // A thread opened from a search can be anywhere in the Done list, and be there before its rows are, so the list scrolls to it once
+  // it has the row. Only once per opened thread, so a sync doesn't pull the reader back.
+  const inDone = showsDone(nav, scope, query);
+  const loadingDone = inDone && doneThreads === null;
+  const scrolledTo = useRef<string | null>(null);
+  useEffect(() => {
+    if (!inDone || loadingDone || openId === null) {
+      scrolledTo.current = null;
+      return;
+    }
+    const index = ids.indexOf(openId);
+    if (openId === focusedId && openId !== scrolledTo.current && index >= 0) {
+      scrolledTo.current = openId;
+      virtualizer.scrollToIndex(index, { align: 'auto' });
+    }
+  }, [inDone, loadingDone, ids, focusedId, openId, virtualizer]);
+
   function handleBulkAction(kind: BulkActionKind) {
     const { selection: selected } = useViewStore.getState();
     runTriageAction(
@@ -125,8 +148,13 @@ export function ThreadList() {
 
   // A chosen team stays a choice after its last item is done, so the user can still turn it off.
   const teams = useMemo(() => [...new Set([...teamsInList(visible, nav), ...filters.teams])].sort(), [visible, nav, filters.teams]);
-  const filterGroups = useMemo(() => (nav.kind === 'reminders' ? reminderFilterGroups(inReminders) : inboxFilterGroups(nav.kind === 'authored' ? nav.subject : null, teams, filters.teams)), [nav, inReminders, teams, filters.teams]);
-  const showSkeleton = firstSync && threads.length === 0;
+  const filterGroups = useMemo(() => {
+    if (nav.kind === 'reminders') {
+      return reminderFilterGroups(inReminders);
+    }
+    return nav.kind === 'done' ? doneFilterGroups() : inboxFilterGroups(nav.kind === 'authored' ? nav.subject : null, teams, filters.teams);
+  }, [nav, inReminders, teams, filters.teams]);
+  const showSkeleton = loadingDone || (firstSync && threads.length === 0 && !inDone);
   const count = showSkeleton ? null : items.length;
   useAnnounceResults(count, noun, { nav, query, scope, filters });
 
@@ -238,7 +266,15 @@ export function ThreadList() {
         onToggleAll={handleToggleAll}
         noun={noun}
         viewActions={<DeleteMergedBranchesButton action={mergedBranches} />}
-        bulkActions={<BulkActionBar onAction={handleBulkAction} onOpen={handleBulkOpen} unavailableReason={unavailableReason} canUnsubscribe={selected.length === 0 || selected.some((item) => item.thread.canUnsubscribe)} />}
+        bulkActions={
+          <BulkActionBar
+            onAction={handleBulkAction}
+            onOpen={handleBulkOpen}
+            unavailableReason={unavailableReason}
+            canUnsubscribe={selected.length === 0 || selected.some((item) => !item.thread.isDone && item.thread.canUnsubscribe)}
+            doneOnly={showsDone(nav, scope, query) || (selected.length > 0 && selected.every((item) => item.thread.isDone))}
+          />
+        }
       />
       <div ref={scrollerRef} className={styles.scroller} data-testid="thread-list-scroller">
         {renderBody()}

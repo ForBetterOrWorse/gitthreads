@@ -14,6 +14,7 @@ export type SidebarShown = {
   bookmarked: boolean;
   /** Shown while any thread has a reminder. Settings has no switch for it. */
   reminders: boolean;
+  done: boolean;
   yourPrs: boolean;
   yourIssues: boolean;
   needAttention: boolean;
@@ -39,6 +40,7 @@ export function sidebarShown(tree: NavTree, rows: SidebarRows): SidebarShown {
   return {
     bookmarked: isOn(rows, 'group', 'bookmarked'),
     reminders: tree.hasReminders,
+    done: isOn(rows, 'group', 'done'),
     yourPrs: isOn(rows, 'group', 'your-prs'),
     yourIssues: isOn(rows, 'group', 'your-issues'),
     needAttention,
@@ -60,6 +62,8 @@ export function isNavShown(nav: NavKey, tree: NavTree, rows: SidebarRows): boole
       return isOn(rows, 'group', 'bookmarked');
     case 'reminders':
       return tree.hasReminders;
+    case 'done':
+      return isOn(rows, 'group', 'done');
     case 'authored':
       return isOn(rows, 'group', nav.subject === 'pr' ? 'your-prs' : 'your-issues');
     case 'attention':

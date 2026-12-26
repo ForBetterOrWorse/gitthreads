@@ -8,6 +8,7 @@ import styles from './sidebar-settings.module.css';
 import { InboxGroupSettings, type GroupWording, type SwitchWrite } from './inbox-group-settings';
 
 const WORDING: GroupWording = {
+  doneCaption: 'The Done list shows threads that are marked as done.',
   attentionCaption: "When this is off, the sidebar doesn't show the groups below.",
   ownerGroups: {
     viewer: { name: 'All your repositories', caption: "When this is off, the sidebar doesn't show the repositories below." },

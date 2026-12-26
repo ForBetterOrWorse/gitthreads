@@ -1,4 +1,4 @@
-import { BookmarkIcon, ClockIcon, CodeReviewIcon, EyeIcon, FlameIcon, GitPullRequestIcon, HubotIcon, IssueOpenedIcon, MentionIcon, OrganizationIcon, PeopleIcon, PersonIcon, ShieldIcon } from '@primer/octicons-react';
+import { BookmarkIcon, CheckIcon, ClockIcon, CodeReviewIcon, EyeIcon, FlameIcon, GitPullRequestIcon, HubotIcon, IssueOpenedIcon, MentionIcon, OrganizationIcon, PeopleIcon, PersonIcon, ShieldIcon } from '@primer/octicons-react';
 import { Avatar } from '@primer/react';
 import { useState, type ReactNode } from 'react';
 import type { AttentionCategory } from '../ipc/bindings/AttentionCategory';
@@ -18,6 +18,7 @@ export const ATTENTION_ICONS: Record<AttentionCategory, ReactNode> = {
 export const PRIORITY_ICONS = {
   bookmarked: <BookmarkIcon />,
   reminders: <ClockIcon />,
+  done: <CheckIcon />,
   'need-attention': <FlameIcon />,
   'your-prs': <GitPullRequestIcon />,
   'your-issues': <IssueOpenedIcon />,

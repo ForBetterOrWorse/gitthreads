@@ -1,10 +1,11 @@
 import { render, screen } from '@testing-library/react';
 import { createElement } from 'react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeThread } from '../components/conversation/conversation-fixtures';
 import { ConversationPane } from '../components/conversation/conversation-pane';
 import type { Thread } from '../ipc/bindings/Thread';
 import { useInboxStore } from '../store/inbox-store';
+import { usePreferencesStore } from '../store/preferences-store';
 import { NO_FILTERS, useViewStore, type NavKey } from '../store/view-store';
 import { installTauriMocks } from '../test/tauri-mocks';
 import { buildNavTree } from './build-nav-tree';
@@ -19,6 +20,7 @@ describe('openSearchResult', () => {
   beforeEach(() => {
     useInboxStore.setState(useInboxStore.getInitialState(), true);
     useViewStore.setState(useViewStore.getInitialState(), true);
+    usePreferencesStore.setState({ sidebarRows: {} });
     installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => new Promise(() => undefined) });
   });
 
@@ -52,6 +54,18 @@ describe('openSearchResult', () => {
     const inbox = useInboxStore.getState();
     expect(inbox.visibleThreads()).toEqual([listed]);
     expect(buildNavTree(inbox.visibleThreads(), undefined)).toEqual(buildNavTree([listed], undefined));
+  });
+
+  it('should open a Done thread no other list shows in the Done list while its row is on', async () => {
+    const result = thread({ isDone: true });
+    installTauriMocks({ list_done_threads: () => [result] });
+    usePreferencesStore.setState({ sidebarRows: { 'group:done': true } });
+    useViewStore.setState({ nav: { kind: 'repo', repo: 'acme/web' }, query: 'nothing' });
+
+    openSearchResult(result, 'key');
+
+    expect(useViewStore.getState()).toMatchObject({ nav: { kind: 'done' }, query: '', openId: 'found', focusedId: 'found' });
+    await vi.waitFor(() => expect(currentItems().map((item) => item.key)).toEqual(['found']));
   });
 
   it('should drop the focus on a row the held changes removed', () => {

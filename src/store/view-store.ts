@@ -4,7 +4,7 @@ import type { Source } from '../ipc/bindings/Source';
 import type { ThreadCheckStatus } from '../ipc/bindings/ThreadCheckStatus';
 import { parseItemKey } from '../inbox/select-items';
 
-export type NavKey = { kind: 'inbox' } | { kind: 'attention'; category?: AttentionCategory } | { kind: 'bookmarked' } | { kind: 'reminders' } | { kind: 'authored'; subject: 'pr' | 'issue' } | { kind: 'repo'; repo: string };
+export type NavKey = { kind: 'inbox' } | { kind: 'attention'; category?: AttentionCategory } | { kind: 'bookmarked' } | { kind: 'reminders' } | { kind: 'done' } | { kind: 'authored'; subject: 'pr' | 'issue' } | { kind: 'repo'; repo: string };
 
 /** `other` is every subject that is not a pull request or an issue, such as a discussion, a release, or a CI run. */
 export type TypeFilter = 'pull-request' | 'issue' | 'other';
@@ -53,10 +53,10 @@ export type NewUpdatesRefusal = { rowKey: string; holdId: number; message: strin
 export type ReminderTarget = { rowKey: string; itemKey: string; opener: HTMLElement | null };
 
 /** The Sidebar settings pages, one per part of the inbox sidebar that can be hidden. */
-export type SidebarPage = 'bookmarked' | 'priority' | 'viewer' | 'organizations' | 'people';
+export type SidebarPage = 'bookmarked' | 'done' | 'priority' | 'viewer' | 'organizations' | 'people';
 
-/** The Desktop alerts settings pages. Inbox has none, because it has no alert of its own. Reminders has no Sidebar page, because its row shows whenever a reminder exists. */
-export type AlertPage = SidebarPage | 'reminders';
+/** The Desktop alerts settings pages. Inbox and Done have none, because they have no alert of their own. Reminders has no Sidebar page, because its row shows whenever a reminder exists. */
+export type AlertPage = Exclude<SidebarPage, 'done'> | 'reminders';
 
 export type SettingsSection = 'general' | 'data' | 'permissions' | 'about' | 'replace-token' | 'auto-done' | `alerts-${AlertPage}` | `sidebar-${SidebarPage}`;
 

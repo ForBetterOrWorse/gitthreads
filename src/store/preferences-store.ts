@@ -5,7 +5,7 @@ const COLOR_MODE_KEY = 'gitthreads:color-mode';
 const SIDEBAR_ROWS_KEY = 'gitthreads:sidebar-rows';
 
 /** Sidebar rows that are Off until the user turns them On. Every other row is On by default. */
-export const SIDEBAR_ROWS_OFF_BY_DEFAULT: readonly string[] = ['category:team-review-requested'];
+export const SIDEBAR_ROWS_OFF_BY_DEFAULT: readonly string[] = ['category:team-review-requested', 'group:done'];
 
 export type SidebarRows = Record<string, boolean>;
 

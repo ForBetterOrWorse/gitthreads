@@ -1,8 +1,10 @@
 import { focusOpenedContent, type OpenInput } from '../hooks/focus-pane';
 import type { Thread } from '../ipc/bindings/Thread';
 import { useInboxStore } from '../store/inbox-store';
+import { isSidebarRowOn, usePreferencesStore } from '../store/preferences-store';
 import { NO_FILTERS, useViewStore, type NavKey } from '../store/view-store';
 import { openItem } from './open-item';
+import { ruleId } from './rule-id';
 import { currentItems } from './run-triage-action';
 import { selectItems } from './select-items';
 
@@ -16,7 +18,7 @@ function listOf(thread: Thread): NavKey {
 
 /**
  * The user opens a thread a search returned: in the list that shows it, or, for one no list shows, in the conversation pane alone,
- * with the list left as it is.
+ * with the list left as it is. A Done thread with neither a reminder nor a bookmark is in the Done list while its sidebar row is On.
  */
 export function openSearchResult(result: Thread, input: OpenInput) {
   useViewStore.setState({ screen: 'inbox' });
@@ -26,6 +28,12 @@ export function openSearchResult(result: Thread, input: OpenInput) {
   const thread = threads.find((candidate) => candidate.rowKey === result.rowKey);
   if (thread === undefined) {
     useInboxStore.setState({ openedThread: result });
+    if (result.isDone && isSidebarRowOn(usePreferencesStore.getState().sidebarRows, ruleId('group', 'done'))) {
+      view.setQuery('');
+      view.setNav({ kind: 'done' });
+      openItem(result.rowKey, input);
+      return;
+    }
     // Loading the held changes can take the focused row out of the list.
     if (!currentItems().some((item) => item.key === view.focusedId)) {
       view.setFocusedId(null);

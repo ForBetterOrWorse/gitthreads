@@ -24,6 +24,8 @@ export function navId(key: NavKey): string {
       return 'bookmarked';
     case 'reminders':
       return 'reminders';
+    case 'done':
+      return 'done';
     case 'authored':
       return `authored:${key.subject}`;
     case 'repo':

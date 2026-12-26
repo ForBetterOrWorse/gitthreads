@@ -91,12 +91,23 @@ describe('usePreferencesStore', () => {
   describe('sidebarRows', () => {
     const ROWS_KEY = 'gitthreads:sidebar-rows';
 
-    it('should turn only team review requests off when nothing is stored', async () => {
+    it('should leave a row without a default of Off on when nothing is stored', async () => {
       const store = await loadStore();
       const { isSidebarRowOn } = await import('./preferences-store');
 
       expect(isSidebarRowOn(store.getState().sidebarRows, 'category:team-review-requested')).toBe(false);
       expect(isSidebarRowOn(store.getState().sidebarRows, 'group:your-prs')).toBe(true);
+    });
+
+    it('should keep the Done row off until the user turns it on, and read that choice back', async () => {
+      const first = await loadStore();
+      const { isSidebarRowOn } = await import('./preferences-store');
+      expect(isSidebarRowOn(first.getState().sidebarRows, 'group:done')).toBe(false);
+
+      first.getState().setSidebarRows([{ id: 'group:done', on: true }]);
+      const second = await loadStore();
+
+      expect(isSidebarRowOn(second.getState().sidebarRows, 'group:done')).toBe(true);
     });
 
     it('should read a batch back after a reload and drop a row written back to its default', async () => {
