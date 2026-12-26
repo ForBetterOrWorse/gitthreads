@@ -1,7 +1,7 @@
 import { DownloadIcon, UploadIcon } from '@primer/octicons-react';
 import { Button, Stack, Text } from '@primer/react';
 import { InlineMessage } from '@primer/react/experimental';
-import { useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { importData, isBackupError } from '../../ipc/commands';
 import { usePreferencesStore } from '../../store/preferences-store';
 import { useSessionStore } from '../../store/session-store';
@@ -9,8 +9,9 @@ import { BannerSlot } from '../app-shell/banner-slot';
 import { EraseDataDialog } from '../dialogs/erase-data-dialog';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
 import { Title } from '../title';
-import styles from './data-settings.module.css';
 import { exportBackup, type BackupResult } from './export-backup';
+import { SettingBox } from './setting-box';
+import { SettingRow } from './setting-row';
 
 const OTHER_IMPORT_ERROR = "Couldn't import because something went wrong. Your current data is unchanged. Try importing again.";
 
@@ -32,18 +33,24 @@ function importErrorText(error: unknown): string {
   }
 }
 
+/** The result shows under the row whose button was pressed. */
+type RowResult = BackupResult & { row: 'export' | 'import' };
+
 export function DataSettings() {
   const login = useSessionStore((state) => state.session?.account?.login);
-  const [result, setResult] = useState<BackupResult | null>(null);
+  const [result, setResult] = useState<RowResult | null>(null);
   const [eraseOpen, setEraseOpen] = useState(false);
   const eraseButtonRef = useRef<HTMLButtonElement>(null);
+  const exportDescriptionId = useId();
+  const importDescriptionId = useId();
+  const eraseDescriptionId = useId();
   // Each result is a new object, so a repeated message is announced again.
   useAnnounceOnShow(result?.text ?? null, { key: result });
 
   async function handleExport() {
     const exported = await exportBackup();
     if (exported) {
-      setResult(exported);
+      setResult({ row: 'export', ...exported });
     }
   }
 
@@ -58,46 +65,70 @@ export function DataSettings() {
         if (summary.preferences.sidebarRows) {
           replaceSidebarRows(summary.preferences.sidebarRows);
         }
-        setResult({ variant: 'success', text: 'Backup imported.' });
+        setResult({ row: 'import', variant: 'success', text: 'Backup imported.' });
       }
     } catch (error) {
-      setResult({ variant: 'critical', text: importErrorText(error) });
+      setResult({ row: 'import', variant: 'critical', text: importErrorText(error) });
     }
+  }
+
+  function resultFor(row: RowResult['row']) {
+    return result?.row === row ? (
+      <BannerSlot>
+        <InlineMessage variant={result.variant}>{result.text}</InlineMessage>
+      </BannerSlot>
+    ) : null;
   }
 
   return (
     <Stack gap="spacious">
-      <Stack gap="normal">
-        <Text size="medium">A backup holds your inbox and settings. It includes thread titles from private repositories, so keep the file somewhere private.</Text>
-        <Stack direction="horizontal" gap="condensed">
-          <Button leadingVisual={DownloadIcon} onClick={() => void handleExport()}>
-            Export data
-          </Button>
-          <Button leadingVisual={UploadIcon} onClick={() => void handleImport()}>
-            Import data
-          </Button>
-        </Stack>
-        <BannerSlot>{result ? <InlineMessage variant={result.variant}>{result.text}</InlineMessage> : null}</BannerSlot>
-      </Stack>
+      <SettingBox>
+        <SettingRow
+          label="Export data"
+          description="Save a backup of your inbox and settings. The backup includes thread titles from private repositories, so keep the file somewhere private."
+          descriptionId={exportDescriptionId}
+          strong
+          control={
+            <Button leadingVisual={DownloadIcon} aria-describedby={exportDescriptionId} onClick={() => void handleExport()}>
+              Export
+            </Button>
+          }
+          message={resultFor('export')}
+        />
+        <SettingRow
+          label="Import data"
+          description="Merge a backup into your current data. No threads are deleted, but the backup's alert, sidebar, theme, and shortcut settings replace yours."
+          descriptionId={importDescriptionId}
+          strong
+          control={
+            <Button leadingVisual={UploadIcon} aria-describedby={importDescriptionId} onClick={() => void handleImport()}>
+              Import
+            </Button>
+          }
+          message={resultFor('import')}
+        />
+      </SettingBox>
       <Stack gap="condensed">
         <Title level="section" as="h3">
           Danger zone
         </Title>
-        <div className={styles.dangerZone}>
-          <Stack direction="horizontal" align="center" justify="space-between" gap="spacious">
-            <Stack gap="tight">
-              <Text size="medium" weight="semibold">
-                Erase account data
-              </Text>
-              <Text size="medium">
+        <SettingBox danger>
+          <SettingRow
+            label="Erase account data"
+            description={
+              <>
                 Erase <Text weight="semibold">{login}</Text>&apos;s GitThreads data from this computer, including its inbox and settings. GitThreads signs you out in the process.
-              </Text>
-            </Stack>
-            <Button ref={eraseButtonRef} variant="danger" onClick={() => setEraseOpen(true)}>
-              Erase account data
-            </Button>
-          </Stack>
-        </div>
+              </>
+            }
+            descriptionId={eraseDescriptionId}
+            strong
+            control={
+              <Button ref={eraseButtonRef} variant="danger" aria-describedby={eraseDescriptionId} onClick={() => setEraseOpen(true)}>
+                Erase account data
+              </Button>
+            }
+          />
+        </SettingBox>
       </Stack>
       {eraseOpen ? <EraseDataDialog returnFocusRef={eraseButtonRef} onClose={() => setEraseOpen(false)} /> : null}
     </Stack>

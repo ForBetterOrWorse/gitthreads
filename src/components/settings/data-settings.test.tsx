@@ -43,24 +43,24 @@ describe('DataSettings', () => {
     installTauriMocks({ export_data: exportData });
     render(<DataSettings />);
 
-    await click('Export data');
+    await click('Export');
 
     await waitFor(() => expect(exportData).toHaveBeenCalledWith({ preferences: { colorMode: 'dark_dimmed', singleKeyShortcuts: true, sidebarRows: {} } }));
   });
 
   it.each<[string, Partial<CommandTableImpl>, string, string]>([
-    ['a saved export', { export_data: () => SAVED }, 'Export data', 'Backup saved.'],
-    ['an import', { import_data: () => IMPORTED }, 'Import data', 'Backup imported.'],
-    ['an import of a backup made for another account', { import_data: fail({ kind: 'otherAccount', signedIn: 'octocat' }) }, 'Import data', "Couldn't import because this backup isn't for octocat. Pick a backup you exported from octocat."],
-    ['an export with a full disk', { export_data: fail({ kind: 'diskFull' }) }, 'Export data', "Couldn't save the backup because the disk is full. Free up some space, then export again."],
-    ['an export to a folder without access', { export_data: fail({ kind: 'noAccess' }) }, 'Export data', "Couldn't save the backup because GitThreads can't save files to that folder. Pick a different folder and export again."],
-    ['an export that fails otherwise', { export_data: fail({ kind: 'other' }) }, 'Export data', "Couldn't save the backup because something went wrong. Try exporting again."],
-    ['an export that fails without a typed error', { export_data: fail('ipc failed') }, 'Export data', "Couldn't save the backup because something went wrong. Try exporting again."],
-    ['an import of a file that is not a backup', { import_data: fail({ kind: 'notABackup' }) }, 'Import data', "Couldn't import because that file isn't a GitThreads backup. Pick a file you exported from GitThreads."],
-    ['an import of a backup from a newer version', { import_data: fail({ kind: 'tooNew' }) }, 'Import data', "Couldn't import because a newer version of GitThreads made this backup. Update GitThreads, then import it again."],
-    ['an import of a damaged backup', { import_data: fail({ kind: 'damaged' }) }, 'Import data', "Couldn't import because the backup file is damaged. Your current data is unchanged."],
-    ['an import that fails otherwise', { import_data: fail({ kind: 'other' }) }, 'Import data', "Couldn't import because something went wrong. Your current data is unchanged. Try importing again."],
-    ['an import that fails without a typed error', { import_data: fail('ipc failed') }, 'Import data', "Couldn't import because something went wrong. Your current data is unchanged. Try importing again."],
+    ['a saved export', { export_data: () => SAVED }, 'Export', 'Backup saved.'],
+    ['an import', { import_data: () => IMPORTED }, 'Import', 'Backup imported.'],
+    ['an import of a backup made for another account', { import_data: fail({ kind: 'otherAccount', signedIn: 'octocat' }) }, 'Import', "Couldn't import because this backup isn't for octocat. Pick a backup you exported from octocat."],
+    ['an export with a full disk', { export_data: fail({ kind: 'diskFull' }) }, 'Export', "Couldn't save the backup because the disk is full. Free up some space, then export again."],
+    ['an export to a folder without access', { export_data: fail({ kind: 'noAccess' }) }, 'Export', "Couldn't save the backup because GitThreads can't save files to that folder. Pick a different folder and export again."],
+    ['an export that fails otherwise', { export_data: fail({ kind: 'other' }) }, 'Export', "Couldn't save the backup because something went wrong. Try exporting again."],
+    ['an export that fails without a typed error', { export_data: fail('ipc failed') }, 'Export', "Couldn't save the backup because something went wrong. Try exporting again."],
+    ['an import of a file that is not a backup', { import_data: fail({ kind: 'notABackup' }) }, 'Import', "Couldn't import because that file isn't a GitThreads backup. Pick a file you exported from GitThreads."],
+    ['an import of a backup from a newer version', { import_data: fail({ kind: 'tooNew' }) }, 'Import', "Couldn't import because a newer version of GitThreads made this backup. Update GitThreads, then import it again."],
+    ['an import of a damaged backup', { import_data: fail({ kind: 'damaged' }) }, 'Import', "Couldn't import because the backup file is damaged. Your current data is unchanged."],
+    ['an import that fails otherwise', { import_data: fail({ kind: 'other' }) }, 'Import', "Couldn't import because something went wrong. Your current data is unchanged. Try importing again."],
+    ['an import that fails without a typed error', { import_data: fail('ipc failed') }, 'Import', "Couldn't import because something went wrong. Your current data is unchanged. Try importing again."],
   ])('should show and announce the message for %s', async (_name, handlers, button, text) => {
     installTauriMocks(handlers);
     render(<DataSettings />);
@@ -76,9 +76,9 @@ describe('DataSettings', () => {
     installTauriMocks({ export_data: () => SAVED, import_data: fail({ kind: 'damaged' }) });
     render(<DataSettings />);
 
-    await click('Export data');
+    await click('Export');
     expect(await screen.findByText('Backup saved.')).toBeInTheDocument();
-    await click('Import data');
+    await click('Import');
 
     expect(await screen.findByText("Couldn't import because the backup file is damaged. Your current data is unchanged.")).toBeInTheDocument();
     expect(screen.queryByText('Backup saved.')).not.toBeInTheDocument();
@@ -89,12 +89,12 @@ describe('DataSettings', () => {
     installTauriMocks({ export_data: () => outcomes.shift() ?? { kind: 'cancelled' }, import_data: () => ({ kind: 'cancelled' }) });
     render(<DataSettings />);
 
-    await click('Import data');
+    await click('Import');
     expect(screen.queryByText(/Backup/)).not.toBeInTheDocument();
-    await click('Export data');
+    await click('Export');
     expect(await screen.findByText('Backup saved.')).toBeInTheDocument();
-    await click('Export data');
-    await click('Import data');
+    await click('Export');
+    await click('Import');
 
     expect(screen.getByText('Backup saved.')).toBeInTheDocument();
     expect(messages).toEqual(['Backup saved.']);
@@ -104,7 +104,7 @@ describe('DataSettings', () => {
     installTauriMocks({ import_data: () => IMPORTED });
     render(<DataSettings />);
 
-    await click('Import data');
+    await click('Import');
 
     expect(await screen.findByText('Backup imported.')).toBeInTheDocument();
     expect(usePreferencesStore.getState()).toMatchObject({ colorMode: 'dark', singleKeyShortcuts: true });
@@ -114,12 +114,12 @@ describe('DataSettings', () => {
     usePreferencesStore.setState({ sidebarRows: { 'owner:mock-org': false } });
     installTauriMocks({ import_data: () => ({ kind: 'imported', summary: { preferences: { ...preferences, sidebarRows: { 'repo:mock-org/frontend': false } } } }) });
     render(<DataSettings />);
-    await click('Import data');
+    await click('Import');
     await screen.findByText('Backup imported.');
     expect(usePreferencesStore.getState().sidebarRows).toEqual({ 'repo:mock-org/frontend': false });
 
     installTauriMocks({ import_data: () => IMPORTED });
-    await click('Import data');
+    await click('Import');
     await waitFor(() => expect(usePreferencesStore.getState().colorMode).toBe('dark'));
     expect(usePreferencesStore.getState().sidebarRows).toEqual({ 'repo:mock-org/frontend': false });
   });
