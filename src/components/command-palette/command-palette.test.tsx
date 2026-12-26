@@ -305,7 +305,7 @@ describe('CommandPalette', () => {
     await answer('', found([], {}, [frontend]), acme);
 
     expect(screen.getAllByRole('option')).toHaveLength(1);
-    expect(screen.queryByText('No results matched your search')).not.toBeInTheDocument();
+    expect(screen.queryByText('No matches in GitThreads')).not.toBeInTheDocument();
   });
 
   it('should say nothing about results in an owner with no text and no repositories to offer', async () => {
@@ -316,7 +316,7 @@ describe('CommandPalette', () => {
     await answer('', found([]), acme);
 
     expect(await screen.findByText('Searching in acme.')).toBeInTheDocument();
-    expect(screen.queryByText('No results matched your search')).not.toBeInTheDocument();
+    expect(screen.queryByText('No matches in GitThreads')).not.toBeInTheDocument();
     expect(field).toHaveAttribute('aria-expanded', 'false');
   });
 
@@ -325,7 +325,7 @@ describe('CommandPalette', () => {
 
     await user.keyboard('{ArrowDown}{Enter}');
 
-    expect(screen.getByText('No results matched your search')).toBeInTheDocument();
+    expect(screen.getByText('No matches in GitThreads')).toBeInTheDocument();
     expect(field).toHaveAttribute('aria-expanded', 'false');
     expect(field).not.toHaveAttribute('aria-activedescendant');
     expect(screen.getByRole('dialog')).toBeInTheDocument();

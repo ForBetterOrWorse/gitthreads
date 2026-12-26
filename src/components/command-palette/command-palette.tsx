@@ -20,7 +20,7 @@ import { completionFor, defaultRowOf, hasNoResults, levelName, rowsOf, type Answ
 
 const PLACEHOLDER = 'Search or jump to...';
 const LEVEL_PLACEHOLDER = 'Search...';
-const NO_RESULTS = 'No results matched your search';
+const NO_RESULTS = 'No matches in GitThreads';
 // `TextInput.Action` hands this on to its button, but its types leave it out.
 const CLEAR_HINT = { keybindingHint: 'Mod+Backspace' };
 const OpensBrowserIcon = OPENS_BROWSER_ICON;
