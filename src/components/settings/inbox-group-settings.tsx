@@ -22,7 +22,11 @@ export type SwitchNode = {
   /** The icon or avatar the inbox sidebar shows for this row. */
   icon?: ReactNode;
   children: SwitchNode[];
+  /** Shown in the children's place while there are none. */
+  empty?: EmptyMessage;
 };
+
+type EmptyMessage = { heading: string; description: string };
 
 export type SwitchWrite = { node: SwitchNode; enabled: boolean };
 
@@ -48,6 +52,12 @@ const CATEGORY_DESCRIPTIONS: Partial<Record<AttentionCategory, string>> = {
   'approval-requested': 'Deployments waiting for your approval.',
 };
 
+const EMPTY_GROUPS: Record<OwnerGroupKey, EmptyMessage> = {
+  viewer: { heading: 'No repositories yet', description: 'Repositories you own show here when your inbox has notifications from them.' },
+  organizations: { heading: 'No organizations yet', description: 'Organizations show here when your inbox has notifications from their repositories.' },
+  people: { heading: 'No people yet', description: 'People show here when your inbox has notifications from their repositories.' },
+};
+
 type IsOn = (scope: AlertScope, key: string) => boolean;
 type HasFailed = (scope: AlertScope, key: string) => boolean;
 
@@ -63,7 +73,7 @@ function ownerNode(owner: OwnerNode, square: boolean): SwitchNode {
 
 /** A group's own switch heads its page and gates every owner below it. */
 function ownerGroup(key: OwnerGroupKey, owners: OwnerNode[], wording: GroupWording): SwitchNode[][] {
-  return [[{ scope: 'group', key, ...wording.ownerGroups[key], children: owners.map((owner) => ownerNode(owner, key === 'organizations')) }]];
+  return [[{ scope: 'group', key, ...wording.ownerGroups[key], children: owners.map((owner) => ownerNode(owner, key === 'organizations')), empty: EMPTY_GROUPS[key] }]];
 }
 
 /** The boxes on each page, each with its rows in the order the inbox sidebar shows them. */
@@ -140,8 +150,9 @@ function SwitchNodeRow({ node, ancestors, parentLabelIds, isOn, hasFailed, onCha
   const labelId = useId();
   const isBlock = node.scope === 'group' || node.scope === 'owner';
   const checked = isOn(node.scope, node.key);
-  // Owners sit level with their group switch, each as its own block, as groups do in the inbox sidebar.
-  const childrenAreBlocks = node.children.some((child) => child.scope === 'owner');
+  const empty = node.children.length === 0 ? node.empty : undefined;
+  // Owners sit level with their group switch, each as its own block, as groups do in the inbox sidebar. The empty message takes their place.
+  const childrenAreBlocks = empty !== undefined || node.children.some((child) => child.scope === 'owner');
 
   return (
     <SettingSwitchRow
@@ -155,32 +166,24 @@ function SwitchNodeRow({ node, ancestors, parentLabelIds, isOn, hasFailed, onCha
       failed={hasFailed?.(node.scope, node.key)}
       onChange={(next) => onChange(ancestors, node, next)}
     >
-      {node.children.length > 0 ? (
+      {node.children.length > 0 || empty ? (
         <div className={styles.reveal} data-open={checked} inert={!checked} aria-hidden={!checked}>
           <SettingBox nesting={childrenAreBlocks ? 'blocks' : 'indented'}>
             {node.children.map((child) => (
               <SwitchNodeRow key={ruleId(child.scope, child.key)} node={child} ancestors={[...ancestors, node]} parentLabelIds={[labelId]} isOn={isOn} hasFailed={hasFailed} onChange={onChange} />
             ))}
+            {empty ? (
+              <li>
+                <Blankslate size="small">
+                  <Blankslate.Heading as="h3">{empty.heading}</Blankslate.Heading>
+                  <Blankslate.Description>{empty.description}</Blankslate.Description>
+                </Blankslate>
+              </li>
+            ) : null}
           </SettingBox>
         </div>
       ) : null}
     </SettingSwitchRow>
-  );
-}
-
-/** The owner group pages, which list owners and say so when there are none yet. */
-const EMPTY_GROUPS: Partial<Record<AlertPage | SidebarPage, { heading: string; description: string }>> = {
-  viewer: { heading: 'No repositories yet', description: 'Repositories you own show here when your inbox has notifications from them.' },
-  organizations: { heading: 'No organizations yet', description: 'Organizations show here when your inbox has notifications from their repositories.' },
-  people: { heading: 'No people yet', description: 'People show here when your inbox has notifications from their repositories.' },
-};
-
-function EmptyGroup({ heading, description }: { heading: string; description: string }) {
-  return (
-    <Blankslate size="small">
-      <Blankslate.Heading as="h3">{heading}</Blankslate.Heading>
-      <Blankslate.Description>{description}</Blankslate.Description>
-    </Blankslate>
   );
 }
 
@@ -200,20 +203,15 @@ export function InboxGroupSettings({ page, isOn, hasFailed, onChange, wording, c
   const accountLogin = useSessionStore((state) => state.session?.account?.login);
   const boxes = useMemo(() => buildSwitchTree(buildNavTree(applyPending(threads, pending), accountLogin).groups, wording, categories)[page], [threads, pending, accountLogin, page, wording, categories]);
 
-  const empty = EMPTY_GROUPS[page];
-
   return (
-    <div>
-      <Stack gap="normal">
-        {boxes.map((nodes) => (
-          <SettingBox key={ruleId(nodes[0].scope, nodes[0].key)}>
-            {nodes.map((node) => (
-              <SwitchNodeRow key={ruleId(node.scope, node.key)} node={node} ancestors={[]} parentLabelIds={[]} isOn={isOn} hasFailed={hasFailed} onChange={(ancestors, changed, next) => void onChange(writesFor(isOn, ancestors, changed, next))} />
-            ))}
-          </SettingBox>
-        ))}
-      </Stack>
-      {empty !== undefined && boxes[0][0].children.length === 0 ? <EmptyGroup {...empty} /> : null}
-    </div>
+    <Stack gap="normal">
+      {boxes.map((nodes) => (
+        <SettingBox key={ruleId(nodes[0].scope, nodes[0].key)}>
+          {nodes.map((node) => (
+            <SwitchNodeRow key={ruleId(node.scope, node.key)} node={node} ancestors={[]} parentLabelIds={[]} isOn={isOn} hasFailed={hasFailed} onChange={(ancestors, changed, next) => void onChange(writesFor(isOn, ancestors, changed, next))} />
+          ))}
+        </SettingBox>
+      ))}
+    </Stack>
   );
 }

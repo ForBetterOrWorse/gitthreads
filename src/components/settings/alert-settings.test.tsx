@@ -109,8 +109,11 @@ describe('AlertSettings', () => {
     names.forEach((name, index) => expect(toggles[index]).toHaveAccessibleName(name));
   });
 
-  it('should show an empty state when a group has no owners', async () => {
+  it('should show an empty state when a group is on and has no owners', async () => {
+    const user = userEvent.setup();
     render(<AlertSettings page="people" />);
+
+    await user.click(await screen.findByRole('button', { name: 'All people' }));
 
     expect(await screen.findByRole('heading', { level: 3, name: 'No people yet' })).toBeInTheDocument();
   });
