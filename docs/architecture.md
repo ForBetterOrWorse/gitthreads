@@ -109,7 +109,7 @@ The database is SQLite through `rusqlite`, and the code is in `src-tauri/src/db/
 
 The inbox lists rows, and `thread` stores one row per GitHub notification. `db/rows.rs` builds the listed rows when they are read: a pull request's own notification and the CI notifications of its runs make one, and every other thread is one by itself. Storage stays per notification because the action queue, the done listing, the full walk, and backups all work by notification id.
 
-`db/thread_search.rs` searches every stored thread for the command palette, or those of one owner or repository, and suggests the owners and repositories to search inside. It reads a few columns of each notification, picks the matching rows by the same rules that `db/rows.rs` builds them with, and then builds only those. A Done row that no list shows is built for a search alone (`Listing::Search`).
+`db/thread_search.rs` searches every stored thread for the command palette, or those of one owner or repository, and suggests the owners and repositories to search inside. It reads a few columns of each notification, picks the matching rows by the same rules that `db/rows.rs` builds them with, and then builds only those. A Done row that the inbox snapshot leaves out is built only for a search and for the Done list (`Listing::Search`).
 
 - **Row key.** `owner/repo#number` for a pull request, else the thread id. It never changes while the row's notifications come and go, so the window keys rows, selection, and pending changes by it (`rowKey`).
 - **Row id.** Requests for one conversation go by the row's `id`, the notification that stands for it. When a pull request's first own notification shows, the `id` changes, and the open pane loads its conversation again under the new one.
@@ -123,7 +123,7 @@ The inbox lists rows, and `thread` stores one row per GitHub notification. `db/r
 - **Two times.** `activity_at` is the last real update. Lists sort by it. `updated_at` stays GitHub's value, because the conversation cache and the check queue key on it.
 - **A thread with no `activity_at` is hidden.** It is a thread that is not Done and waits for its first activity check. A subject the check can't read gets the value when its row is stored. A new CI notification also stays hidden until its first pull request lookup.
 - **Anchor.** The time the user last read the thread. Marking a thread read in the app saves the old time in `unread_since`, so marking it unread again keeps the same anchor. The activity check, the unread rule, and the conversation's divider all use it. A row of several notifications picks one anchor for the divider (`db/rows.rs`).
-- **Done rows stay, hidden.** Lists show a row with `is_done` set only when it is bookmarked or has a reminder, and the command palette finds any of them. It always has an `activity_at`: no check reads it, so whatever makes a row Done fills an empty one from `updated_at`. It stays so that a later listing of the thread is recognized as done, not taken for a new thread. A newer listing revives it at once only for a subject the activity check can't read. Any other waits in `revive_pending` for its check. After a complete walk, the app deletes rows GitHub no longer lists, which bounds the hidden rows (`docs/adr/2026-12-04-done-from-done-listing.md`). One that is bookmarked or has a reminder is marked Done instead.
+- **Done rows stay, hidden.** The inbox snapshot holds a row with `is_done` set only when it is bookmarked or has a reminder. The Done list and the command palette reach all of them. It always has an `activity_at`: no check reads it, so whatever makes a row Done fills an empty one from `updated_at`. It stays so that a later listing of the thread is recognized as done, not taken for a new thread. A newer listing revives it at once only for a subject the activity check can't read. Any other waits in `revive_pending` for its check. After a complete walk, the app deletes rows GitHub no longer lists, which bounds the hidden rows (`docs/adr/2026-12-04-done-from-done-listing.md`). One that is bookmarked or has a reminder is marked Done instead.
 - **Reminders are user-owned columns,** like `bookmarked`, so no sync writes them: `reminder_at`, `reminder_is_due`, and `reminder_seen_at`. A command writes them to every notification the row shows, and the row takes the earliest reminder among its notifications. `reminder_is_due` is stored, not worked out from the clock on each read, so the count and the alert change together, once, and both wait for the unlock.
 - **Queue overlay.** Readers join `action_queue` and show the wanted state without writing the thread row, so deleting a queue row reverts the screen.
 - **Upsert preserves local state and activity-check results.** Only an activity check changes the activity-check columns.
@@ -336,9 +336,14 @@ The list must not move while the user reads it, so `inbox-store` keeps two snaps
 
 Setting and removing a reminder patch and roll back the same way, through `setReminder` and `removeReminder` in the store, because a triage action carries no value such as a time. Marking one opened waits for Rust, which works out when it clears.
 
-### A thread no list shows
+### Done threads outside the snapshot
 
-A search result can be a Done thread outside the snapshot. `openSearchResult` in `src/inbox/open-search-result.ts` then keeps it in `openedThread` in `inbox-store` while it is open. Code that finds a thread by its key goes through `lookupThreads`, which includes it. Lists and counts read only the snapshot. Once the user sets a reminder or a bookmark on it, the returned row joins both snapshots.
+The snapshot leaves out a Done thread with neither a bookmark nor a reminder, so the app holds one in two other places:
+
+- **`doneThreads`** has the Done list's rows while that list is open. `inbox-store` reads them when the list opens, and again after an inbox change or an action, so action results are not patched into them. `listRows` gives the rows of whichever list is on screen.
+- **`openedThread`** keeps the thread on screen when the snapshot doesn't have it, such as a search result, or a Done list row after the user leaves that list.
+
+Code that finds a thread by its key goes through `lookupThreads`, which includes both. Other lists and all counts read only the snapshot. Once the user sets a reminder or a bookmark on such a thread, the returned row joins both snapshots.
 
 ### Derivations
 
