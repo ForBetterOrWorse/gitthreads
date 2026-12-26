@@ -27,7 +27,7 @@ const STORAGE_GLOBALS = ['localStorage', 'sessionStorage', 'indexedDB'].map((nam
 
 export default tseslint.config(
   {
-    ignores: ['dist/**', 'coverage/**', 'eslint.config.js', 'src-tauri/**', 'src/ipc/bindings/**', '.claude/worktrees/**'],
+    ignores: ['dist/**', 'coverage/**', 'eslint.config.js', 'src-tauri/**', 'src/ipc/bindings/**', '.claude/worktrees/**', '.playwright-mcp/**'],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,
