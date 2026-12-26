@@ -67,6 +67,9 @@ export function DeleteMergedBranchesDialog() {
   return dialogOpen ? <OpenDialog /> : null;
 }
 
+/** Wider than Primer's widest named size, so the table's three text columns wrap less. It fits the smallest window. */
+const TABLE_WIDTH = '50rem';
+
 function OpenDialog() {
   const { confirming, run, running, closeDialog, confirm, retryNotTried } = useDeleteMergedBranchesStore();
   const { banner, deleteButton } = useDeleteMergedBranchesDialogView();
@@ -94,7 +97,13 @@ function OpenDialog() {
   }
 
   return (
-    <Dialog role={confirming === null ? 'dialog' : 'alertdialog'} title={confirming === null ? DELETE_MERGED_BRANCHES_LABEL : CONFIRM_TITLE} width={counts.refused.length > 0 ? 'xlarge' : 'large'} onClose={closeDialog} footerButtons={footerButtons}>
+    <Dialog
+      role={confirming === null ? 'dialog' : 'alertdialog'}
+      title={confirming === null ? DELETE_MERGED_BRANCHES_LABEL : CONFIRM_TITLE}
+      width={counts.refused.length > 0 ? TABLE_WIDTH : 'large'}
+      onClose={closeDialog}
+      footerButtons={footerButtons}
+    >
       <Stack gap="normal">
         <MessageBanner message={banner} id={bannerId} />
         <Stack gap="condensed">
