@@ -1,5 +1,5 @@
 import { ArrowLeftIcon, CheckIcon } from '@primer/octicons-react';
-import { Banner, Heading, IconButton, Label, Stack } from '@primer/react';
+import { Banner, IconButton, Label, Stack } from '@primer/react';
 import { useEffect, useRef } from 'react';
 import { backShortcut } from '../../hooks/use-back-shortcut';
 import type { Incident } from '../../ipc/bindings/Incident';
@@ -12,6 +12,7 @@ import { BannerSlot } from '../app-shell/banner-slot';
 import { formatDateTime, formatTime } from '../app-shell/format-time';
 import { ExternalButton } from '../external-button';
 import { MissingContent } from '../feedback/missing-content';
+import { Title } from '../title';
 import { describeStatusState, type StatusState } from './state-display';
 import styles from './github-status-page.module.css';
 
@@ -49,11 +50,11 @@ function IncidentItem({ incident }: { incident: Incident }) {
     <li className={IMPACT_CLASSES[incident.impact]}>
       <Stack as="article" gap="none" className={styles.incidentCard}>
         <Stack as="header" direction="horizontal" align="center" wrap="wrap" gap="normal" padding="normal" className={styles.incidentHeader}>
-          <Heading as="h3" variant="small" className={styles.incidentTitle}>
+          <Title level="section" as="h3" className={styles.incidentTitle}>
             {/* The header color shows the impact, so the icon names it for screen readers. */}
             <ImpactIcon aria-label={impactLabel} />
             <span>{incident.name}</span>
-          </Heading>
+          </Title>
         </Stack>
         <Stack gap="none" padding="spacious">
           <Stack as="ul" gap="spacious" padding="none" className={styles.updates}>
@@ -101,9 +102,9 @@ export function GithubStatusPage({ onBack }: GithubStatusPageProps) {
       <header className={styles.header}>
         <Stack direction="horizontal" align="center" gap="condensed" wrap="wrap">
           <IconButton icon={ArrowLeftIcon} aria-label={BACK_LABELS[returnScreen]} description={BACK_LABELS[returnScreen]} variant="invisible" keybindingHint={backShortcut()} onClick={onBack} />
-          <Heading as="h1" variant="medium" ref={headingRef} tabIndex={-1} className={styles.heading}>
+          <Title level="page" as="h1" ref={headingRef} tabIndex={-1} className={styles.heading}>
             GitHub status
-          </Heading>
+          </Title>
           {check !== null && <span className={styles.checked}>{`Checked at ${formatTime(check.checkedAt)}`}</span>}
           <ExternalButton className={styles.open} link={{ url: STATUS_PAGE_URL }}>
             Open githubstatus.com
@@ -130,9 +131,9 @@ export function GithubStatusPage({ onBack }: GithubStatusPageProps) {
             {status.incidents.length > 0 && (
               <section aria-labelledby="incidents-heading">
                 <Stack gap="normal">
-                  <Heading as="h2" variant="medium" id="incidents-heading">
+                  <Title level="section" as="h2" id="incidents-heading">
                     Open incidents
-                  </Heading>
+                  </Title>
                   <ul className={styles.list}>
                     {status.incidents.map((incident) => (
                       <IncidentItem key={incident.id} incident={incident} />
@@ -143,9 +144,9 @@ export function GithubStatusPage({ onBack }: GithubStatusPageProps) {
             )}
             <section aria-labelledby="services-heading">
               <Stack gap="normal">
-                <Heading as="h2" variant="medium" id="services-heading">
+                <Title level="section" as="h2" id="services-heading">
                   Services
-                </Heading>
+                </Title>
                 <ul className={styles.services}>
                   {status.services.map((service) => (
                     <li key={service.id} className={styles.service}>

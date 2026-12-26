@@ -10,7 +10,3 @@
   border-start-end-radius: var(--borderRadius-medium);
   background-color: var(--bgColor-muted);
 }
-
-.title {
-  font-size: var(--text-body-size-medium);
-}

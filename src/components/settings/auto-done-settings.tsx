@@ -1,5 +1,5 @@
 import { CopyIcon, KebabHorizontalIcon, PencilIcon, PlusIcon, TrashIcon } from '@primer/octicons-react';
-import { ActionList, ActionMenu, Button, Dialog, Heading, IconButton, Stack, Text, ToggleSwitch } from '@primer/react';
+import { ActionList, ActionMenu, Button, Dialog, IconButton, Stack, Text, ToggleSwitch } from '@primer/react';
 import { InlineMessage } from '@primer/react/experimental';
 import { useEffect, useId, useRef, useState, type RefObject } from 'react';
 import { focusAfterLastInput } from '../../hooks/focus-pane';
@@ -10,6 +10,7 @@ import type { AutoDoneFilterSave } from '../../ipc/bindings/AutoDoneFilterSave';
 import { deleteAutoDoneRule, getAutoDoneChoices, getAutoDoneRules, saveAutoDoneRule, setAutoDoneRuleEnabled } from '../../ipc/commands';
 import { AUTO_DONE_RULE_DELETE_FAILED, AUTO_DONE_RULE_SAVE_FAILED } from '../feedback/github-errors';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
+import { Title } from '../title';
 import { draftFromConditions, newDraft, type DraftRow } from './auto-done-draft';
 import { AutoDoneForm } from './auto-done-form';
 import { describeAutoDoneRule, sentenceText, type SentencePart } from './auto-done-sentence';
@@ -366,9 +367,9 @@ export function AutoDoneSettings({ headingRef }: AutoDoneSettingsProps) {
               </Text>
               {suggesting ? (
                 <Stack gap="cozy" padding="normal" className={styles.suggestions}>
-                  <Heading as="h4" variant="small" id={suggestionsTitleId} className={styles.suggestionsTitle}>
+                  <Title level="box" as="h4" id={suggestionsTitleId}>
                     Suggested rules
-                  </Heading>
+                  </Title>
                   <ul aria-labelledby={suggestionsTitleId} className={styles.suggestionList}>
                     {SUGGESTIONS.map((suggestion) => (
                       <SuggestionRow key={suggestion.name} name={suggestion.name} description={suggestion.description} addFailed={suggestionFailed === suggestion.name} onAdd={() => void addSuggestion(suggestion)} />

@@ -1,8 +1,9 @@
-import { Button, Dialog, Heading, Stack, Text, Tooltip, type DialogButtonProps } from '@primer/react';
+import { Button, Dialog, Stack, Text, Tooltip, type DialogButtonProps } from '@primer/react';
 import { useId } from 'react';
 import { DELETE_MERGED_BRANCHES_BUTTON_ID, runCounts, useDeleteMergedBranchesStore } from '../../store/delete-merged-branches-store';
 import { ProgressRing } from '../progress-ring/progress-ring';
 import { MessageBanner } from '../feedback/message-banner';
+import { Title } from '../title';
 import {
   BRANCHES_TO_DELETE_LABEL,
   CLOSE,
@@ -111,9 +112,9 @@ function OpenDialog() {
         {showsRun ? (
           <>
             <hr className={styles.divider} />
-            <Heading as="h2" variant="small">
+            <Title level="box" as="h2">
               {SUMMARY_HEADING}
-            </Heading>
+            </Title>
             <Text as="p" size="medium" className={styles.line}>
               {countLine(DELETED_LABEL, counts.deleted)}
             </Text>
@@ -130,9 +131,9 @@ function OpenDialog() {
             {counts.refused.length > 0 ? (
               <>
                 <hr className={styles.divider} />
-                <Heading as="h2" variant="small">
+                <Title level="box" as="h2">
                   {DETAILS_HEADING}
-                </Heading>
+                </Title>
                 <div className={styles.details}>
                   <NotDeletedTables refused={counts.refused} titles={run.titles} />
                 </div>

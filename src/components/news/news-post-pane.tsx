@@ -1,5 +1,5 @@
 import { CheckIcon, DotFillIcon, LinkIcon, ReadIcon } from '@primer/octicons-react';
-import { ActionBar, Heading, Label, Stack } from '@primer/react';
+import { ActionBar, Label, Stack } from '@primer/react';
 import '@primer/css/dist/markdown.css';
 import { useCallback, useEffect, useId, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -14,6 +14,7 @@ import { LinkDelegation } from '../link-delegation';
 import { SanitizedHtml } from '../sanitized-html';
 import { ShortcutIconButton } from '../shortcut-icon-button';
 import { SHORTCUT_KEYS } from '../thread-list/row-actions';
+import { Title } from '../title';
 import { newsKind } from './news-kind';
 import styles from './news-post-pane.module.css';
 
@@ -54,9 +55,9 @@ function PostHeader({ post, titleId }: { post: NewsPost; titleId: string }) {
   return (
     <Stack direction="vertical" gap="condensed" padding="normal" className={styles.header}>
       <Stack direction="horizontal" align="start" gap="normal" className={styles.titleRow}>
-        <Heading as="h2" variant="small" id={titleId} className={styles.title}>
+        <Title level="section" as="h2" id={titleId} className={styles.title}>
           {post.title}
-        </Heading>
+        </Title>
         <time className={styles.date} dateTime={post.publishedAt}>
           {formatDate(post.publishedAt)}
         </time>

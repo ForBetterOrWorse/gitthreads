@@ -16,7 +16,11 @@ paths:
   - Set 14px yourself only where Primer or the browser picks another size, as in Primer's Markdown styles and form fields.
   - Take any other size from a Primer token, such as `--text-body-size-small` (12px) for secondary text. Never size text in px. Code in a sentence and text in Primer's Markdown scale with the text around them, in em.
   - A time takes the size of the line it sits on: 14px in a comment header, 12px on its own line or in a 12px line.
-  - This rule doesn't cover the sizes of titles, so leave a heading's own size rule in place.
+  - Draw every title with `Title` (`src/components/title.tsx`). Its `level` sets the look, and its `as` sets the heading's place in the page outline. All levels are semibold.
+    - `page` (20px): the title of a screen or pane, and the large centered result of a workflow run.
+    - `section` (16px): a section on a page, and the title of a conversation or news post. Conversation titles stay 16px, because at 20px long titles wrap and the header's bottom border no longer lines up with the strips above the list.
+    - `box` (14px): a box, a group in a list, or a heading inside a dialog, whose own title is 14px.
+    - Leave the titles Primer draws itself alone, such as dialog titles, `Blankslate`, and `Table.Title`.
 - **Inline code.** Show a value inside a sentence, such as a commit id or a token scope, with `InlineCode` (`src/components/inline-code.tsx`), because Primer has no component for it. Show a branch name with Primer's `BranchName`, as a `span` when it isn't a link.
 - **One choice from a short list.** Use `ChoiceMenu` (`src/components/choice-menu.tsx`), not Primer's `Select`, which opens the system's own menu and looks out of place beside the app's other menus.
 - **Key hints.** Draw every shortcut with Primer's `KeybindingHint`, which follows the shortcut's shape: keys held together (`Shift+S`, `Mod+1`) share one key cap, and keys pressed one after another (`g n`) get one cap per step. Never split a chord into separate caps, because it then reads as a sequence. Use the default condensed format, with symbols such as ⌘ and ⇧, everywhere except inside a sentence, where `format="full"` spells the keys out. Name a shortcut by the character the user types (`?`), not the keys that produce it (`Shift+/`), since those differ between keyboard layouts.

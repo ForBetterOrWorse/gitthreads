@@ -1,5 +1,5 @@
 import { AlertIcon, CheckCircleFillIcon, SkipIcon, SquareFillIcon, StopIcon, WorkflowIcon, XCircleFillIcon } from '@primer/octicons-react';
-import { BranchName, Heading, RelativeTime, Stack } from '@primer/react';
+import { BranchName, RelativeTime, Stack } from '@primer/react';
 import type { Icon } from '@primer/octicons-react';
 import { useId } from 'react';
 import type { CiConclusion } from '../../ipc/bindings/CiConclusion';
@@ -9,6 +9,7 @@ import type { CiRunDetails } from '../../ipc/bindings/CiRunDetails';
 import type { CiRunOutcome } from '../../ipc/bindings/CiRunOutcome';
 import { ExternalButton } from '../external-button';
 import { MissingContent } from '../feedback/missing-content';
+import { Title } from '../title';
 import { CheckItem } from './check-item';
 import type { Tone } from './check-item';
 import { ExternalLink } from './external-link';
@@ -120,9 +121,9 @@ function FoundRun({ ciRun, details }: { ciRun: CiRun; details: CiRunDetails }) {
       <Stack align="center" gap="normal" padding="spacious" className={styles.top}>
         <WorkflowIcon size={32} aria-hidden="true" className={styles.workflowIcon} />
         <Stack align="center" gap="condensed">
-          <Heading as="h2" variant="medium" id={headingId}>
+          <Title level="page" as="h2" id={headingId}>
             {ciRun.workflowName}: {runSummary(ciRun.outcome)}
-          </Heading>
+          </Title>
           <span className={styles.detail}>
             Run #{details.runNumber} · <span className={styles.sha}>{details.headSha.slice(0, 7)}</span> {details.commitHeadline}
             {details.startedAt !== null && (

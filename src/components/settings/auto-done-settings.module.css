@@ -36,10 +36,6 @@
   background-color: var(--bgColor-accent-muted);
 }
 
-.suggestionsTitle {
-  font-size: var(--text-body-size-medium);
-}
-
 .suggestionList {
   margin: 0;
   padding: 0;

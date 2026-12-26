@@ -1,5 +1,5 @@
 import { DownloadIcon, UploadIcon } from '@primer/octicons-react';
-import { Button, Heading, Stack, Text } from '@primer/react';
+import { Button, Stack, Text } from '@primer/react';
 import { InlineMessage } from '@primer/react/experimental';
 import { useRef, useState } from 'react';
 import { importData, isBackupError } from '../../ipc/commands';
@@ -7,6 +7,7 @@ import { usePreferencesStore } from '../../store/preferences-store';
 import { BannerSlot } from '../app-shell/banner-slot';
 import { EraseDataDialog } from '../dialogs/erase-data-dialog';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
+import { Title } from '../title';
 import styles from './data-settings.module.css';
 import { exportBackup, type BackupResult } from './export-backup';
 
@@ -77,9 +78,9 @@ export function DataSettings() {
         <BannerSlot>{result ? <InlineMessage variant={result.variant}>{result.text}</InlineMessage> : null}</BannerSlot>
       </Stack>
       <Stack gap="condensed">
-        <Heading as="h3" variant="small">
+        <Title level="section" as="h3">
           Danger zone
-        </Heading>
+        </Title>
         <div className={styles.dangerZone}>
           <Stack direction="horizontal" align="center" justify="space-between" gap="spacious">
             <Stack gap="none">

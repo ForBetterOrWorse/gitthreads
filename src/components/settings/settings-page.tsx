@@ -1,5 +1,5 @@
 import { ArrowLeftIcon, BellIcon, CheckIcon, DatabaseIcon, GearIcon, InfoIcon, KeyIcon, ShieldLockIcon, SidebarExpandIcon, ZapIcon } from '@primer/octicons-react';
-import { Heading, IconButton, Stack, TreeView } from '@primer/react';
+import { IconButton, Stack, TreeView } from '@primer/react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { focusAfterLastInput, navEntry } from '../../hooks/focus-pane';
 import { backShortcut } from '../../hooks/use-back-shortcut';
@@ -8,6 +8,7 @@ import { useViewStore, type AlertPage, type SettingsSection, type SidebarPage } 
 import { FadePanel, FadeStack } from '../fade-panel/fade-panel';
 import { OWNER_GROUP_ICONS, PRIORITY_ICONS } from '../nav-icons';
 import { SidebarItem } from '../sidebar-tree/sidebar-item';
+import { Title } from '../title';
 import { AboutHeading, AboutSettings } from './about-settings';
 import { AlertIntro, AlertSettings } from './alert-settings';
 import { AutoDoneSettings } from './auto-done-settings';
@@ -114,9 +115,9 @@ export function SettingsPage({ showTokenForOAuth = false, onBack }: SettingsPage
         <div className={styles.pane}>
           <Stack direction="horizontal" align="center" gap="condensed" padding="normal">
             <IconButton icon={ArrowLeftIcon} aria-label={BACK_LABELS[returnScreen]} description={BACK_LABELS[returnScreen]} variant="invisible" keybindingHint={backShortcut()} onClick={onBack} />
-            <Heading as="h1" variant="medium">
+            <Title level="page" as="h1">
               Settings
-            </Heading>
+            </Title>
           </Stack>
           <nav ref={navRef} aria-label="Settings sections" className={styles.nav}>
             <TreeView aria-label="Settings sections">
@@ -141,9 +142,9 @@ export function SettingsPage({ showTokenForOAuth = false, onBack }: SettingsPage
                       {id === 'about' ? (
                         <AboutHeading />
                       ) : (
-                        <Heading as="h2" variant="medium" {...(id === 'auto-done' ? { ref: autoDoneHeadingRef, tabIndex: -1, className: styles.heading } : {})}>
+                        <Title level="page" as="h2" {...(id === 'auto-done' ? { ref: autoDoneHeadingRef, tabIndex: -1, className: styles.heading } : {})}>
                           {rulePage ? `${rulePage.kind === 'alerts' ? 'Desktop alerts' : 'Sidebar'}: ${label}` : label}
-                        </Heading>
+                        </Title>
                       )}
                     </div>
                     {/* Auto-done draws its own intro, so its whole content sits here, at the intro's distance from the title. */}

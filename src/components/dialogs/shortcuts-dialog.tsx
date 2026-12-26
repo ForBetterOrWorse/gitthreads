@@ -1,8 +1,9 @@
-import { Banner, Dialog, Heading, Stack } from '@primer/react';
+import { Banner, Dialog, Stack } from '@primer/react';
 import { KeybindingHint } from '@primer/react/experimental';
 import { useId, useRef, type ReactNode, type RefObject } from 'react';
 import { backShortcut } from '../../hooks/use-back-shortcut';
 import { usePreferencesStore } from '../../store/preferences-store';
+import { Title } from '../title';
 import styles from './shortcuts-dialog.module.css';
 
 type Shortcut = { keys: string[]; action: ReactNode };
@@ -63,9 +64,9 @@ function ShortcutSection({ label, shortcuts }: { label: string; shortcuts: Short
   const headingId = useId();
   return (
     <Stack gap="condensed">
-      <Heading as="h3" variant="small" id={headingId}>
+      <Title level="box" as="h3" id={headingId}>
         {label}
-      </Heading>
+      </Title>
       <ShortcutTable labelledBy={headingId} shortcuts={shortcuts} />
     </Stack>
   );
