@@ -1,4 +1,4 @@
-import { ArrowLeftIcon, BellIcon, CheckIcon, DatabaseIcon, GearIcon, InfoIcon, KeyIcon, ShieldLockIcon, SidebarExpandIcon, ZapIcon } from '@primer/octicons-react';
+import { ArrowLeftIcon, BellIcon, CheckIcon, DatabaseIcon, GearIcon, InfoIcon, KeyIcon, ShieldLockIcon, SidebarExpandIcon } from '@primer/octicons-react';
 import { IconButton, Stack, TreeView } from '@primer/react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { focusAfterLastInput, navEntry } from '../../hooks/focus-pane';
@@ -6,7 +6,6 @@ import { backShortcut } from '../../hooks/use-back-shortcut';
 import { useSessionStore } from '../../store/session-store';
 import { useViewStore, type AlertPage, type SettingsSection, type SidebarPage } from '../../store/view-store';
 import { FadePanel, FadeStack } from '../fade-panel/fade-panel';
-import { OWNER_GROUP_ICONS, PRIORITY_ICONS } from '../nav-icons';
 import { SidebarItem } from '../sidebar-tree/sidebar-item';
 import { Title } from '../title';
 import { AboutHeading, AboutSettings } from './about-settings';
@@ -20,7 +19,7 @@ import { SidebarIntro, SidebarSettings } from './sidebar-settings';
 import { ConnectionBanner } from './connection-banner';
 import styles from './settings-page.module.css';
 
-type Section = { id: SettingsSection; label: string; icon: ReactNode; rulePage?: { kind: 'alerts'; page: AlertPage } | { kind: 'sidebar'; page: SidebarPage } };
+type Section = { id: SettingsSection; label: string; /** Only top-level rows have one. */ icon?: ReactNode; rulePage?: { kind: 'alerts'; page: AlertPage } | { kind: 'sidebar'; page: SidebarPage } };
 
 const GENERAL: Section = { id: 'general', label: 'General', icon: <GearIcon /> };
 const AUTO_DONE: Section = { id: 'auto-done', label: 'Auto-done', icon: <CheckIcon /> };
@@ -31,21 +30,21 @@ const ABOUT: Section = { id: 'about', label: 'About', icon: <InfoIcon /> };
 
 /** One page per part of the inbox sidebar, so each page stays short. */
 const ALERT_SECTIONS: Section[] = [
-  { id: 'alerts-bookmarked', label: 'Bookmarked', icon: PRIORITY_ICONS.bookmarked, rulePage: { kind: 'alerts', page: 'bookmarked' } },
-  { id: 'alerts-reminders', label: 'Reminders', icon: PRIORITY_ICONS.reminders, rulePage: { kind: 'alerts', page: 'reminders' } },
-  { id: 'alerts-priority', label: 'Priority', icon: <ZapIcon />, rulePage: { kind: 'alerts', page: 'priority' } },
-  { id: 'alerts-viewer', label: 'Your repositories', icon: <OWNER_GROUP_ICONS.viewer />, rulePage: { kind: 'alerts', page: 'viewer' } },
-  { id: 'alerts-organizations', label: 'Organizations', icon: <OWNER_GROUP_ICONS.organizations />, rulePage: { kind: 'alerts', page: 'organizations' } },
-  { id: 'alerts-people', label: 'People', icon: <OWNER_GROUP_ICONS.people />, rulePage: { kind: 'alerts', page: 'people' } },
+  { id: 'alerts-bookmarked', label: 'Bookmarked', rulePage: { kind: 'alerts', page: 'bookmarked' } },
+  { id: 'alerts-reminders', label: 'Reminders', rulePage: { kind: 'alerts', page: 'reminders' } },
+  { id: 'alerts-priority', label: 'Priority', rulePage: { kind: 'alerts', page: 'priority' } },
+  { id: 'alerts-viewer', label: 'Your repositories', rulePage: { kind: 'alerts', page: 'viewer' } },
+  { id: 'alerts-organizations', label: 'Organizations', rulePage: { kind: 'alerts', page: 'organizations' } },
+  { id: 'alerts-people', label: 'People', rulePage: { kind: 'alerts', page: 'people' } },
 ];
 
 const SIDEBAR_SECTIONS: Section[] = [
-  { id: 'sidebar-bookmarked', label: 'Bookmarked', icon: PRIORITY_ICONS.bookmarked, rulePage: { kind: 'sidebar', page: 'bookmarked' } },
-  { id: 'sidebar-done', label: 'Done', icon: PRIORITY_ICONS.done, rulePage: { kind: 'sidebar', page: 'done' } },
-  { id: 'sidebar-priority', label: 'Priority', icon: <ZapIcon />, rulePage: { kind: 'sidebar', page: 'priority' } },
-  { id: 'sidebar-viewer', label: 'Your repositories', icon: <OWNER_GROUP_ICONS.viewer />, rulePage: { kind: 'sidebar', page: 'viewer' } },
-  { id: 'sidebar-organizations', label: 'Organizations', icon: <OWNER_GROUP_ICONS.organizations />, rulePage: { kind: 'sidebar', page: 'organizations' } },
-  { id: 'sidebar-people', label: 'People', icon: <OWNER_GROUP_ICONS.people />, rulePage: { kind: 'sidebar', page: 'people' } },
+  { id: 'sidebar-bookmarked', label: 'Bookmarked', rulePage: { kind: 'sidebar', page: 'bookmarked' } },
+  { id: 'sidebar-done', label: 'Done', rulePage: { kind: 'sidebar', page: 'done' } },
+  { id: 'sidebar-priority', label: 'Priority', rulePage: { kind: 'sidebar', page: 'priority' } },
+  { id: 'sidebar-viewer', label: 'Your repositories', rulePage: { kind: 'sidebar', page: 'viewer' } },
+  { id: 'sidebar-organizations', label: 'Organizations', rulePage: { kind: 'sidebar', page: 'organizations' } },
+  { id: 'sidebar-people', label: 'People', rulePage: { kind: 'sidebar', page: 'people' } },
 ];
 
 /** Named the way the account menu names each screen. */

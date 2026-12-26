@@ -10,7 +10,8 @@ import { useSessionStore } from '../../store/session-store';
 import type { AlertPage, SidebarPage } from '../../store/view-store';
 import { ATTENTION_ICONS, OwnerLogo, PRIORITY_ICONS } from '../nav-icons';
 import styles from './inbox-group-settings.module.css';
-import { SettingSwitchList, SettingSwitchRow } from './setting-switch-list';
+import { SettingBox } from './setting-box';
+import { SettingSwitchRow } from './setting-switch-row';
 
 export type SwitchNode = {
   scope: AlertScope;
@@ -133,7 +134,7 @@ function SwitchNodeRow({ node, ancestors, parentLabelIds, isOn, hasFailed, onCha
       label={node.name}
       labelId={labelId}
       contextIds={node.scope === 'repo' ? parentLabelIds : undefined}
-      caption={node.caption}
+      description={node.caption}
       icon={node.icon}
       strong={isBlock}
       checked={checked}
@@ -142,11 +143,11 @@ function SwitchNodeRow({ node, ancestors, parentLabelIds, isOn, hasFailed, onCha
     >
       {node.children.length > 0 ? (
         <div className={styles.reveal} data-open={checked} inert={!checked} aria-hidden={!checked}>
-          <SettingSwitchList nesting={childrenAreBlocks ? 'blocks' : 'indented'}>
+          <SettingBox nesting={childrenAreBlocks ? 'blocks' : 'indented'}>
             {node.children.map((child) => (
               <SwitchNodeRow key={ruleId(child.scope, child.key)} node={child} ancestors={[...ancestors, node]} parentLabelIds={[labelId]} isOn={isOn} hasFailed={hasFailed} onChange={onChange} />
             ))}
-          </SettingSwitchList>
+          </SettingBox>
         </div>
       ) : null}
     </SettingSwitchRow>
@@ -189,11 +190,11 @@ export function InboxGroupSettings({ page, isOn, hasFailed, onChange, wording, c
 
   return (
     <div>
-      <SettingSwitchList>
+      <SettingBox>
         {tree.map((node) => (
           <SwitchNodeRow key={ruleId(node.scope, node.key)} node={node} ancestors={[]} parentLabelIds={[]} isOn={isOn} hasFailed={hasFailed} onChange={(ancestors, changed, next) => void onChange(writesFor(isOn, ancestors, changed, next))} />
         ))}
-      </SettingSwitchList>
+      </SettingBox>
       {empty !== undefined && tree[0].children.length === 0 ? <EmptyGroup {...empty} /> : null}
     </div>
   );
