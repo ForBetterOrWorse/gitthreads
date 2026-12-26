@@ -19,6 +19,9 @@ Source of truth (read before changing behavior):
 
 - **UI.** Before changing UI (`src/**/*.tsx`, `src/**/*.css`), read `.claude/rules/ui.md`.
 - **Exports.** Named exports only.
+- **Comments.** Comment only where the intent isn't obvious, in American English. Describe the code as it is now, with no dates, change history, or references to a plan or its task numbers.
+- **Failure handling.** Handle only failures that can happen: name the event that triggers a guard, fallback, or default, or leave it out. Validate at trust boundaries, such as input from the webview, GitHub's responses, and imported files.
+- **Unused code.** Delete code your change leaves unused.
 - **GitHub calls live only in Rust.** The webview reaches GitHub through typed Tauri commands (`src/ipc/commands.ts`) and events (`src/ipc/events.ts`).
 - **Tauri commands.** A synchronous `#[tauri::command]` runs on the main thread and freezes the window. Commands that wait on the network, disk, or a timer are `async`.
 - **Generated code.** `src/ipc/bindings/*.ts` comes from ts-rs (`pnpm gen:types`). Never edit it by hand.
@@ -42,7 +45,8 @@ Rust decides what is true. The webview decides how it looks and how the user mov
 - No test for styling, copy, static markup, constants, wiring, type-only changes, or refactors the suite already covers.
 - Always test a bug fix (one regression test from the reproducer), parsing at a trust boundary, security checks, persisted data and schema changes, and logic with branches.
 - A new test must fail when the code is wrong: revert the fix, or break the logic once. Derive expected values from the spec, not the code's output. Mock only out-of-process systems the project does not own.
-- Never delete, skip, loosen, or rewrite an existing test to make a run pass. If a test looks wrong, say so.
+- Use a table of cases for one function with different inputs. Test each rule once, at the lowest layer that owns it.
+- Never delete, skip, loosen, or rewrite an existing test to make a run pass. If a test looks wrong, say so. When a change deliberately alters what a test states, update the test and name it in your summary.
 - Rust test names start with `should_`.
 
 ## Token handling

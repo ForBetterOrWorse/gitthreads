@@ -97,7 +97,27 @@ pnpm test
 pnpm test:rust
 ```
 
+`scripts/checks.sh` runs all six on macOS or Linux, along with `pnpm db:migration` and `pnpm gen:types`. It runs independent checks side by side, prints one line per check, and shows the errors of a failed one. Each check has a time limit, so a hung test can't run forever. A first build after `pnpm clean` can pass that limit, so raise it with `CHECK_LIMIT`, in seconds.
+
+While working, run only the affected tests:
+
+```bash
+pnpm exec vitest run --reporter=dot <test files>
+cargo test --manifest-path src-tauri/Cargo.toml --lib <filter>
+```
+
+To format, run `pnpm exec prettier --write --log-level warn <files>` and `cargo fmt --manifest-path src-tauri/Cargo.toml`.
+
 After a change to a Rust type that the UI receives, run `pnpm gen:types`. It regenerates `src/ipc/bindings/*.ts` but leaves the file of a removed type behind, so delete that file by hand.
+
+## Check the UI in a browser
+
+In a plain browser the UI shows no data, because its data comes from Rust. `scripts/browser-stub.txt` is a Playwright function that opens the UI with a stubbed Rust backend and sample threads. Its header says how to run it and how to change what the backend returns. When the UI calls a new Tauri command, add the command to the stub.
+
+- **It needs a running dev server.** `pnpm dev`, `pnpm dev:mock`, and `pnpm dev:web` each start one, on the fixed port in `vite.config.ts`. A second one can't start while the first runs, so use the one that is already up.
+- **It doesn't cover the app's own webview.** Check what depends on it, such as a click on a desktop alert, in the app itself.
+- **Some settings start collapsed.** In Settings, expand the Sidebar and Desktop alerts groups to reach their pages.
+- **Screenshots.** Save them in `.playwright-mcp/`, which Git ignores. Take them after a dialog's opening animation ends.
 
 ## CI
 
