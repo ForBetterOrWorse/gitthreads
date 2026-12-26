@@ -25,7 +25,7 @@ import {
   SUMMARY_HEADING,
 } from './delete-merged-branches-copy';
 import styles from './delete-merged-branches.module.css';
-import { NotDeletedTables } from './not-deleted-tables';
+import { NotDeletedTable } from './not-deleted-table';
 import type { DeleteMergedBranches } from './use-delete-merged-branches';
 import { useDeleteMergedBranchesDialogView } from './use-delete-merged-branches-dialog';
 
@@ -71,6 +71,7 @@ function OpenDialog() {
   const { confirming, run, running, closeDialog, confirm, retryNotTried } = useDeleteMergedBranchesStore();
   const { banner, deleteButton } = useDeleteMergedBranchesDialogView();
   const bannerId = useId();
+  const detailsId = useId();
   const counts = runCounts(run);
   const showsRun = confirming === null && run !== null;
 
@@ -94,49 +95,53 @@ function OpenDialog() {
 
   return (
     <Dialog role={confirming === null ? 'dialog' : 'alertdialog'} title={confirming === null ? DELETE_MERGED_BRANCHES_LABEL : CONFIRM_TITLE} width={counts.refused.length > 0 ? 'xlarge' : 'large'} onClose={closeDialog} footerButtons={footerButtons}>
-      <Stack gap="condensed">
+      <Stack gap="normal">
         <MessageBanner message={banner} id={bannerId} />
-        <Text as="p" size="medium" className={styles.line}>
-          {CONFIRM_SCOPE_BEFORE}
-          <strong>{CONFIRM_SCOPE_EMPHASIS}</strong>
-          {'.'}
-        </Text>
-        <Text as="p" size="medium" className={styles.line}>
-          {CONFIRM_RESTORE}
-        </Text>
-        {confirming === null ? null : (
+        <Stack gap="condensed">
           <Text as="p" size="medium" className={styles.line}>
-            {countLine(BRANCHES_TO_DELETE_LABEL, confirming.threadIds.length)}
+            {CONFIRM_SCOPE_BEFORE}
+            <strong>{CONFIRM_SCOPE_EMPHASIS}</strong>
+            {'.'}
           </Text>
-        )}
+          <Text as="p" size="medium" className={styles.line}>
+            {CONFIRM_RESTORE}
+          </Text>
+          {confirming === null ? null : (
+            <Text as="p" size="medium" className={styles.line}>
+              {countLine(BRANCHES_TO_DELETE_LABEL, confirming.threadIds.length)}
+            </Text>
+          )}
+        </Stack>
         {showsRun ? (
           <>
             <hr className={styles.divider} />
-            <Title level="box" as="h2">
-              {SUMMARY_HEADING}
-            </Title>
-            <Text as="p" size="medium" className={styles.line}>
-              {countLine(DELETED_LABEL, counts.deleted)}
-            </Text>
-            {counts.refused.length > 0 ? (
+            <Stack gap="condensed">
+              <Title level="box" as="h2">
+                {SUMMARY_HEADING}
+              </Title>
               <Text as="p" size="medium" className={styles.line}>
-                {countLine(NOT_DELETED_LABEL, counts.refused.length)}
+                {countLine(DELETED_LABEL, counts.deleted)}
               </Text>
-            ) : null}
-            {counts.pending > 0 ? (
-              <Text as="p" size="medium" className={styles.line}>
-                {countLine(running ? REMAINING_LABEL : NOT_TRIED_LABEL, counts.pending)}
-              </Text>
-            ) : null}
+              {counts.refused.length > 0 ? (
+                <Text as="p" size="medium" className={styles.line}>
+                  {countLine(NOT_DELETED_LABEL, counts.refused.length)}
+                </Text>
+              ) : null}
+              {counts.pending > 0 ? (
+                <Text as="p" size="medium" className={styles.line}>
+                  {countLine(running ? REMAINING_LABEL : NOT_TRIED_LABEL, counts.pending)}
+                </Text>
+              ) : null}
+            </Stack>
             {counts.refused.length > 0 ? (
               <>
                 <hr className={styles.divider} />
-                <Title level="box" as="h2">
-                  {DETAILS_HEADING}
-                </Title>
-                <div className={styles.details}>
-                  <NotDeletedTables refused={counts.refused} titles={run.titles} />
-                </div>
+                <Stack gap="condensed" className={styles.details}>
+                  <Title level="box" as="h2" id={detailsId}>
+                    {DETAILS_HEADING}
+                  </Title>
+                  <NotDeletedTable refused={counts.refused} titles={run.titles} labelledBy={detailsId} />
+                </Stack>
               </>
             ) : null}
           </>

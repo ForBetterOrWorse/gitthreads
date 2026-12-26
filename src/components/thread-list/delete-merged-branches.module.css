@@ -13,8 +13,14 @@
   margin-block-end: var(--base-size-16);
 }
 
+.pullRequest,
 .reason {
   overflow-wrap: anywhere;
+}
+
+.repo {
+  color: var(--fgColor-muted);
+  font-weight: var(--base-text-weight-normal);
 }
 
 .branch {
@@ -23,10 +29,6 @@
 }
 
 .details {
-  /* The dialog body is a flex column that shrinks its children to fit; without this the tables collapse to their header and one row. */
+  /* The dialog body is a flex column that shrinks its children to fit; without this the table collapses to its header and one row. */
   flex-shrink: 0;
-}
-
-.details table {
-  min-inline-size: max-content;
 }

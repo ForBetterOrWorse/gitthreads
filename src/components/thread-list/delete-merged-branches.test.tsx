@@ -176,25 +176,25 @@ describe('Delete merged branches', () => {
     act(() => useDeleteMergedBranchesStore.setState({ dialogOpen: true }));
     expect(dialog()).toHaveTextContent('Deleted: 1');
     expect(dialog()).toHaveTextContent('Not deleted: 1');
-    expect(within(dialog()).getByRole('rowheader')).toHaveTextContent('web · PR b');
+    expect(within(dialog()).getByRole('rowheader')).toHaveTextContent('PR b');
   });
 
-  it('should group the not deleted branches by owner, owners in alphabetical order, with the full reason and a link per pull request', async () => {
+  it('should list the not deleted branches in one table, repositories in alphabetical order, with the full reason and a link per pull request', async () => {
     installTauriMocks({ open_on_github: () => undefined });
     showRun({
       threadIds: ['1', '2', '3', '4'],
       outcomes: { '1': deleted, '2': refusedAt('2', 'zeta', 'api'), '3': refusedAt('3', 'acme'), '4': refusedAt('4', 'Beta') },
       stopped: null,
     });
-    const headings = within(dialog())
-      .getAllByRole('heading', { level: 3 })
-      .map((heading) => heading.textContent);
-    expect(headings).toEqual(['acme', 'Beta', 'zeta']);
-    const zeta = within(dialog()).getByRole('table', { name: 'zeta' });
-    expect(within(zeta).getByRole('rowheader')).toHaveTextContent('api · PR 2');
+    const table = within(dialog()).getByRole('table', { name: 'Details' });
+    const [, acme, beta, zeta] = within(table).getAllByRole('row');
+    expect(acme).toHaveTextContent('acme/web');
+    expect(beta).toHaveTextContent('Beta/web');
+    expect(within(zeta).getByRole('rowheader')).toHaveTextContent('PR 2');
+    expect(zeta).toHaveTextContent('zeta/api');
     expect(zeta).toHaveTextContent('fix/2');
     expect(zeta).toHaveTextContent(PROTECTED);
-    expect(within(zeta).getByRole('button', { name: 'Open on GitHub' })).toHaveAccessibleDescription('api · PR 2');
+    expect(within(zeta).getByRole('button', { name: 'Open on GitHub' })).toHaveAccessibleDescription('PR 2 zeta/api');
   });
 
   describe('the button during and after a run', () => {
