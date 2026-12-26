@@ -8,19 +8,19 @@ import type { AlertPage } from '../../store/view-store';
 import { InboxGroupSettings, type GroupWording, type SwitchWrite } from './inbox-group-settings';
 import { SectionIntro } from './section-intro';
 
-const OWN_ALERT_SETTINGS = 'Need attention, Your PRs, and Your issues have their own alert settings.';
+const OTHER_ALERTS = "You'll still get alerts that match your other settings, such as Need attention.";
 
 const WORDING: GroupWording = {
   bookmarked: 'Send an alert when a bookmarked thread has new activity.',
-  reminders: "Send an alert when a reminder is due. Other alert settings don't affect reminders.",
-  needAttention: 'Send an alert for activity that asks something of you, such as mentions and review requests.',
-  yourPrs: 'Send an alert when a pull request you opened has new activity, a failed workflow run, or is merged or closed.',
-  yourIssues: 'Send an alert when an issue you opened has new activity or is closed.',
+  reminders: 'Send an alert when a reminder is due.',
+  needAttention: 'Turning this off stops alerts for all Need attention groups.',
+  yourPrs: 'Send an alert when a pull request you opened gets new activity, fails a workflow run, or is merged or closed.',
+  yourIssues: 'Send an alert when an issue you opened gets new activity or is closed.',
   // The groups add up, so an owner's switch doesn't stop the alerts the other groups send for the same repositories.
   ownerGroups: {
-    viewer: { name: 'All your repositories', description: `Send an alert for new activity in repositories you own. ${OWN_ALERT_SETTINGS}` },
-    organizations: { name: 'All organizations', description: `Send an alert for new activity in your organizations' repositories. ${OWN_ALERT_SETTINGS}` },
-    people: { name: 'All people', description: `Send an alert for new activity in other people's repositories. ${OWN_ALERT_SETTINGS}` },
+    viewer: { name: 'All your repositories', description: `Turning this off stops alerts for all your repositories. ${OTHER_ALERTS}` },
+    organizations: { name: 'All organizations', description: `Turning this off stops alerts for all organizations. ${OTHER_ALERTS}` },
+    people: { name: 'All people', description: `Turning this off stops alerts for all people's repositories. ${OTHER_ALERTS}` },
   },
 };
 

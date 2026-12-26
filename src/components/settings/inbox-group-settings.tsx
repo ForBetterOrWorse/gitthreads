@@ -29,22 +29,23 @@ export type SwitchWrite = { node: SwitchNode; enabled: boolean };
 type OwnerGroupKey = 'viewer' | 'organizations' | 'people';
 
 export type GroupWording = {
-  bookmarked: string;
+  /** Only Desktop alerts describes it. Sidebar explains it in the page intro. */
+  bookmarked?: string;
   /** Only Desktop alerts has a Reminders page. */
   reminders?: string;
   /** Only Sidebar has a Done page. */
   done?: string;
   needAttention: string;
-  yourPrs: string;
-  yourIssues: string;
+  /** Only Desktop alerts describes these two. */
+  yourPrs?: string;
+  yourIssues?: string;
   /** Each group's switch names its own group, so it never reads as every repository in the inbox. */
   ownerGroups: Record<OwnerGroupKey, { name: string; description: string }>;
 };
 
-/** Only the categories whose names don't explain themselves. */
+/** Only a category whose name doesn't explain itself. */
 const CATEGORY_DESCRIPTIONS: Partial<Record<AttentionCategory, string>> = {
   'approval-requested': 'Deployments waiting for your approval.',
-  'security-alert': 'Vulnerabilities in your repositories, and security advisories.',
 };
 
 type IsOn = (scope: AlertScope, key: string) => boolean;

@@ -225,11 +225,11 @@ describe('AlertSettings', () => {
   });
 
   it.each([
-    { page: 'priority' as const, name: 'Need attention', description: 'Send an alert for activity that asks something of you, such as mentions and review requests.' },
-    { page: 'viewer' as const, name: 'All your repositories', description: 'Send an alert for new activity in repositories you own. Need attention, Your PRs, and Your issues have their own alert settings.' },
-    { page: 'organizations' as const, name: 'All organizations', description: "Send an alert for new activity in your organizations' repositories. Need attention, Your PRs, and Your issues have their own alert settings." },
-    { page: 'people' as const, name: 'All people', description: "Send an alert for new activity in other people's repositories. Need attention, Your PRs, and Your issues have their own alert settings." },
-  ])('should describe the $name switch with what it sends alerts for', async ({ page, name, description }) => {
+    { page: 'priority' as const, name: 'Need attention', description: 'Turning this off stops alerts for all Need attention groups.' },
+    { page: 'viewer' as const, name: 'All your repositories', description: "Turning this off stops alerts for all your repositories. You'll still get alerts that match your other settings, such as Need attention." },
+    { page: 'organizations' as const, name: 'All organizations', description: "Turning this off stops alerts for all organizations. You'll still get alerts that match your other settings, such as Need attention." },
+    { page: 'people' as const, name: 'All people', description: "Turning this off stops alerts for all people's repositories. You'll still get alerts that match your other settings, such as Need attention." },
+  ])('should describe the $name switch with what turning it off stops', async ({ page, name, description }) => {
     render(<AlertSettings page={page} />);
 
     const toggle = await screen.findByRole('button', { name });

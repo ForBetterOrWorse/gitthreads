@@ -7,31 +7,28 @@ import { InboxGroupSettings, type GroupWording, type SwitchWrite } from './inbox
 import { SectionIntro } from './section-intro';
 
 const WORDING: GroupWording = {
-  bookmarked: 'Show the Bookmarked list in the sidebar. Your bookmarks are kept when the list is hidden.',
-  done: 'Show the Done list, which holds threads marked as done. Your done threads are kept when the list is hidden.',
-  needAttention: 'Show activity that asks something of you, such as mentions and review requests. Turning off Need attention also hides its lists.',
-  yourPrs: 'Show pull requests you opened.',
-  yourIssues: 'Show issues you opened.',
+  done: 'The Done list shows threads that are marked as done.',
+  needAttention: "Turning this off hides Need attention from the sidebar, but you'll still get its notifications in Inbox.",
   ownerGroups: {
-    viewer: { name: 'All your repositories', description: 'Show repositories you own. Turning off this setting hides all of them.' },
-    organizations: { name: 'All organizations', description: 'Show organizations and their repositories. Turning off this setting hides all of them.' },
-    people: { name: 'All people', description: 'Show repositories other people own. Turning off this setting hides all of them.' },
+    viewer: { name: 'All your repositories', description: "Turning this off hides your repositories from the sidebar, but you'll still get their notifications in Inbox." },
+    organizations: { name: 'All organizations', description: "Turning this off hides organizations from the sidebar, but you'll still get their notifications in Inbox." },
+    people: { name: 'All people', description: "Turning this off hides people from the sidebar, but you'll still get notifications from their repositories in Inbox." },
   },
 };
 
-const NOTIFICATIONS_KEPT = 'These settings only control visibility. Notifications still arrive in Inbox and can still send desktop alerts.';
+const ALERTS_KEPT = 'Hidden items can still send desktop alerts.';
 
-/** A page with one setting has no intro, because the setting's description says it all. */
-const INTROS: Partial<Record<SidebarPage, string[]>> = {
-  priority: ['Choose which priority lists show in the sidebar.', NOTIFICATIONS_KEPT],
-  viewer: ['Choose which of your repositories show in the sidebar.', NOTIFICATIONS_KEPT],
-  organizations: ['Choose which organizations and repositories show in the sidebar.', NOTIFICATIONS_KEPT],
-  people: ['Choose which people and repositories show in the sidebar.', NOTIFICATIONS_KEPT],
+const INTROS: Record<SidebarPage, string[]> = {
+  bookmarked: ['Choose whether Bookmarked shows in the sidebar.', 'This setting only controls visibility. Your bookmarks are kept even when the setting is off.'],
+  done: ['Choose whether Done shows in the sidebar.', 'This setting only controls visibility. Your done threads are kept even when the setting is off.'],
+  priority: ['Choose which priority lists show in the sidebar.', ALERTS_KEPT],
+  viewer: ['Choose which of your repositories show in the sidebar.', ALERTS_KEPT],
+  organizations: ['Choose which organizations and repositories show in the sidebar.', ALERTS_KEPT],
+  people: ['Choose which people and repositories show in the sidebar.', ALERTS_KEPT],
 };
 
 export function SidebarIntro({ page }: { page: SidebarPage }) {
-  const paragraphs = INTROS[page];
-  return paragraphs ? <SectionIntro paragraphs={paragraphs} /> : null;
+  return <SectionIntro paragraphs={INTROS[page]} />;
 }
 
 export function SidebarSettings({ page }: { page: SidebarPage }) {
