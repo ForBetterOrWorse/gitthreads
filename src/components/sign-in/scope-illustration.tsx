@@ -28,11 +28,12 @@ const SCOPES: Scope[] = [
 // Follows `notifications` in GitHub's list.
 const PROJECT_GROUP: Scope = { name: 'project', description: 'Full control of projects', checked: false, children: [{ name: 'read:project', description: 'Read access of projects', checked: true }] };
 
-const WIDTH = 560;
+// Fits the sign-in column, the narrowest place it shows, so the text there keeps its real size. `max-inline-size` in the CSS module matches it.
+const WIDTH = 432;
 const ROW_HEIGHT = 28;
 const GROUP_PADDING = 6;
 const BOX = 14;
-const DESCRIPTION_X = 240;
+const DESCRIPTION_X = 196;
 const INDENT = 24;
 const MARGIN = 16;
 

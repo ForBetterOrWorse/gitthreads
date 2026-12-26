@@ -1,0 +1,6 @@
+.paragraph {
+  /* As wide as the title's divider and the boxes under it. */
+  max-inline-size: none;
+  margin: 0;
+  color: var(--fgColor-muted);
+}

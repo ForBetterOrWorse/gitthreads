@@ -1,0 +1,52 @@
+/*
+ * The label and the control share the first line, so a control of any height is centered on the
+ * label and not on the whole row. The description has the label's column to itself, so it never
+ * runs under the icon or the control.
+ */
+.row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+}
+
+/* Octicons and avatars take the muted color the sidebar gives its row icons. */
+.icon {
+  display: inline-flex;
+  grid-row: 1;
+  grid-column: 1;
+  margin-inline-end: var(--base-size-8);
+  color: var(--fgColor-muted);
+}
+
+.label {
+  grid-row: 1;
+  grid-column: 2;
+  overflow-wrap: anywhere;
+}
+
+.control {
+  display: flex;
+  grid-row: 1;
+  grid-column: 3;
+  margin-inline-start: var(--base-size-24);
+}
+
+.description {
+  grid-row: 2;
+  grid-column: 2;
+  /* The control is taller than the label, which already leaves some space above. */
+  margin-block-start: var(--base-size-2);
+  /* Caps line length for reading, as Settings paragraphs do. */
+  max-inline-size: 40rem;
+  color: var(--fgColor-muted);
+}
+
+.message {
+  grid-row: 3;
+  grid-column: 1 / -1;
+}
+
+/* A message component can render nothing. */
+.message:not(:empty) {
+  margin-block-start: var(--base-size-4);
+}

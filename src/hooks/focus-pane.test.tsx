@@ -16,7 +16,7 @@ import { showFocusRingAfterKeys } from './focus-pane';
 import { useKeyboardShortcuts } from './use-keyboard-shortcuts';
 
 function Panes() {
-  useKeyboardShortcuts({ onShowShortcuts: vi.fn() });
+  useKeyboardShortcuts({ onOpenSettings: () => undefined, onShowShortcuts: vi.fn() });
   return (
     <>
       <nav aria-label="Inbox navigation" data-pane="navigation">
@@ -41,7 +41,7 @@ function Panes() {
 }
 
 function ShellWithConversation() {
-  useKeyboardShortcuts({ onShowShortcuts: vi.fn() });
+  useKeyboardShortcuts({ onOpenSettings: () => undefined, onShowShortcuts: vi.fn() });
   return (
     <section id="conversation-pane" data-pane="content" tabIndex={-1} aria-label="Conversation">
       <ConversationPane />
@@ -50,7 +50,7 @@ function ShellWithConversation() {
 }
 
 function SplitNav({ currentInSecond }: { currentInSecond: boolean }) {
-  useKeyboardShortcuts({ onShowShortcuts: vi.fn() });
+  useKeyboardShortcuts({ onOpenSettings: () => undefined, onShowShortcuts: vi.fn() });
   return (
     <nav aria-label="Inbox navigation" data-pane="navigation">
       <TreeView aria-label="First tree">
@@ -67,7 +67,7 @@ function SplitNav({ currentInSecond }: { currentInSecond: boolean }) {
 }
 
 function CollapsedNav() {
-  useKeyboardShortcuts({ onShowShortcuts: vi.fn() });
+  useKeyboardShortcuts({ onOpenSettings: () => undefined, onShowShortcuts: vi.fn() });
   return (
     <nav aria-label="Inbox navigation" data-pane="navigation">
       <NavToolbar label="Lists">

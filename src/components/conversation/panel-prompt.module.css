@@ -51,16 +51,8 @@
   min-inline-size: 0;
 }
 
-.title {
-  margin: 0;
-  font-size: var(--text-body-size-large);
-  font-weight: var(--base-text-weight-semibold);
-  color: var(--fgColor-default);
-}
-
 .description {
   margin: var(--base-size-4) 0 0;
-  font-size: var(--text-body-size-medium);
   color: var(--fgColor-muted);
   overflow-wrap: anywhere;
 }

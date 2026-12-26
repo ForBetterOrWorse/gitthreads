@@ -1,4 +1,4 @@
-import { Dialog, Stack, Text, ToggleSwitch } from '@primer/react';
+import { Dialog, Stack, ToggleSwitch } from '@primer/react';
 import { InlineMessage } from '@primer/react/experimental';
 import { Fragment, useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import type { DeviceCode } from '../../ipc/bindings/DeviceCode';
@@ -14,6 +14,9 @@ import type { PageLink } from '../page-link';
 import { DeviceCodeView } from '../sign-in/device-code-view';
 import { failureText } from '../sign-in/device-failure-text';
 import { neededScopes } from '../sign-in/needed-scopes';
+import { SectionIntro } from './section-intro';
+import { SettingBox } from './setting-box';
+import { SettingRow } from './setting-row';
 import styles from './permissions-settings.module.css';
 
 // Scopes are edited on the token settings page, so every "Go to GitHub" link for a token opens it.
@@ -84,11 +87,7 @@ function turnOnFailure(reason: unknown): Message {
 }
 
 export function PermissionsIntro() {
-  return (
-    <Text as="p" size="medium" className={styles.intro}>
-      Optional features that need extra GitHub permissions.
-    </Text>
-  );
+  return <SectionIntro paragraphs={['Optional features that need extra GitHub permissions.']} />;
 }
 
 export function PermissionsSettings() {
@@ -213,33 +212,38 @@ export function PermissionsSettings() {
   }
 
   return (
-    <Stack gap="condensed">
-      <Stack direction="horizontal" align="center" justify="space-between" gap="spacious">
-        <Text id={labelId} size="medium" weight="semibold">
-          Read project changes
-        </Text>
-        <ToggleSwitch aria-labelledby={labelId} aria-describedby={message === null ? descriptionId : `${descriptionId} ${messageId}`} size="small" checked={settings.enabled} loading={busy} onChange={(next) => void change(next)} />
-      </Stack>
-      <Stack id={descriptionId} gap="condensed">
-        {DESCRIPTION.map((line) => (
-          <Text key={line} as="p" size="small" className={styles.caption}>
-            {rich(line)}
-          </Text>
-        ))}
-        <Text as="p" size="small" className={styles.caption}>
-          {browserSignIn ? BROWSER_LINE : rich(TOKEN_LINE, TOKEN_SETTINGS)}
-        </Text>
-      </Stack>
-      {message === null ? null : (
-        <InlineMessage id={messageId} variant={message.variant}>
-          <span>{rich(message.text, message.link)}</span>
-        </InlineMessage>
-      )}
+    <>
+      <SettingBox>
+        <SettingRow
+          label="Read project changes"
+          labelId={labelId}
+          strong
+          description={
+            <Stack gap="condensed">
+              {DESCRIPTION.map((line) => (
+                <p key={line} className={styles.paragraph}>
+                  {rich(line)}
+                </p>
+              ))}
+              <p className={styles.paragraph}>{browserSignIn ? BROWSER_LINE : rich(TOKEN_LINE, TOKEN_SETTINGS)}</p>
+            </Stack>
+          }
+          descriptionId={descriptionId}
+          control={<ToggleSwitch aria-labelledby={labelId} aria-describedby={message === null ? descriptionId : `${descriptionId} ${messageId}`} size="small" checked={settings.enabled} loading={busy} onChange={(next) => void change(next)} />}
+          message={
+            message === null ? null : (
+              <InlineMessage id={messageId} variant={message.variant}>
+                <span>{rich(message.text, message.link)}</span>
+              </InlineMessage>
+            )
+          }
+        />
+      </SettingBox>
       {code === null ? null : (
         <Dialog title="Approve on GitHub" width="large" onClose={cancelFlow}>
           <DeviceCodeView code={code} onCancel={cancelFlow} />
         </Dialog>
       )}
-    </Stack>
+    </>
   );
 }

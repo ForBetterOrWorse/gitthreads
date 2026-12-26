@@ -1,8 +1,9 @@
-import { Banner, Dialog, Heading, Stack } from '@primer/react';
+import { Banner, Dialog, Stack } from '@primer/react';
 import { KeybindingHint } from '@primer/react/experimental';
-import { useId, type ReactNode, type RefObject } from 'react';
+import { useId, useRef, type ReactNode, type RefObject } from 'react';
 import { backShortcut } from '../../hooks/use-back-shortcut';
 import { usePreferencesStore } from '../../store/preferences-store';
+import { Title } from '../title';
 import styles from './shortcuts-dialog.module.css';
 
 type Shortcut = { keys: string[]; action: ReactNode };
@@ -26,6 +27,7 @@ function navigationShortcuts(): Shortcut[] {
     { keys: ['Mod+Shift+S'], action: 'Collapse or expand the sidebar' },
     { keys: ['g n'], action: 'Go to Inbox' },
     { keys: ['g b'], action: 'Go to GitHub news' },
+    { keys: ['Mod+,'], action: 'Go to Settings' },
     { keys: [backShortcut()], action: 'Go back from Settings, GitHub status, or sign-in' },
     { keys: ['Escape'], action: "Close the thread or post you're reading" },
     { keys: ['/'], action: 'Go to search' },
@@ -62,9 +64,9 @@ function ShortcutSection({ label, shortcuts }: { label: string; shortcuts: Short
   const headingId = useId();
   return (
     <Stack gap="condensed">
-      <Heading as="h3" variant="small" id={headingId}>
+      <Title level="box" as="h3" id={headingId}>
         {label}
-      </Heading>
+      </Title>
       <ShortcutTable labelledBy={headingId} shortcuts={shortcuts} />
     </Stack>
   );
@@ -104,14 +106,18 @@ function ShortcutTable({ labelledBy, shortcuts }: { labelledBy: string; shortcut
 
 export function ShortcutsDialog({ onClose, onOpenSettings, returnFocusRef }: ShortcutsDialogProps) {
   const singleKeyShortcuts = usePreferencesStore((state) => state.singleKeyShortcuts);
+  // Focus starts on the content, not on a button, so the arrow keys scroll it right away.
+  const contentRef = useRef<HTMLDivElement>(null);
 
   return (
-    <Dialog title="Keyboard shortcuts" width="large" returnFocusRef={returnFocusRef} onClose={onClose} footerButtons={[{ buttonType: 'primary', content: 'Done', autoFocus: true, onClick: onClose }]}>
-      {singleKeyShortcuts ? null : <Banner variant="info" title="Keyboard shortcuts are off." primaryAction={<Banner.PrimaryAction onClick={onOpenSettings}>Go to Settings</Banner.PrimaryAction>} className={styles.banner} />}
-      <Stack gap="spacious">
-        <ShortcutSection label="Navigation" shortcuts={navigationShortcuts()} />
-        <ShortcutSection label="Thread actions" shortcuts={THREAD_ACTIONS} />
-      </Stack>
+    <Dialog title="Keyboard shortcuts" width="large" returnFocusRef={returnFocusRef} initialFocusRef={contentRef} onClose={onClose} footerButtons={[{ buttonType: 'primary', content: 'Done', onClick: onClose }]}>
+      <Dialog.Body ref={contentRef} role="region" aria-label="Shortcut list" tabIndex={0} className={styles.content}>
+        {singleKeyShortcuts ? null : <Banner variant="info" title="Keyboard shortcuts are off." primaryAction={<Banner.PrimaryAction onClick={onOpenSettings}>Go to Settings</Banner.PrimaryAction>} className={styles.banner} />}
+        <Stack gap="spacious">
+          <ShortcutSection label="Navigation" shortcuts={navigationShortcuts()} />
+          <ShortcutSection label="Thread actions" shortcuts={THREAD_ACTIONS} />
+        </Stack>
+      </Dialog.Body>
     </Dialog>
   );
 }

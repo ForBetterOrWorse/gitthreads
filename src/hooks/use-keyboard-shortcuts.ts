@@ -32,6 +32,8 @@ export const OWN_KEYS_SELECTOR = '[role="dialog"], [role="alertdialog"], [role="
 type UseKeyboardShortcutsOptions = {
   /** Receives the element that had focus, which gets focus back when the dialog closes. */
   onShowShortcuts: (returnFocus: HTMLElement | null) => void;
+  /** Receives the element that had focus, which gets focus back when Back leaves Settings. */
+  onOpenSettings: (returnFocus: HTMLElement | null) => void;
 };
 
 const PANE_KEYS: Record<string, Pane> = { '1': 'navigation', '2': 'list', '3': 'content' };
@@ -78,7 +80,7 @@ function paneForEvent(event: KeyboardEvent): Pane | null {
   return isAppChord(event, false) ? (PANE_KEYS[event.key] ?? null) : null;
 }
 
-/** Cmd+Shift+C on macOS, Ctrl+Shift+C elsewhere: the key Arc and copy-URL browser extensions use to copy the page's link. */
+/** Cmd+Shift+C on macOS, Ctrl+Shift+C elsewhere. */
 function isCopyLinkChord(event: KeyboardEvent): boolean {
   return isAppChord(event, true) && event.key.toLowerCase() === 'c';
 }
@@ -86,6 +88,11 @@ function isCopyLinkChord(event: KeyboardEvent): boolean {
 /** Cmd+Shift+S on macOS, Ctrl+Shift+S elsewhere. */
 function isCollapseSidebarChord(event: KeyboardEvent): boolean {
   return isAppChord(event, true) && event.key.toLowerCase() === 's';
+}
+
+/** Cmd+, on macOS, Ctrl+, elsewhere: the usual desktop key for an app's settings. */
+function isSettingsChord(event: KeyboardEvent): boolean {
+  return isAppChord(event, false) && event.key === ',';
 }
 
 /** Copies the link Open on GitHub opens for the item the item keys act on. Returns false when there is none. */
@@ -206,13 +213,13 @@ function handleNewsKey(event: KeyboardEvent, inContent: boolean) {
 }
 
 /**
- * Escape, the pane keys, the command palette, Copy link, Collapse sidebar, the screen-navigation sequence, and the single-key triage, search, filter, and help shortcuts. Everything but Escape runs only while the keyboard shortcuts preference is on. The arrow keys and `Enter` belong to the thread list.
+ * Escape, the pane keys, the command palette, Open Settings, Copy link, Collapse sidebar, the screen-navigation sequence, and the single-key triage, search, filter, and help shortcuts. Everything but Escape runs only while the keyboard shortcuts preference is on. The arrow keys and `Enter` belong to the thread list.
  * Settings takes only the screen-navigation sequence, which leaves the page for the screen it picks.
  *
- * The pane keys, the command palette, Copy link, Collapse sidebar, the screen-navigation sequence, and the single keys that work from anywhere (`/`, Shift+S, `n`, `?`) are handled in the capture phase and stopped there, before any component sees them. Primer's `TreeView` type-ahead would otherwise take them from a focused tree item: it stops every printable key.
+ * The pane keys, the command palette, Open Settings, Copy link, Collapse sidebar, the screen-navigation sequence, and the single keys that work from anywhere (`/`, Shift+S, `n`, `?`) are handled in the capture phase and stopped there, before any component sees them. Primer's `TreeView` type-ahead would otherwise take them from a focused tree item: it stops every printable key.
  * Escape and the keys that act on list items run in the bubble phase and skip keys a component already handled, so the tree keeps its letter type-ahead. It also gets `n` while nothing new is held.
  */
-export function useKeyboardShortcuts({ onShowShortcuts }: UseKeyboardShortcutsOptions) {
+export function useKeyboardShortcuts({ onShowShortcuts, onOpenSettings }: UseKeyboardShortcutsOptions) {
   useEffect(() => {
     // The wait after `g` has no time limit, which a timed reply would need a setting to lift (WCAG 2.2.1). The next key, the pill's close button, or leaving the window ends it.
     const { start: startScreenSequence, cancel: clearScreenSequence } = useKeySequenceStore.getState();
@@ -246,6 +253,13 @@ export function useKeyboardShortcuts({ onShowShortcuts }: UseKeyboardShortcutsOp
         if (!event.repeat) {
           useViewStore.getState().openPalette();
         }
+      } else if (isSettingsChord(event)) {
+        clearScreenSequence();
+        // Focus can be on the page's body while a dialog is open, which the event's target doesn't show.
+        if (document.querySelector(OWN_KEYS_SELECTOR) !== null) {
+          return;
+        }
+        onOpenSettings(document.activeElement instanceof HTMLElement ? document.activeElement : null);
       } else if (isCollapseSidebarChord(event)) {
         clearScreenSequence();
         const { collapsed, toggle } = useSidebarCollapseStore.getState();
@@ -360,5 +374,5 @@ export function useKeyboardShortcuts({ onShowShortcuts }: UseKeyboardShortcutsOp
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('blur', clearScreenSequence);
     };
-  }, [onShowShortcuts]);
+  }, [onShowShortcuts, onOpenSettings]);
 }

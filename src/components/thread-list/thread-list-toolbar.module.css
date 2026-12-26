@@ -30,7 +30,6 @@
   flex: 1 0 auto;
   margin: 0;
   overflow: hidden;
-  font-size: var(--text-body-size-medium);
   font-weight: var(--base-text-weight-semibold);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;

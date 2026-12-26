@@ -52,7 +52,7 @@ function SignedInApp() {
     setSettingsVisit((visit) => visit + 1);
     useViewStore.getState().openSettings('general');
   }, []);
-  useKeyboardShortcuts({ onShowShortcuts: openShortcuts });
+  useKeyboardShortcuts({ onShowShortcuts: openShortcuts, onOpenSettings: openSettings });
 
   // The app shell stays mounted behind Settings, so the element that opened Settings can take focus back. Only Back returns
   // there: a screen shortcut focuses the sidebar of the screen it picks, and a desktop alert focuses its item.

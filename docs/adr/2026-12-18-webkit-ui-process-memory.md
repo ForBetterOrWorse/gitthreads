@@ -13,7 +13,7 @@ On macOS the UI does not run in the app's process. WebKit renders it in a separa
 
 Reading another process's memory needs its process ID. The WebContent process is a child of launchd, not of the app, so the app cannot find it by walking its own children. WebKit has no public API that returns it (checked 2026-12-18), and Tauri and wry expose none.
 
-WebKit does have a private property, `-[WKWebView _webProcessIdentifier]`, declared in WebKit's `WKWebViewPrivate.h`. It returns the WebContent process's ID as a `pid_t`. Block's open-source Tauri app `berd` reads it the same way for its renderer monitor.
+WebKit does have a private property, `-[WKWebView _webProcessIdentifier]`, declared in WebKit's `WKWebViewPrivate.h`. It returns the WebContent process's ID as a `pid_t`.
 
 With that ID, `proc_pid_rusage` with `RUSAGE_INFO_V4` gives the process's physical footprint, the number Activity Monitor shows in its Memory column. An ordinary unsigned process with no entitlements may read it for another process of the same user (checked 2026-12-18: 49 MB from the call against 49 MB from `footprint`).
 

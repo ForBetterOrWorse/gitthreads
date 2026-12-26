@@ -1,6 +1,7 @@
 import { ArrowLeftIcon } from '@primer/octicons-react';
-import { Heading, IconButton, Stack } from '@primer/react';
+import { IconButton, Stack } from '@primer/react';
 import { backShortcut } from '../../hooks/use-back-shortcut';
+import { Title } from '../title';
 import styles from './sign-in-header.module.css';
 
 type SignInHeaderProps = {
@@ -12,9 +13,9 @@ export function SignInHeader({ onBack }: SignInHeaderProps) {
   return (
     <Stack direction="horizontal" align="center" gap="condensed">
       {onBack ? <IconButton variant="invisible" icon={ArrowLeftIcon} aria-label="Back" description="Back" className={styles.back} keybindingHint={backShortcut()} onClick={onBack} /> : null}
-      <Heading as="h1" variant="medium">
+      <Title level="page" as="h1">
         GitThreads
-      </Heading>
+      </Title>
     </Stack>
   );
 }

@@ -1,0 +1,268 @@
+// A .txt file, because lint and format would check a .js one, and a trailing semicolon breaks it.
+// Playwright function that opens the UI on a running dev server with a stubbed Rust backend.
+// Run it with the Playwright `browser_run_code_unsafe` tool's `filename`. It never changes app files.
+// The browser keeps a stub it already loaded, so close it (`browser_close`) after editing this file.
+// In the page afterward:
+//   __stub.emit(event, payload)  sends a Tauri event, such as ('alert-clicked', { target: { kind: 'reminder', threadId: 'due' } })
+//   __stub.state.threads         the rows Rust would return. Change them, then emit ('inbox-changed', { source: 'sync' })
+//   __stub.state.hidden          stored Done rows that no other list shows, which only search_threads and list_done_threads return
+//   __stub.searchDelay           milliseconds before search_threads answers
+//   __stub.doneDelay             milliseconds before list_done_threads answers
+//   __stub.calls                 every command that changes something, with its arguments
+//   __stub.fail                  a Set of command names that reject
+//   __stub.focused               what the window reports as its focus when the page loads
+// Shortcuts are On. Use page.emulateMedia({ colorScheme }) for light and dark.
+async (page) => {
+  await page.addInitScript(() => {
+    if (window.__stub) {
+      return;
+    }
+    const HOUR = 3_600_000;
+    const DAY = 24 * HOUR;
+    const at = (ms) => new Date(Date.now() + ms).toISOString();
+    const thread = (id, title, number, extra = {}) => ({
+      id,
+      rowKey: id,
+      notificationIds: [id],
+      canUnsubscribe: true,
+      failedWorkflows: [],
+      repoFullName: 'acme/frontend',
+      orgLogin: 'acme',
+      orgAvatarUrl: '',
+      repoName: 'frontend',
+      isPrivate: false,
+      subjectType: 'PullRequest',
+      title,
+      number,
+      reason: 'subscribed',
+      ownerType: 'organization',
+      attention: [],
+      isAuthor: false,
+      isFromViewerPr: false,
+      ciOutcome: null,
+      openedByBot: false,
+      subjectState: 'open',
+      isDraft: false,
+      closeReason: null,
+      unread: false,
+      updatedAt: at(-2 * HOUR),
+      activityAt: at(-2 * HOUR),
+      updates: [],
+      bookmarked: false,
+      reminder: null,
+      unsubscribed: false,
+      isDone: false,
+      newSince: null,
+      branchDeletable: false,
+      authorLogin: 'octo-dev',
+      authorAvatarUrl: null,
+      authorAssociation: null,
+      checkStatus: null,
+      ...extra,
+    });
+    const issue = { subjectType: 'Issue', repoFullName: 'acme/api', repoName: 'api' };
+    const threads = [
+      thread('plain', 'Add keyboard support to the date picker', 101, { checkStatus: 'passing' }),
+      thread('unread', 'Speed up the build cache', 102, { unread: true, activityAt: at(-HOUR), updates: ['commented'] }),
+      thread('due', 'Fix the flaky sign-in test', 103, { reminder: { dueAt: at(-HOUR), isDue: true, leavesAt: null } }),
+      thread('due-unread', 'Crash when the list is empty', 104, { ...issue, unread: true, updates: ['commented'], reminder: { dueAt: at(-2 * DAY), isDue: true, leavesAt: null } }),
+      thread('soon', 'Support a second account', 105, { ...issue, reminder: { dueAt: at(5 * HOUR), isDue: false, leavesAt: null } }),
+      thread('later', 'Move the settings page to the new layout and remove the old one', 106, { unread: true, reminder: { dueAt: at(20 * DAY), isDue: false, leavesAt: null } }),
+      thread('seen', 'Update the release notes template', 107, { subjectState: 'merged', reminder: { dueAt: at(-3 * DAY), isDue: false, leavesAt: at(5 * DAY - HOUR) } }),
+      thread('done-reminder', 'Rename the billing service', 108, { isDone: true, canUnsubscribe: false, reminder: { dueAt: at(2 * DAY), isDue: false, leavesAt: null } }),
+      thread('done-bookmark', 'Draft the migration guide', 109, { ...issue, isDone: true, canUnsubscribe: false, bookmarked: true, activityAt: at(-4 * DAY) }),
+      thread('no-sub', 'Weekly dependency report', 110, { canUnsubscribe: false, activityAt: at(-9 * DAY) }),
+      thread('release', 'v3.2.0', null, { subjectType: 'Release', subjectState: null, authorLogin: null, activityAt: at(-DAY) }),
+      thread('long-name', 'Keep the header in view while scrolling', 111, {
+        repoFullName: 'international-documentation-group/frontend-component-library-with-examples',
+        orgLogin: 'international-documentation-group',
+        repoName: 'frontend-component-library-with-examples',
+        activityAt: at(-10 * DAY),
+      }),
+    ];
+    const state = {
+      autoDoneRules: [],
+      threads,
+      hidden: [
+        thread('hidden-pr', 'Bump the parser to version 9', 201, { isDone: true, canUnsubscribe: false, subjectState: 'merged', openedByBot: true, activityAt: at(-6 * DAY) }),
+        thread('hidden-issue', 'Search results flicker while typing', 202, { ...issue, isDone: true, subjectState: 'closed', closeReason: 'completed', activityAt: at(-30 * DAY) }),
+        thread('hidden-discussion', 'Which date library should we use for the new calendar, and how do we migrate the old one without breaking saved filters?', 203, { subjectType: 'Discussion', subjectState: null, isDone: true, activityAt: at(-40 * DAY) }),
+        // Enough to scroll the Done list.
+        ...Array.from({ length: 40 }, (_, index) => thread(`old-${index}`, `Routine update ${index + 1}`, 300 + index, { isDone: true, canUnsubscribe: false, subjectState: 'merged', activityAt: at(-(50 + index) * DAY) })),
+      ],
+      alertRules: ['bookmarked', 'need-attention', 'your-prs', 'your-issues', 'viewer', 'organizations', 'people', 'reminders'].map((key) => ({ scope: 'group', key, enabled: true })).concat([{ scope: 'category', key: 'mention', enabled: true }]),
+    };
+    const idle = { state: 'idle', lastUpdatedAt: at(-60_000), firstSyncLeft: null };
+    const stub = { state, calls: [], fail: new Set(), focused: true, searchDelay: 0, doneDelay: 0 };
+    const change = (ids, patch) => {
+      const stored = [...state.threads, ...state.hidden];
+      const rows = stored.filter((row) => row.notificationIds.some((id) => ids.includes(id)));
+      rows.forEach((row) => Object.assign(row, patch(row)));
+      const kept = (row) => !row.isDone || row.bookmarked || row.reminder !== null;
+      state.threads = stored.filter(kept);
+      state.hidden = stored.filter((row) => !kept(row));
+      return { threads: structuredClone(rows.filter(kept)), removedRowKeys: rows.filter((row) => !kept(row)).map((row) => row.rowKey) };
+    };
+    const conversation = (id) => {
+      const row = [...state.threads, ...state.hidden].find((entry) => entry.id === id);
+      const kind = row.subjectType === 'PullRequest' ? 'pullRequest' : row.subjectType === 'Issue' ? 'issue' : 'none';
+      return {
+        threadId: id,
+        kind,
+        title: row.title,
+        number: row.number,
+        state: row.subjectState,
+        closeReason: null,
+        htmlUrl: `https://github.com/${row.repoFullName}/pull/${row.number}`,
+        items: [],
+        branch: id === 'seen' ? { name: 'release-notes', refId: 'ref-seen', repoNameWithOwner: 'acme/frontend' } : null,
+        ciRun: null,
+        projectEvents: null,
+        repliesMissing: false,
+        fetchedForUpdatedAt: row.updatedAt,
+      };
+    };
+    const writes = {
+      save_auto_done_rule: ({ conditions }) => {
+        const rule = { id: state.autoDoneRules.length + 1, enabled: true, conditions };
+        state.autoDoneRules.push(rule);
+        return { kind: 'saved', rule: structuredClone(rule) };
+      },
+      delete_auto_done_rule: ({ id }) => {
+        state.autoDoneRules = state.autoDoneRules.filter((rule) => rule.id !== id);
+      },
+      mark_read: ({ ids }) => change(ids, () => ({ unread: false, updates: [] })),
+      mark_unread: ({ ids }) => change(ids, () => ({ unread: true })),
+      mark_done: ({ ids }) => change(ids, () => ({ isDone: true, canUnsubscribe: false })),
+      subscribe: ({ ids }) => change(ids, () => ({ unsubscribed: false })),
+      unsubscribe: ({ ids }) => change(ids, () => ({ unsubscribed: true })),
+      set_bookmarked: ({ ids, bookmarked }) => change(ids, () => ({ bookmarked })),
+      set_reminder: ({ ids, dueAt }) => change(ids, () => ({ reminder: { dueAt, isDue: false, leavesAt: null } })),
+      remove_reminder: ({ ids }) => change(ids, () => ({ reminder: null })),
+      mark_reminder_seen: ({ ids }) => change(ids, (row) => (row.reminder?.isDue ? { reminder: { ...row.reminder, isDue: false, leavesAt: at(7 * DAY) } } : {})),
+      set_alert_rules: ({ rules }) => {
+        state.alertRules = state.alertRules.map((rule) => rules.find((next) => next.scope === rule.scope && next.key === rule.key) ?? rule);
+      },
+      copy_github_link: () => null,
+      copy_link: () => null,
+      open_link: () => null,
+      open_on_github: () => null,
+    };
+    // Follows the rules of src-tauri/src/db/thread_search.rs.
+    const suggest = (stored, text, level) => {
+      if (level?.repo || (!level && text === '')) {
+        return [];
+      }
+      const slash = level ? -1 : text.indexOf('/');
+      const owner = level?.owner ?? (slash === -1 ? null : text.slice(0, slash));
+      const prefix = text.slice(slash + 1).toLowerCase();
+      const named = new Map();
+      for (const row of stored) {
+        const [rowOwner, repo] = row.repoFullName.split('/');
+        if (owner !== null && rowOwner.toLowerCase() !== owner.toLowerCase()) {
+          continue;
+        }
+        named.set(row.repoFullName, { name: repo, level: { owner: rowOwner, repo } });
+        if (owner === null) {
+          named.set(rowOwner, { name: rowOwner, level: { owner: rowOwner, repo: null } });
+        }
+      }
+      const found = [...named]
+        .filter(([, entry]) => entry.name.toLowerCase().startsWith(prefix))
+        .sort(([a, x], [b, y]) => (y.name.toLowerCase() === prefix) - (x.name.toLowerCase() === prefix) || a.localeCompare(b))
+        .map(([, entry]) => entry.level);
+      return level && text === '' ? found : found.slice(0, 3);
+    };
+    const search = ({ query, level }) => {
+      const text = query.trim();
+      const stored = [...state.threads, ...state.hidden];
+      const link = text.match(/^(?:https:\/\/github\.com\/)?([\w.-]+\/[\w.-]+)(?:#|\/(?:issues|pull|discussions)\/)(\d+)/);
+      const inRepo = level?.repo ? text.match(/^#(\d+)$/) : null;
+      const named = link ? [link[1], link[2]] : inRepo ? [`${level.owner}/${level.repo}`, inRepo[1]] : null;
+      const words = text.toLowerCase().split(/\s+/);
+      const inLevel = (row) => !level || row.repoFullName === `${level.owner}/${level.repo}` || (level.repo === null && row.repoFullName.startsWith(`${level.owner}/`));
+      const matches = named
+        ? (row) => row.repoFullName === named[0] && row.number === Number(named[1])
+        : (row) => inLevel(row) && (text !== '' || Boolean(level?.repo)) && words.every((word) => row.title.toLowerCase().includes(word) || String(row.number) === word.replace(/^#/, ''));
+      const threads = stored.filter(matches).sort((a, b) => a.isDone - b.isDone || (a.activityAt < b.activityAt ? 1 : -1));
+      const qualifier = level ? (level.repo ? `repo:${level.owner}/${level.repo} ` : `user:${level.owner} `) : '';
+      const github = named
+        ? { url: `https://github.com/${named[0]}/issues/${named[1]}`, item: `${named[0]}#${named[1]}` }
+        : { url: `https://github.com/search?type=issues&q=${encodeURIComponent((qualifier + text).trim())}`, item: null };
+      const suggestions = named ? [] : suggest(stored, text, level);
+      return new Promise((resolve) => setTimeout(() => resolve({ threads: structuredClone(threads.slice(0, 20)), github, suggestions }), stub.searchDelay));
+    };
+    const reads = {
+      search_threads: search,
+      list_done_threads: () => {
+        const rows = [...state.threads, ...state.hidden].filter((row) => row.isDone).sort((a, b) => (a.activityAt < b.activityAt ? 1 : -1));
+        return new Promise((resolve) => setTimeout(() => resolve(structuredClone(rows)), stub.doneDelay));
+      },
+      get_launch_state: () => 'ready',
+      get_session: () => ({ status: 'signedIn', account: { id: 1, login: 'octo-dev', name: 'Octo Dev', avatarUrl: '' }, authMethod: 'oauth', tokenExpiresAt: null, mockMode: true }),
+      get_inbox: () => ({ threads: structuredClone(state.threads), sync: idle, rateLimitHold: null, queueFailing: { kinds: [], autoDone: false, retryAt: null } }),
+      get_news: () => ({ posts: [], hasUnseen: false, lastCheck: null }),
+      get_github_status: () => null,
+      get_app_update: () => ({ currentVersion: '0.7.0', ready: null }),
+      get_alert_rules: () => structuredClone(state.alertRules),
+      get_cached_conversation: () => null,
+      fetch_conversation: ({ threadId }) => ({ kind: 'full', conversation: conversation(threadId) }),
+      fetch_pr_checks: () => ({ state: null, headRefOid: '0'.repeat(40), mergeConflicts: false, checks: [], totalCount: 0, checksUrl: '', conversationOutdated: false }),
+      get_read_project_changes: () => ({ enabled: false, turnedOffByApp: false, scopeStatus: 'missing' }),
+      get_auto_done_rules: () => structuredClone(state.autoDoneRules),
+      get_auto_done_choices: () => ({ labels: [], repositories: [], authors: [] }),
+      queued_action_count: () => 0,
+      count_auto_done_matches: () => 2,
+    };
+    const callbacks = new Map();
+    const listeners = new Map();
+    let nextId = 1;
+    stub.emit = (event, payload) => (listeners.get(event) ?? []).forEach((id) => callbacks.get(id)?.({ event, id, payload }));
+    window.__stub = stub;
+    window.__TAURI_OS_PLUGIN_INTERNALS__ = { platform: 'macos', os_type: 'macos', family: 'unix', eol: '\n', version: '15.0', arch: 'aarch64', exe_extension: '' };
+    window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => undefined };
+    window.__TAURI_INTERNALS__ = {
+      metadata: { currentWindow: { label: 'main' }, currentWebview: { windowLabel: 'main', label: 'main' } },
+      convertFileSrc: (path) => path,
+      transformCallback: (callback) => {
+        const id = nextId++;
+        callbacks.set(id, callback);
+        return id;
+      },
+      unregisterCallback: (id) => callbacks.delete(id),
+      invoke: async (command, args) => {
+        if (command === 'plugin:event|listen') {
+          listeners.set(args.event, [...(listeners.get(args.event) ?? []), args.handler]);
+          return args.handler;
+        }
+        if (command === 'plugin:event|unlisten') {
+          listeners.set(
+            args.event,
+            (listeners.get(args.event) ?? []).filter((id) => id !== args.eventId)
+          );
+          return null;
+        }
+        if (command === 'plugin:window|is_focused' || command === 'plugin:window|is_visible') {
+          return command === 'plugin:window|is_visible' || stub.focused;
+        }
+        if (stub.fail.has(command)) {
+          throw new Error(`Stubbed failure of ${command}`);
+        }
+        if (command in writes) {
+          stub.calls.push({ command, args });
+          return writes[command](args) ?? null;
+        }
+        return command in reads ? reads[command](args ?? {}) : null;
+      },
+    };
+    try {
+      localStorage.setItem('gitthreads:single-key-shortcuts', 'true');
+    } catch {
+      // The blank page before the first navigation has no storage.
+    }
+  });
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await page.goto('http://localhost:1420/');
+  await page.getByRole('grid').waitFor({ timeout: 15_000 });
+  return page.getByRole('row').evaluateAll((rows) => rows.map((row) => row.getAttribute('aria-label')));
+}

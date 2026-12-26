@@ -1,4 +1,3 @@
-import { Text } from '@primer/react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ruleId } from '../../inbox/rule-id';
 import type { AlertRule } from '../../ipc/bindings/AlertRule';
@@ -6,25 +5,28 @@ import type { AlertScope } from '../../ipc/bindings/AlertScope';
 import type { AttentionCategory } from '../../ipc/bindings/AttentionCategory';
 import { getAlertRules, setAlertRules } from '../../ipc/commands';
 import type { AlertPage } from '../../store/view-store';
-import styles from './alert-settings.module.css';
 import { InboxGroupSettings, type GroupWording, type SwitchWrite } from './inbox-group-settings';
+import { SectionIntro } from './section-intro';
+
+const OTHER_ALERTS = "You'll still get alerts that match your other settings, such as Need attention.";
 
 const WORDING: GroupWording = {
-  attentionCaption: 'Turning this off stops alerts for every group below.',
-  remindersCaption: "Other alert switches don't affect reminder alerts.",
+  bookmarked: 'Send an alert when a bookmarked thread has new activity.',
+  reminders: 'Send an alert when a reminder is due.',
+  needAttention: 'Turning this off stops alerts for all Need attention groups.',
+  yourPrs: 'Send an alert when a pull request you opened gets new activity, fails a workflow run, or is merged or closed.',
+  yourIssues: 'Send an alert when an issue you opened gets new activity or is closed.',
+  // The groups add up, so an owner's switch doesn't stop the alerts the other groups send for the same repositories.
   ownerGroups: {
-    viewer: { name: 'All your repositories', caption: 'Turning this off stops alerts for every repository below.' },
-    organizations: { name: 'All organizations', caption: 'Turning this off stops alerts for every organization below.' },
-    people: { name: 'All people', caption: "Turning this off stops alerts for every person's repositories below." },
+    viewer: { name: 'All your repositories', description: `Turning this off stops alerts for all your repositories. ${OTHER_ALERTS}` },
+    organizations: { name: 'All organizations', description: `Turning this off stops alerts for all organizations. ${OTHER_ALERTS}` },
+    people: { name: 'All people', description: `Turning this off stops alerts for all people's repositories. ${OTHER_ALERTS}` },
   },
 };
 
-export function AlertIntro() {
-  return (
-    <Text as="p" size="medium" className={styles.intro}>
-      Choose which notifications send a desktop alert.
-    </Text>
-  );
+/** A page with one setting has no intro, because the setting's description says it all. */
+export function AlertIntro({ page }: { page: AlertPage }) {
+  return page === 'bookmarked' || page === 'reminders' ? null : <SectionIntro paragraphs={['Choose which notifications send a desktop alert.']} />;
 }
 
 export function AlertSettings({ page }: { page: AlertPage }) {

@@ -25,10 +25,8 @@ macOS has no supported way to read the lock state. It posts the distributed noti
 
 - **A setting.** It adds a choice most users have no reason to make. Left out until someone asks for alerts on the lock screen.
 - **Keep polling, for alerts on the lock screen.** It keeps sending requests all night for alerts few people act on before they unlock.
-- **Pause only for sleep,** as Trailer's Mac app does. A locked computer that stays awake, such as a desktop, would keep fetching.
+- **Pause only for sleep.** A locked computer that stays awake, such as a desktop, would keep fetching.
 - **Let the webview report the lock.** A web page can't see it, and the answer must hold with no window open.
-
-Gitify, a similar app, also pauses on lock and sleep and fetches on unlock (https://github.com/gitify-app/gitify/pull/3590, checked 2026-12-23).
 
 ## Consequences
 

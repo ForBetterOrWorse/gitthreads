@@ -1,4 +1,4 @@
-import { Heading, Stack } from '@primer/react';
+import { Stack } from '@primer/react';
 import { useCallback, useState } from 'react';
 import { useIsBefore } from '../../hooks/use-is-before';
 import { useBackShortcut } from '../../hooks/use-back-shortcut';
@@ -8,6 +8,7 @@ import { isSignInError } from '../../ipc/commands';
 import { useSessionStore } from '../../store/session-store';
 import { describeSignInProblem, describeUnavailable, isSignInProblem, type SignInProblem } from '../feedback/github-errors';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
+import { Title } from '../title';
 import { DevicePanel } from './device-panel';
 import styles from './sign-in-screen.module.css';
 import { SignInHeader } from './sign-in-header';
@@ -79,7 +80,9 @@ export function SignInScreen() {
       </Stack>
       <Stack direction="horizontal" justify="center" paddingInline="normal" paddingBlock="spacious" gap="none">
         <Stack gap="spacious" className={styles.column}>
-          <Heading as="h2">Set up a personal access token</Heading>
+          <Title level="page" as="h2">
+            Set up a personal access token
+          </Title>
           <TokenPanel onSubmit={handleSubmit} error={error} busy={busy} offerSignOut unavailableReason={unavailableReason} keepProjectScope={keepProjectScope} />
         </Stack>
       </Stack>

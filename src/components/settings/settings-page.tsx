@@ -1,10 +1,13 @@
 import { ArrowLeftIcon, BellIcon, CheckIcon, DatabaseIcon, GearIcon, InfoIcon, KeyIcon, ShieldLockIcon, SidebarExpandIcon } from '@primer/octicons-react';
-import { Heading, IconButton, NavList, Stack } from '@primer/react';
-import { useEffect, useRef, type ReactNode } from 'react';
+import { IconButton, Stack, TreeView } from '@primer/react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { focusAfterLastInput, navEntry } from '../../hooks/focus-pane';
 import { backShortcut } from '../../hooks/use-back-shortcut';
 import { useSessionStore } from '../../store/session-store';
 import { useViewStore, type AlertPage, type SettingsSection, type SidebarPage } from '../../store/view-store';
 import { FadePanel, FadeStack } from '../fade-panel/fade-panel';
+import { SidebarItem } from '../sidebar-tree/sidebar-item';
+import { Title } from '../title';
 import { AboutHeading, AboutSettings } from './about-settings';
 import { AlertIntro, AlertSettings } from './alert-settings';
 import { AutoDoneSettings } from './auto-done-settings';
@@ -16,14 +19,14 @@ import { SidebarIntro, SidebarSettings } from './sidebar-settings';
 import { ConnectionBanner } from './connection-banner';
 import styles from './settings-page.module.css';
 
-type Section = { id: SettingsSection; label: string; rulePage?: { kind: 'alerts'; page: AlertPage } | { kind: 'sidebar'; page: SidebarPage } };
+type Section = { id: SettingsSection; label: string; /** Only top-level rows have one. */ icon?: ReactNode; rulePage?: { kind: 'alerts'; page: AlertPage } | { kind: 'sidebar'; page: SidebarPage } };
 
-const GENERAL: Section = { id: 'general', label: 'General' };
-const AUTO_DONE: Section = { id: 'auto-done', label: 'Auto-done' };
-const PERMISSIONS: Section = { id: 'permissions', label: 'Permissions' };
-const DATA: Section = { id: 'data', label: 'Data' };
-const REPLACE_TOKEN: Section = { id: 'replace-token', label: 'Replace token' };
-const ABOUT: Section = { id: 'about', label: 'About' };
+const GENERAL: Section = { id: 'general', label: 'General', icon: <GearIcon /> };
+const AUTO_DONE: Section = { id: 'auto-done', label: 'Auto-done', icon: <CheckIcon /> };
+const PERMISSIONS: Section = { id: 'permissions', label: 'Permissions', icon: <ShieldLockIcon /> };
+const DATA: Section = { id: 'data', label: 'Data', icon: <DatabaseIcon /> };
+const REPLACE_TOKEN: Section = { id: 'replace-token', label: 'Replace token', icon: <KeyIcon /> };
+const ABOUT: Section = { id: 'about', label: 'About', icon: <InfoIcon /> };
 
 /** One page per part of the inbox sidebar, so each page stays short. */
 const ALERT_SECTIONS: Section[] = [
@@ -47,12 +50,29 @@ const SIDEBAR_SECTIONS: Section[] = [
 /** Named the way the account menu names each screen. */
 const BACK_LABELS = { inbox: 'Back to inbox', news: 'Back to GitHub news' } as const;
 
-function SectionItem({ id, label, current, children }: { id: SettingsSection; label: string; current: SettingsSection; children?: ReactNode }) {
+/** The tree item id. The prefix keeps it unique in the document, where the inbox sidebar's tree stays mounted behind Settings. */
+function settingsItemId(id: SettingsSection | 'sidebar' | 'alerts'): string {
+  return `settings:${id}`;
+}
+
+function SectionItem({ section: { id, label, icon }, current, divided }: { section: Section; current: SettingsSection; divided?: boolean }) {
+  return <SidebarItem id={settingsItemId(id)} label={label} icon={icon} current={current === id} divided={divided} onSelect={() => useViewStore.getState().openSettings(id)} />;
+}
+
+/**
+ * A row that only folds and unfolds its pages. It starts folded on each visit to Settings, unless the visit opens on one of its pages.
+ * Within a visit, only its own rows open its pages, so it is already unfolded when one becomes current.
+ */
+function SectionGroup({ id, label, icon, sections, current }: { id: 'sidebar' | 'alerts'; label: string; icon: ReactNode; sections: Section[]; current: SettingsSection }) {
+  const [expanded, setExpanded] = useState(() => sections.some((section) => section.id === current));
   return (
-    <NavList.Item as="button" aria-current={current === id ? 'page' : undefined} onClick={() => useViewStore.getState().openSettings(id)}>
-      {children}
-      {label}
-    </NavList.Item>
+    <SidebarItem id={settingsItemId(id)} label={label} icon={icon} expansion={{ expanded, onExpandedChange: setExpanded }}>
+      <TreeView.SubTree>
+        {sections.map((section) => (
+          <SectionItem key={section.id} section={section} current={current} />
+        ))}
+      </TreeView.SubTree>
+    </SidebarItem>
   );
 }
 
@@ -68,13 +88,13 @@ export function SettingsPage({ showTokenForOAuth = false, onBack }: SettingsPage
   const authMethod = useSessionStore((state) => state.session?.authMethod);
   const showToken = authMethod !== 'oauth' || showTokenForOAuth;
   const sections = [GENERAL, ...SIDEBAR_SECTIONS, ...ALERT_SECTIONS, AUTO_DONE, PERMISSIONS, DATA, ...(showToken ? [REPLACE_TOKEN] : []), ABOUT];
-  const headingRef = useRef<HTMLHeadingElement>(null);
+  const navRef = useRef<HTMLElement>(null);
   const contentRef = useRef<HTMLElement>(null);
   const autoDoneHeadingRef = useRef<HTMLHeadingElement>(null);
 
-  // The screen that held focus is hidden behind the page, so focus starts at the page heading.
+  // The screen that held focus is hidden behind the page, so focus starts on the current page's row, as it does on the other screens.
   useEffect(() => {
-    headingRef.current?.focus();
+    focusAfterLastInput(navEntry(navRef.current));
   }, []);
 
   // The content column keeps its scroll position across sections, so each section starts at its top.
@@ -94,71 +114,22 @@ export function SettingsPage({ showTokenForOAuth = false, onBack }: SettingsPage
         <div className={styles.pane}>
           <Stack direction="horizontal" align="center" gap="condensed" padding="normal">
             <IconButton icon={ArrowLeftIcon} aria-label={BACK_LABELS[returnScreen]} description={BACK_LABELS[returnScreen]} variant="invisible" keybindingHint={backShortcut()} onClick={onBack} />
-            <Heading as="h1" variant="medium" ref={headingRef} tabIndex={-1} className={styles.heading}>
+            <Title level="page" as="h1">
               Settings
-            </Heading>
+            </Title>
           </Stack>
-          <NavList className={styles.nav}>
-            <NavList.Heading as="h2" visuallyHidden>
-              Settings sections
-            </NavList.Heading>
-            <SectionItem id={GENERAL.id} label={GENERAL.label} current={section}>
-              <NavList.LeadingVisual>
-                <GearIcon />
-              </NavList.LeadingVisual>
-            </SectionItem>
-            <NavList.Item>
-              <NavList.LeadingVisual>
-                <SidebarExpandIcon />
-              </NavList.LeadingVisual>
-              Sidebar
-              <NavList.SubNav>
-                {SIDEBAR_SECTIONS.map(({ id, label }) => (
-                  <SectionItem key={id} id={id} label={label} current={section} />
-                ))}
-              </NavList.SubNav>
-            </NavList.Item>
-            {/* Primer opens the sub-list on its own while one of its pages is current. */}
-            <NavList.Item>
-              <NavList.LeadingVisual>
-                <BellIcon />
-              </NavList.LeadingVisual>
-              Desktop alerts
-              <NavList.SubNav>
-                {ALERT_SECTIONS.map(({ id, label }) => (
-                  <SectionItem key={id} id={id} label={label} current={section} />
-                ))}
-              </NavList.SubNav>
-            </NavList.Item>
-            <SectionItem id={AUTO_DONE.id} label={AUTO_DONE.label} current={section}>
-              <NavList.LeadingVisual>
-                <CheckIcon />
-              </NavList.LeadingVisual>
-            </SectionItem>
-            <SectionItem id={PERMISSIONS.id} label={PERMISSIONS.label} current={section}>
-              <NavList.LeadingVisual>
-                <ShieldLockIcon />
-              </NavList.LeadingVisual>
-            </SectionItem>
-            <SectionItem id={DATA.id} label={DATA.label} current={section}>
-              <NavList.LeadingVisual>
-                <DatabaseIcon />
-              </NavList.LeadingVisual>
-            </SectionItem>
-            {showToken ? (
-              <SectionItem id={REPLACE_TOKEN.id} label={REPLACE_TOKEN.label} current={section}>
-                <NavList.LeadingVisual>
-                  <KeyIcon />
-                </NavList.LeadingVisual>
-              </SectionItem>
-            ) : null}
-            <NavList.Divider />
-            <SectionItem id={ABOUT.id} label={ABOUT.label} current={section}>
-              <NavList.LeadingVisual>
-                <InfoIcon />
-              </NavList.LeadingVisual>
-            </SectionItem>
-          </NavList>
+          <nav ref={navRef} aria-label="Settings sections" className={styles.nav}>
+            <TreeView aria-label="Settings sections">
+              <SectionItem section={GENERAL} current={section} />
+              <SectionGroup id="sidebar" label="Sidebar" icon={<SidebarExpandIcon />} sections={SIDEBAR_SECTIONS} current={section} />
+              <SectionGroup id="alerts" label="Desktop alerts" icon={<BellIcon />} sections={ALERT_SECTIONS} current={section} />
+              <SectionItem section={AUTO_DONE} current={section} />
+              <SectionItem section={PERMISSIONS} current={section} />
+              <SectionItem section={DATA} current={section} />
+              {showToken ? <SectionItem section={REPLACE_TOKEN} current={section} /> : null}
+              <SectionItem section={ABOUT} current={section} divided />
+            </TreeView>
+          </nav>
         </div>
         <main ref={contentRef} className={styles.content}>
           <FadeStack>
@@ -170,13 +141,21 @@ export function SettingsPage({ showTokenForOAuth = false, onBack }: SettingsPage
                       {id === 'about' ? (
                         <AboutHeading />
                       ) : (
-                        <Heading as="h2" variant="medium" {...(id === 'auto-done' ? { ref: autoDoneHeadingRef, tabIndex: -1, className: styles.heading } : {})}>
+                        <Title level="page" as="h2" {...(id === 'auto-done' ? { ref: autoDoneHeadingRef, tabIndex: -1, className: styles.heading } : {})}>
                           {rulePage ? `${rulePage.kind === 'alerts' ? 'Desktop alerts' : 'Sidebar'}: ${label}` : label}
-                        </Heading>
+                        </Title>
                       )}
                     </div>
                     {/* Auto-done draws its own intro, so its whole content sits here, at the intro's distance from the title. */}
-                    {rulePage?.kind === 'sidebar' ? <SidebarIntro /> : rulePage?.kind === 'alerts' ? <AlertIntro /> : id === 'auto-done' ? <AutoDoneSettings headingRef={autoDoneHeadingRef} /> : id === 'permissions' ? <PermissionsIntro /> : null}
+                    {rulePage?.kind === 'sidebar' ? (
+                      <SidebarIntro page={rulePage.page} />
+                    ) : rulePage?.kind === 'alerts' ? (
+                      <AlertIntro page={rulePage.page} />
+                    ) : id === 'auto-done' ? (
+                      <AutoDoneSettings headingRef={autoDoneHeadingRef} />
+                    ) : id === 'permissions' ? (
+                      <PermissionsIntro />
+                    ) : null}
                   </Stack>
                   {rulePage?.kind === 'alerts' ? (
                     <AlertSettings page={rulePage.page} />

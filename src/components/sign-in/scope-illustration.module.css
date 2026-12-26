@@ -1,6 +1,8 @@
 .image {
   display: block;
   inline-size: 100%;
+  /* The drawing's own width. The text scales with the image, so a wider image would enlarge it. */
+  max-inline-size: 27rem;
   block-size: auto;
   border-radius: var(--borderRadius-medium);
   box-shadow: var(--shadow-floating-small);

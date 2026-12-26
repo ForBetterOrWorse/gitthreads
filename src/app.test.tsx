@@ -129,7 +129,7 @@ describe('App', () => {
     const trigger = (await screen.findAllByRole('button', { name: 'Replace token' }))[0];
     await user.click(trigger);
 
-    expect(await screen.findByRole('heading', { level: 1, name: 'Settings' })).toHaveFocus();
+    expect(await screen.findByRole('treeitem', { name: 'Replace token' })).toHaveFocus();
     expect(screen.getByRole('heading', { level: 2, name: 'Replace token' })).toBeInTheDocument();
     expect(screen.getByLabelText('Personal access token')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Back to inbox' }));
@@ -168,13 +168,13 @@ describe('App', () => {
 
     await user.click(await screen.findByRole('button', { name: 'octocat' }));
     await user.click(screen.getByRole('menuitem', { name: 'Settings' }));
-    await user.click(within(screen.getByRole('navigation', { name: 'Settings sections' })).getByRole('button', { name: 'Replace token' }));
+    await user.click(within(screen.getByRole('navigation', { name: 'Settings sections' })).getByRole('treeitem', { name: 'Replace token' }));
     await user.type(await screen.findByLabelText('Personal access token'), 'ghp_mock');
     await user.click(screen.getByRole('button', { name: 'Back to inbox' }));
     await waitFor(() => expect(screen.queryByLabelText('Personal access token', { selector: 'input' })).not.toBeInTheDocument());
     await user.click(screen.getByRole('button', { name: 'octocat' }));
     await user.click(screen.getByRole('menuitem', { name: 'Settings' }));
-    await user.click(within(screen.getByRole('navigation', { name: 'Settings sections' })).getByRole('button', { name: 'Replace token' }));
+    await user.click(within(screen.getByRole('navigation', { name: 'Settings sections' })).getByRole('treeitem', { name: 'Replace token' }));
 
     expect(await screen.findByLabelText('Personal access token')).toHaveValue('');
   });
@@ -242,7 +242,7 @@ describe('App', () => {
     await user.click(await screen.findByRole('button', { name: 'octocat' }));
     await user.click(screen.getByRole('menuitem', { name: 'Settings' }));
 
-    expect(await screen.findByRole('heading', { level: 1, name: 'Settings' })).toHaveFocus();
+    expect(await screen.findByRole('treeitem', { name: 'General' })).toHaveFocus();
     expect(screen.queryByRole('navigation', { name: 'Inbox navigation' })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Back to inbox' }));
@@ -259,7 +259,7 @@ describe('App', () => {
     await user.click(await screen.findByRole('button', { name: 'octocat' }));
     await user.click(screen.getByRole('menuitem', { name: 'Settings' }));
     await screen.findByRole('heading', { level: 1, name: 'Settings' });
-    await user.click(within(screen.getByRole('navigation', { name: 'Settings sections' })).getByRole('button', { name: 'General' }));
+    await user.click(within(screen.getByRole('navigation', { name: 'Settings sections' })).getByRole('treeitem', { name: 'General' }));
 
     await user.keyboard('{Alt>}{ArrowLeft}{/Alt}');
 
@@ -286,8 +286,8 @@ describe('App', () => {
     render(<App />);
 
     await user.click(await screen.findByRole('button', { name: 'octocat' }));
-    await user.click(screen.getByRole('menuitem', { name: 'Settings' }));
-    expect(await screen.findByRole('heading', { level: 1, name: 'Settings' })).toHaveFocus();
+    await user.click(screen.getByRole('menuitem', { name: /^Settings/ }));
+    expect(await screen.findByRole('treeitem', { name: 'General' })).toHaveFocus();
     const triggerFocused = vi.fn();
     screen.getByRole('button', { name: 'octocat', hidden: true }).addEventListener('focus', triggerFocused);
     await user.keyboard('gb');
@@ -320,9 +320,9 @@ describe('App', () => {
 
     await user.click(await screen.findByRole('button', { name: 'octocat' }));
     await user.click(screen.getByRole('menuitem', { name: 'Settings' }));
-    await user.click(await screen.findByRole('button', { name: 'Desktop alerts' }));
-    // The Sidebar item lists a Priority page too, and Desktop alerts comes second.
-    await user.click(screen.getAllByRole('button', { name: 'Priority' })[1]);
+    const desktopAlerts = await screen.findByRole('treeitem', { name: 'Desktop alerts' });
+    await user.click(desktopAlerts);
+    await user.click(within(desktopAlerts).getByRole('treeitem', { name: 'Priority' }));
     expect(await screen.findByRole('heading', { level: 2, name: 'Desktop alerts: Priority' })).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Back to inbox' }));
@@ -330,7 +330,7 @@ describe('App', () => {
     await user.click(screen.getByRole('menuitem', { name: 'Settings' }));
 
     expect(await screen.findByRole('heading', { level: 2, name: 'General' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'General' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('treeitem', { name: 'General' })).toHaveAttribute('aria-current', 'true');
   });
 
   describe('the command palette', () => {

@@ -1,12 +1,3 @@
-/* One body size for the description, links, and list items; Primer's defaults differ per element. */
-.page {
-  font-size: var(--text-body-size-medium);
-}
-
-.groupTitle {
-  font-size: var(--text-body-size-medium);
-}
-
 .muted {
   color: var(--fgColor-muted);
 }

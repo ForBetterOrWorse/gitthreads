@@ -13,7 +13,6 @@
   background-color: var(--overlay-bgColor);
   box-shadow: var(--shadow-floating-medium);
   color: var(--fgColor-default);
-  font-size: var(--text-body-size-medium);
   white-space: nowrap;
   pointer-events: none;
 }

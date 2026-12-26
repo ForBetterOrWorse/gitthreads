@@ -1,4 +1,5 @@
 import type { ReactNode, Ref } from 'react';
+import { Title } from '../title';
 import styles from './panel-prompt.module.css';
 
 const TILE_TONES = { done: '', critical: styles.tileCritical } as const;
@@ -24,7 +25,9 @@ export function PanelPrompt({ tile, title, description, descriptionId, actions, 
         </span>
       )}
       <div className={styles.text}>
-        <h3 className={styles.title}>{title}</h3>
+        <Title level="section" as="h3">
+          {title}
+        </Title>
         {description !== undefined && (
           <p id={descriptionId} className={styles.description}>
             {description}

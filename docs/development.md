@@ -97,7 +97,27 @@ pnpm test
 pnpm test:rust
 ```
 
+`scripts/checks.sh` runs all six on macOS or Linux, along with `pnpm db:migration` and `pnpm gen:types`. It runs independent checks side by side, prints one line per check, and shows the errors of a failed one. Each check has a time limit, so a hung test can't run forever. A first build after `pnpm clean` can pass that limit, so raise it with `CHECK_LIMIT`, in seconds.
+
+While working, run only the affected tests:
+
+```bash
+pnpm exec vitest run --reporter=dot <test files>
+cargo test --manifest-path src-tauri/Cargo.toml --lib <filter>
+```
+
+To format, run `pnpm exec prettier --write --log-level warn <files>` and `cargo fmt --manifest-path src-tauri/Cargo.toml`.
+
 After a change to a Rust type that the UI receives, run `pnpm gen:types`. It regenerates `src/ipc/bindings/*.ts` but leaves the file of a removed type behind, so delete that file by hand.
+
+## Check the UI in a browser
+
+In a plain browser the UI shows no data, because its data comes from Rust. `scripts/browser-stub.txt` is a Playwright function that opens the UI with a stubbed Rust backend and sample threads. Its header says how to run it and how to change what the backend returns. When the UI calls a new Tauri command, add the command to the stub.
+
+- **It needs a running dev server.** `pnpm dev`, `pnpm dev:mock`, and `pnpm dev:web` each start one, on the fixed port in `vite.config.ts`. A second one can't start while the first runs, so use the one that is already up.
+- **It doesn't cover the app's own webview.** Check what depends on it, such as a click on a desktop alert, in the app itself.
+- **Some settings start collapsed.** In Settings, expand the Sidebar and Desktop alerts groups to reach their pages.
+- **Screenshots.** Save them in `.playwright-mcp/`, which Git ignores. Take them after a dialog's opening animation ends.
 
 ## CI
 
@@ -189,7 +209,7 @@ Start `pnpm dev:mock` again. With no pointer file, the app opens at the sign-in 
 
 The reset leaves each account's webview data store, which holds the theme, keyboard shortcuts toggle, panel widths, expanded sidebar rows, and cached avatars. An account keeps its settings after it signs in again. On macOS, the stores of `pnpm dev` and `pnpm dev:mock` live in `~/Library/WebKit/GitThreads/WebsiteDataStore/<uuid>/`, one folder per account and one for the sign-in screen (`docs/platform-notes.md`, "Webview data stores"). To reset them too, quit the app and move that `WebsiteDataStore` folder to the trash. It holds the stores of real and mock accounts alike. On Linux and Windows, each store is a folder in `webview/` (see "Local data"). Quit the app and move that folder to the trash instead. It holds the stores of real and mock accounts too.
 
-To erase one mock account while the app runs, sign in as it and choose **Erase account data** in the Danger zone of Settings, Data. It:
+To erase one mock account while the app runs, sign in as it and choose **Erase account data** in the Danger zone of Settings, Data, then type its username to confirm. It:
 
 - Deletes that account's `mock-token-<id>` file.
 - Deletes its `accounts-mock/<id>/` folder.

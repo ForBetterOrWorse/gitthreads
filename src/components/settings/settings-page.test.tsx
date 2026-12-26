@@ -6,9 +6,9 @@ import { useViewStore } from '../../store/view-store';
 import { installTauriMocks } from '../../test/tauri-mocks';
 import { SettingsPage } from './settings-page';
 
-/** The Sidebar and Desktop alerts items list pages with the same names, and Desktop alerts comes second. */
-function alertPage(name: string) {
-  return screen.getAllByRole('button', { name })[1];
+/** A page inside a group. Sidebar and Desktop alerts list pages with the same names, so the group picks one. */
+function pageIn(group: 'Sidebar' | 'Desktop alerts', name: string) {
+  return within(screen.getByRole('treeitem', { name: group })).getByRole('treeitem', { name });
 }
 
 function closeSettings() {
@@ -22,10 +22,11 @@ describe('SettingsPage', () => {
     installTauriMocks({ get_alert_rules: () => [{ scope: 'group', key: 'need-attention', enabled: true }] });
   });
 
-  it('should show the Settings heading and focus it', () => {
+  it('should start with focus on the current page in the sidebar', () => {
+    useViewStore.setState({ settingsSection: 'permissions' });
     render(<SettingsPage onBack={closeSettings} />);
 
-    expect(screen.getByRole('heading', { level: 1, name: 'Settings' })).toHaveFocus();
+    expect(screen.getByRole('treeitem', { name: 'Permissions' })).toHaveFocus();
   });
 
   it.each([
@@ -37,7 +38,7 @@ describe('SettingsPage', () => {
     useViewStore.getState().openSettings();
     render(<SettingsPage onBack={closeSettings} />);
 
-    await user.click(within(screen.getByRole('navigation', { name: 'Settings sections' })).getByRole('button', { name: 'Data' }));
+    await user.click(within(screen.getByRole('navigation', { name: 'Settings sections' })).getByRole('treeitem', { name: 'Data' }));
     await user.click(screen.getByRole('button', { name: backLabel }));
 
     expect(useViewStore.getState().screen).toBe(origin);
@@ -52,7 +53,7 @@ describe('SettingsPage', () => {
     render(<SettingsPage onBack={closeSettings} />);
 
     const sidebar = screen.getByRole('navigation', { name: 'Settings sections' });
-    expect(within(sidebar).queryByRole('button', { name: 'Replace token' }) !== null).toBe(visible);
+    expect(within(sidebar).queryByRole('treeitem', { name: 'Replace token' }) !== null).toBe(visible);
   });
 
   it('should show the token section for an OAuth restriction recovery action', () => {
@@ -68,18 +69,18 @@ describe('SettingsPage', () => {
     const user = userEvent.setup();
     render(<SettingsPage onBack={closeSettings} />);
 
-    await user.click(within(screen.getByRole('navigation', { name: 'Settings sections' })).getByRole('button', { name: 'Replace token' }));
+    await user.click(within(screen.getByRole('navigation', { name: 'Settings sections' })).getByRole('treeitem', { name: 'Replace token' }));
 
     expect(await screen.findByRole('heading', { level: 2, name: 'Replace token' })).toBeInTheDocument();
     expect(screen.getByLabelText('Personal access token')).toBeInTheDocument();
-    expect(within(screen.getByRole('navigation', { name: 'Settings sections' })).getByRole('button', { name: 'Replace token' })).toHaveAttribute('aria-current', 'page');
+    expect(within(screen.getByRole('navigation', { name: 'Settings sections' })).getByRole('treeitem', { name: 'Replace token' })).toHaveAttribute('aria-current', 'true');
   });
 
   it('should list General and Desktop alerts in the sidebar and mark the current one', () => {
     render(<SettingsPage onBack={closeSettings} />);
 
-    expect(screen.getByRole('button', { name: 'General' })).toHaveAttribute('aria-current', 'page');
-    expect(screen.getByRole('button', { name: 'Desktop alerts' })).not.toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('treeitem', { name: 'General' })).toHaveAttribute('aria-current', 'true');
+    expect(screen.getByRole('treeitem', { name: 'Desktop alerts' })).not.toHaveAttribute('aria-current');
     expect(screen.getByRole('button', { name: /^Theme: / })).toBeInTheDocument();
   });
 
@@ -87,19 +88,19 @@ describe('SettingsPage', () => {
     useViewStore.setState({ settingsSection: 'alerts-people' });
     render(<SettingsPage onBack={closeSettings} />);
 
-    expect(screen.getByRole('button', { name: 'Desktop alerts' })).toHaveAttribute('aria-expanded', 'true');
-    expect(alertPage('People')).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('treeitem', { name: 'Desktop alerts' })).toHaveAttribute('aria-expanded', 'true');
+    expect(pageIn('Desktop alerts', 'People')).toHaveAttribute('aria-current', 'true');
   });
 
   it('should show only the chosen Desktop alerts page', async () => {
     const user = userEvent.setup();
     render(<SettingsPage onBack={closeSettings} />);
 
-    const desktopAlerts = screen.getByRole('button', { name: 'Desktop alerts' });
+    const desktopAlerts = screen.getByRole('treeitem', { name: 'Desktop alerts' });
     expect(desktopAlerts).toHaveAttribute('aria-expanded', 'false');
     await user.click(desktopAlerts);
     expect(desktopAlerts).toHaveAttribute('aria-expanded', 'true');
-    await user.click(alertPage('Priority'));
+    await user.click(pageIn('Desktop alerts', 'Priority'));
 
     expect(useViewStore.getState().settingsSection).toBe('alerts-priority');
     expect(await screen.findByRole('heading', { level: 2, name: 'Desktop alerts: Priority' })).toBeInTheDocument();
@@ -107,12 +108,25 @@ describe('SettingsPage', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: /^Theme: /, hidden: true })).not.toBeInTheDocument());
   });
 
+  it('should mark only the opened page when both groups list one with its name', async () => {
+    const user = userEvent.setup();
+    render(<SettingsPage onBack={closeSettings} />);
+    await user.click(screen.getByRole('treeitem', { name: 'Sidebar' }));
+    await user.click(screen.getByRole('treeitem', { name: 'Desktop alerts' }));
+
+    await user.click(pageIn('Sidebar', 'Priority'));
+
+    expect(await screen.findByRole('heading', { level: 2, name: 'Sidebar: Priority' })).toBeInTheDocument();
+    expect(pageIn('Sidebar', 'Priority')).toHaveAttribute('aria-current', 'true');
+    expect(pageIn('Desktop alerts', 'Priority')).not.toHaveAttribute('aria-current');
+  });
+
   it('should open the Auto-done page from the sidebar', async () => {
     const user = userEvent.setup();
     installTauriMocks({ get_auto_done_rules: () => [], get_auto_done_choices: () => ({ labels: [], repositories: [], authors: [] }) });
     render(<SettingsPage onBack={closeSettings} />);
 
-    await user.click(within(screen.getByRole('navigation', { name: 'Settings sections' })).getByRole('button', { name: 'Auto-done' }));
+    await user.click(within(screen.getByRole('navigation', { name: 'Settings sections' })).getByRole('treeitem', { name: 'Auto-done' }));
 
     expect(await screen.findByRole('heading', { level: 2, name: 'Auto-done' })).toBeInTheDocument();
     expect(screen.getByText(/Choose which issues and pull requests to mark as done/)).toBeInTheDocument();
@@ -123,7 +137,7 @@ describe('SettingsPage', () => {
     installTauriMocks({ get_read_project_changes: () => ({ enabled: false, turnedOffByApp: false, scopeStatus: 'unknown' }) });
     render(<SettingsPage onBack={closeSettings} />);
 
-    await user.click(within(screen.getByRole('navigation', { name: 'Settings sections' })).getByRole('button', { name: 'Permissions' }));
+    await user.click(within(screen.getByRole('navigation', { name: 'Settings sections' })).getByRole('treeitem', { name: 'Permissions' }));
 
     expect(await screen.findByRole('heading', { level: 2, name: 'Permissions' })).toBeInTheDocument();
     expect(await screen.findByRole('button', { name: 'Read project changes' })).toBeInTheDocument();

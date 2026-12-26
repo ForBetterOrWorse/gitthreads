@@ -1,6 +1,9 @@
-import { Stack, Text, ToggleSwitch } from '@primer/react';
+import { Stack } from '@primer/react';
 import { usePreferencesStore, type ColorModePreference } from '../../store/preferences-store';
 import { ChoiceMenu } from '../choice-menu';
+import { SettingBox } from './setting-box';
+import { SettingRow } from './setting-row';
+import { SettingSwitchRow } from './setting-switch-row';
 
 const COLOR_MODE_OPTIONS: { value: ColorModePreference; label: string }[] = [
   { value: 'auto', label: 'System' },
@@ -14,19 +17,13 @@ export function GeneralSettings() {
   const singleKeyShortcuts = usePreferencesStore((state) => state.singleKeyShortcuts);
 
   return (
-    <Stack gap="spacious">
-      <Stack direction="horizontal" align="center" justify="space-between" gap="spacious">
-        <Text size="medium" weight="semibold">
-          Theme
-        </Text>
-        <ChoiceMenu label="Theme" value={colorMode} options={COLOR_MODE_OPTIONS} onChange={(value) => usePreferencesStore.getState().setColorMode(value)} />
-      </Stack>
-      <Stack direction="horizontal" align="center" justify="space-between" gap="spacious">
-        <Text id="keyboard-shortcuts-label" size="medium" weight="semibold">
-          Keyboard shortcuts
-        </Text>
-        <ToggleSwitch aria-labelledby="keyboard-shortcuts-label" size="small" checked={singleKeyShortcuts} onChange={(checked) => usePreferencesStore.getState().setSingleKeyShortcuts(checked)} />
-      </Stack>
+    <Stack gap="normal">
+      <SettingBox>
+        <SettingRow label="Theme" strong control={<ChoiceMenu label="Theme" value={colorMode} options={COLOR_MODE_OPTIONS} onChange={(value) => usePreferencesStore.getState().setColorMode(value)} />} />
+      </SettingBox>
+      <SettingBox>
+        <SettingSwitchRow label="Keyboard shortcuts" strong checked={singleKeyShortcuts} onChange={(checked) => usePreferencesStore.getState().setSingleKeyShortcuts(checked)} />
+      </SettingBox>
     </Stack>
   );
 }

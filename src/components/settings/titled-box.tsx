@@ -1,5 +1,6 @@
-import { Heading, Stack } from '@primer/react';
+import { Stack } from '@primer/react';
 import type { ReactNode } from 'react';
+import { Title } from '../title';
 import styles from './titled-box.module.css';
 
 type TitledBoxProps = {
@@ -17,9 +18,9 @@ export function TitledBox({ title, titleId, action, children }: TitledBoxProps) 
     <div className={styles.box}>
       <div className={styles.header}>
         <Stack direction="horizontal" align="center" justify="space-between" gap="normal" padding="condensed" wrap="wrap">
-          <Heading as="h3" variant="small" id={titleId} className={styles.title}>
+          <Title level="box" as="h3" id={titleId}>
             {title}
-          </Heading>
+          </Title>
           {action}
         </Stack>
       </div>

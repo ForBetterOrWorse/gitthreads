@@ -1,5 +1,5 @@
 import { CopyIcon, KebabHorizontalIcon, PencilIcon, PlusIcon, TrashIcon } from '@primer/octicons-react';
-import { ActionList, ActionMenu, Button, Dialog, Heading, IconButton, Stack, Text, ToggleSwitch } from '@primer/react';
+import { ActionList, ActionMenu, Button, Dialog, IconButton, Stack, Text, ToggleSwitch } from '@primer/react';
 import { InlineMessage } from '@primer/react/experimental';
 import { useEffect, useId, useRef, useState, type RefObject } from 'react';
 import { focusAfterLastInput } from '../../hooks/focus-pane';
@@ -10,13 +10,20 @@ import type { AutoDoneFilterSave } from '../../ipc/bindings/AutoDoneFilterSave';
 import { deleteAutoDoneRule, getAutoDoneChoices, getAutoDoneRules, saveAutoDoneRule, setAutoDoneRuleEnabled } from '../../ipc/commands';
 import { AUTO_DONE_RULE_DELETE_FAILED, AUTO_DONE_RULE_SAVE_FAILED } from '../feedback/github-errors';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
+import { Title } from '../title';
 import { draftFromConditions, newDraft, type DraftRow } from './auto-done-draft';
 import { AutoDoneForm } from './auto-done-form';
 import { describeAutoDoneRule, sentenceText, type SentencePart } from './auto-done-sentence';
 import styles from './auto-done-settings.module.css';
 import { ChosenValue } from './chosen-value';
+import { SectionIntro } from './section-intro';
 import { SettingSaveError } from './setting-save-error';
 import { TitledBox } from './titled-box';
+
+const INTRO = [
+  'Choose which issues and pull requests to mark as done automatically.',
+  "When an issue or pull request meets a rule's conditions, it's marked as done on GitHub and hidden in GitThreads. A rule takes effect only for activity that happens after you turn it on.",
+];
 
 /** The description runs on into "unless it has a mention of you that's still in Mentioned you.", because that holds for every suggestion. */
 type Suggestion = { name: string; description: string; conditions: AutoDoneFilterConditions };
@@ -324,14 +331,7 @@ export function AutoDoneSettings({ headingRef }: AutoDoneSettingsProps) {
 
   return (
     <Stack gap="spacious">
-      <Stack gap="condensed">
-        <Text as="p" size="medium" className={styles.intro}>
-          Choose which issues and pull requests to mark as done automatically.
-        </Text>
-        <Text as="p" size="medium" className={styles.intro}>
-          When an issue or pull request meets a rule's conditions, it's marked as done on GitHub and hidden in GitThreads. A rule takes effect only for activity that happens after you turn it on.
-        </Text>
-      </Stack>
+      <SectionIntro paragraphs={INTRO} />
       {choices ? (
         <TitledBox
           title="Rules"
@@ -367,9 +367,9 @@ export function AutoDoneSettings({ headingRef }: AutoDoneSettingsProps) {
               </Text>
               {suggesting ? (
                 <Stack gap="cozy" padding="normal" className={styles.suggestions}>
-                  <Heading as="h4" variant="small" id={suggestionsTitleId} className={styles.suggestionsTitle}>
+                  <Title level="box" as="h4" id={suggestionsTitleId}>
                     Suggested rules
-                  </Heading>
+                  </Title>
                   <ul aria-labelledby={suggestionsTitleId} className={styles.suggestionList}>
                     {SUGGESTIONS.map((suggestion) => (
                       <SuggestionRow key={suggestion.name} name={suggestion.name} description={suggestion.description} addFailed={suggestionFailed === suggestion.name} onAdd={() => void addSuggestion(suggestion)} />

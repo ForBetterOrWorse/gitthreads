@@ -73,6 +73,8 @@
 }
 
 .paragraph {
+  /* As wide as the box around it. Settings caps other paragraphs. */
+  max-inline-size: none;
   margin: 0;
 }
 

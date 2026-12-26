@@ -1,4 +1,4 @@
-import { Button, Heading, Stack } from '@primer/react';
+import { Button, Stack } from '@primer/react';
 import { InlineMessage } from '@primer/react/experimental';
 import { platform } from '@tauri-apps/plugin-os';
 import { useState } from 'react';
@@ -12,6 +12,7 @@ import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
 import { ExternalLinkButton } from '../external-button';
 import { FAILED_DESCRIPTION_MACOS, FAILED_DESCRIPTION_OTHER, FAILED_TITLE, OFFLINE_DOWNLOAD, PASSWORD_DESCRIPTION } from '../app-update/update-messages';
 import { WelcomeScreen } from '../sign-in/welcome-screen';
+import { Title } from '../title';
 import styles from './out-of-date-screen.module.css';
 
 type Problem = { kind: 'offline' | 'noNewerVersion' | 'downloadFailed' | 'installFailed' };
@@ -63,9 +64,9 @@ export function OutOfDateScreen() {
 
   return (
     <WelcomeScreen tokenInvalid={false} showAppSkeleton>
-      <Heading as="h1" variant="medium" className={styles.heading}>
+      <Title level="page" as="h1" className={styles.heading}>
         This version of GitThreads is out of date.
-      </Heading>
+      </Title>
       <Stack gap="normal" align="center" className={styles.panel}>
         <BannerSlot className={styles.banner}>{problem ? <InlineMessage variant={problem.kind === 'offline' || problem.kind === 'noNewerVersion' ? 'warning' : 'critical'}>{problemText(problem)}</InlineMessage> : null}</BannerSlot>
         {ready ? (

@@ -20,7 +20,7 @@ export function isNotificationEvent(event: { id: string }): boolean {
 
 /**
  * A thread is unread while any part of it is: the thread itself or one of its attention items. Every list shares this one read
- * state, as an email is read or unread in every folder it is filed in. Mirrors the rule of `threads::unread_item_count` in Rust.
+ * state. Mirrors the rule of `threads::unread_item_count` in Rust.
  */
 export function isThreadUnread(thread: Thread): boolean {
   return thread.unread || thread.attention.some(countsTowardUnread);

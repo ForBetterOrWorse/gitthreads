@@ -1,10 +1,11 @@
-import { Button, Heading, Stack, Text } from '@primer/react';
+import { Button, Stack, Text } from '@primer/react';
 import { useRef, useState } from 'react';
 import { LICENSE_URL, NEW_ISSUE_URL, RELEASES_URL } from '../../release-page';
 import { useAppUpdateStore } from '../../store/app-update-store';
 import changelog from '../../../CHANGELOG.md?raw';
 import { DiagnosticLogDialog } from '../dialogs/diagnostic-log-dialog';
 import { ExternalLinkButton } from '../external-button';
+import { Title } from '../title';
 import styles from './about-settings.module.css';
 import { parseReleaseNotes } from './release-notes';
 
@@ -16,9 +17,9 @@ export function AboutHeading() {
   const currentVersion = useAppUpdateStore((state) => state.appUpdate?.currentVersion);
   return (
     <Stack gap="none">
-      <Heading as="h2" variant="medium">
+      <Title level="page" as="h2">
         About GitThreads
-      </Heading>
+      </Title>
       {currentVersion ? (
         <Text size="medium" className={styles.muted}>
           Version {currentVersion}
@@ -41,7 +42,7 @@ export function AboutSettings() {
   const notes = parseReleaseNotes(changelog, currentVersion);
 
   return (
-    <Stack gap="spacious" className={styles.page}>
+    <Stack gap="spacious">
       <Stack gap="spacious">
         <Stack gap="condensed">
           <Text size="medium">An unofficial desktop inbox for GitHub notifications.</Text>
@@ -59,9 +60,9 @@ export function AboutSettings() {
       <hr className={styles.divider} />
       <Stack gap="spacious">
         <Stack gap="none">
-          <Heading as="h3" variant="small">
+          <Title level="section" as="h3">
             What's new in {currentVersion}
-          </Heading>
+          </Title>
           {notes ? (
             <Text size="small" className={styles.muted}>
               Released {formatDate(notes.date)}
@@ -71,9 +72,9 @@ export function AboutSettings() {
         {notes
           ? notes.groups.map((group) => (
               <Stack key={group.title} gap="condensed">
-                <Heading as="h4" variant="small" className={styles.groupTitle}>
+                <Title level="box" as="h4">
                   {group.title}
-                </Heading>
+                </Title>
                 <ul className={styles.items}>
                   {group.items.map((item) => (
                     <li key={item}>{item}</li>

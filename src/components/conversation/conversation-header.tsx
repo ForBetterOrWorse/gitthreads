@@ -1,9 +1,10 @@
-import { ActionBar, Heading, Stack, StateLabel } from '@primer/react';
+import { ActionBar, Stack, StateLabel } from '@primer/react';
 import type { Conversation } from '../../ipc/bindings/Conversation';
 import type { Thread } from '../../ipc/bindings/Thread';
 import type { ThreadAttention } from '../../ipc/bindings/ThreadAttention';
 import { runTriageAction } from '../../inbox/run-triage-action';
 import { ThreadActionButtons } from '../thread-list/row-actions';
+import { Title } from '../title';
 import { CiRunTitle } from './ci-run-view';
 import styles from './conversation-header.module.css';
 
@@ -59,7 +60,7 @@ export function ConversationHeader({ thread, attention = null, conversation, una
   return (
     <Stack as="header" justify="center" gap="condensed" padding="normal" className={styles.header}>
       <Stack direction="horizontal" align="center" gap="condensed">
-        <Heading as="h2" variant="small" id={titleId} className={styles.title} title={thread.title}>
+        <Title level="section" as="h2" id={titleId} className={styles.title} title={thread.title}>
           {conversation?.ciRun ? <CiRunTitle title={thread.title} branch={conversation.ciRun.branch} /> : thread.title}
           {number === null ? null : (
             <>
@@ -67,7 +68,7 @@ export function ConversationHeader({ thread, attention = null, conversation, una
               <span className={styles.number}>{`#${number}`}</span>
             </>
           )}
-        </Heading>
+        </Title>
       </Stack>
       <Stack direction="horizontal" wrap="wrap" align="center" gap="condensed">
         <div className={styles.meta}>
