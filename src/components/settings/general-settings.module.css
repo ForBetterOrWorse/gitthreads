@@ -1,5 +1,0 @@
-.row + .row {
-  margin-block-start: var(--stack-gap-normal);
-  padding-block-start: var(--stack-gap-normal);
-  border-block-start: var(--borderWidth-thin) solid var(--borderColor-muted);
-}
