@@ -9,7 +9,7 @@ use crate::db::{account, attention_events, log_failure, thread_search, threads};
 use crate::diagnostics::event::DbOp;
 use crate::dto::{
     ActionOutcome, AttentionCategory, Inbox, RateLimitHold, SearchLevel, SendQueuedResult,
-    SyncStatus, ThreadSearch,
+    SyncStatus, Thread, ThreadSearch,
 };
 use crate::error::AppError;
 use crate::state::{AppState, ClosableDb, lock_db};
@@ -71,6 +71,13 @@ pub async fn search_threads(
         github: query.github()?,
         suggestions: found.suggestions,
     })
+}
+
+/// Every Done row, for the Done list. The inbox snapshot leaves out the ones with no bookmark or
+/// reminder, because the app reads it again on every change. Sends no request.
+#[tauri::command]
+pub async fn list_done_threads(app: AppHandle) -> Result<Vec<Thread>, AppError> {
+    in_account(&app.state::<AppState>().db, DbOp::Read, threads::list_done)
 }
 
 #[tauri::command]

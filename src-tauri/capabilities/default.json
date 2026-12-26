@@ -29,6 +29,7 @@
     "allow-refresh-github-status",
     "allow-get-inbox",
     "allow-search-threads",
+    "allow-list-done-threads",
     "allow-refresh-inbox",
     "allow-check-now",
     "allow-mark-read",

@@ -935,6 +935,22 @@ pub(crate) fn search_rows(conn: &Connection, ids: &[String]) -> rusqlite::Result
     list_threads(conn, Some(ids), Listing::Search)
 }
 
+/// Every row that is Done, whether or not another list shows it, newest activity first. A queued Done
+/// counts as Done.
+pub fn list_done(conn: &Connection) -> rusqlite::Result<Vec<Thread>> {
+    // A Done row always holds a Done notification, but a row that holds one can still be in the inbox.
+    let ids = conn
+        .prepare(&format!(
+            "SELECT t.id FROM thread t LEFT JOIN action_queue q ON q.thread_id = t.id WHERE {done}",
+            done = done_sql(),
+        ))?
+        .query_map([], |row| row.get(0))?
+        .collect::<rusqlite::Result<Vec<String>>>()?;
+    let mut rows = search_rows(conn, &ids)?;
+    rows.retain(|row| row.is_done);
+    Ok(rows)
+}
+
 /// The query for the ids of every stored thread in the rows to list. With `filtered`, those are the
 /// rows of the thread ids in the JSON array `?1`. Without, every row that holds a thread that is
 /// bookmarked, has a reminder, or is not Done.

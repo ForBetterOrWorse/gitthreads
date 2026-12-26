@@ -105,7 +105,7 @@ pub(crate) struct Member {
 pub(crate) enum Listing {
     /// The rows the inbox and its lists show.
     Lists,
-    /// Those, and as Done rows the ones that no list shows, for search to find.
+    /// Those, and as Done rows the ones that they leave out, for search and the Done list.
     Search,
 }
 
@@ -368,8 +368,9 @@ mod tests {
     use crate::db::attention_events::{self, NewAttentionEvent};
     use crate::db::test_support::temp_db;
     use crate::db::threads::{
-        alert_rows, list_for_ui, list_for_ui_ids, live_row_ids, mark_done_local, mark_read_local,
-        mark_unread_targets, set_bookmarked, set_local_unread, set_reminder, unread_item_count,
+        alert_rows, list_done, list_for_ui, list_for_ui_ids, live_row_ids, mark_done_local,
+        mark_read_local, mark_unread_targets, set_bookmarked, set_local_unread, set_reminder,
+        unread_item_count,
     };
     use crate::db::update_events::{self, NewUpdateEvent};
     use crate::dto::{AttentionCategory, ThreadCheckStatus, ThreadReminder};
@@ -452,6 +453,43 @@ mod tests {
         activity: &'static str,
         failed: &'static [&'static str],
         new_since: Option<&'static str>,
+    }
+
+    #[test]
+    fn should_list_every_done_row_newest_first() {
+        let (_dir, conn) = temp_db();
+        // Its later quiet run doesn't bring it back, and is part of the row.
+        own(&conn, "02:00");
+        done(&conn, "own");
+        run(&conn, "quiet", "Build", "success", "09:00");
+        for (id, number, time) in [
+            ("bookmarked", 11, "01:00"),
+            ("queued", 12, "05:00"),
+            ("in-inbox", 13, "06:00"),
+            ("failed-again", 14, "07:00"),
+        ] {
+            run(&conn, id, "Build", "failure", time);
+            set(&conn, id, &format!("ci_pr_number = {number}"));
+        }
+        done(&conn, "bookmarked");
+        bookmark(&conn, "bookmarked");
+        queue_done(&conn, "queued");
+        // A pull request with one Done notification and one still in the inbox.
+        run(&conn, "failed-before", "Build", "failure", "04:00");
+        set(&conn, "failed-before", "ci_pr_number = 14");
+        done(&conn, "failed-before");
+
+        let rows = list_done(&conn).unwrap();
+
+        let listed: Vec<(&str, bool)> = rows
+            .iter()
+            .map(|row| (row.id.as_str(), row.is_done))
+            .collect();
+        assert_eq!(
+            listed,
+            [("queued", true), ("own", true), ("bookmarked", true)]
+        );
+        assert_eq!(rows[1].notification_ids, ["own", "quiet"]);
     }
 
     #[test]

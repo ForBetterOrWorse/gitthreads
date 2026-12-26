@@ -19,6 +19,7 @@ const APP_COMMANDS: &[&str] = &[
     "refresh_github_status",
     "get_inbox",
     "search_threads",
+    "list_done_threads",
     "refresh_inbox",
     "check_now",
     "mark_read",
