@@ -1,11 +1,10 @@
-import { Stack, Text } from '@primer/react';
 import { useCallback } from 'react';
 import { ruleId } from '../../inbox/rule-id';
 import type { AlertScope } from '../../ipc/bindings/AlertScope';
 import { isSidebarRowOn, usePreferencesStore } from '../../store/preferences-store';
 import type { SidebarPage } from '../../store/view-store';
-import styles from './sidebar-settings.module.css';
 import { InboxGroupSettings, type GroupWording, type SwitchWrite } from './inbox-group-settings';
+import { SectionIntro } from './section-intro';
 
 const WORDING: GroupWording = {
   doneCaption: 'The Done list shows threads that are marked as done.',
@@ -17,17 +16,19 @@ const WORDING: GroupWording = {
   },
 };
 
-export function SidebarIntro() {
-  return (
-    <Stack gap="condensed">
-      <Text as="p" size="medium" className={styles.intro}>
-        Choose what shows in the sidebar.
-      </Text>
-      <Text as="p" size="medium" className={styles.intro}>
-        Notifications still arrive in Inbox, count as unread, and follow your Desktop alerts settings.
-      </Text>
-    </Stack>
-  );
+const NOTIFICATIONS_KEPT = 'These settings only control visibility. Notifications still arrive in Inbox and can still send desktop alerts.';
+
+const INTROS: Record<SidebarPage, string[]> = {
+  bookmarked: ['Choose whether Bookmarked shows in the sidebar.', 'This setting only controls visibility. Your bookmarks are kept even when the setting is off.'],
+  done: ['Choose whether Done shows in the sidebar.', 'This setting only controls visibility. Your done threads are kept even when the setting is off.'],
+  priority: ['Choose which priority lists show in the sidebar.', NOTIFICATIONS_KEPT],
+  viewer: ['Choose which of your repositories show in the sidebar.', NOTIFICATIONS_KEPT],
+  organizations: ['Choose which organizations and repositories show in the sidebar.', NOTIFICATIONS_KEPT],
+  people: ['Choose which people and repositories show in the sidebar.', NOTIFICATIONS_KEPT],
+};
+
+export function SidebarIntro({ page }: { page: SidebarPage }) {
+  return <SectionIntro paragraphs={INTROS[page]} />;
 }
 
 export function SidebarSettings({ page }: { page: SidebarPage }) {

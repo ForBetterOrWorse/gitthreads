@@ -1,9 +1,3 @@
-.intro {
-  /* As wide as the rules box under it. */
-  max-inline-size: none;
-  margin: 0;
-}
-
 .rules {
   margin: 0;
   padding: 0;

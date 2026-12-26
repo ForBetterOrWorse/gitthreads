@@ -1,4 +1,3 @@
-import { Text } from '@primer/react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ruleId } from '../../inbox/rule-id';
 import type { AlertRule } from '../../ipc/bindings/AlertRule';
@@ -6,8 +5,8 @@ import type { AlertScope } from '../../ipc/bindings/AlertScope';
 import type { AttentionCategory } from '../../ipc/bindings/AttentionCategory';
 import { getAlertRules, setAlertRules } from '../../ipc/commands';
 import type { AlertPage } from '../../store/view-store';
-import styles from './alert-settings.module.css';
 import { InboxGroupSettings, type GroupWording, type SwitchWrite } from './inbox-group-settings';
+import { SectionIntro } from './section-intro';
 
 const WORDING: GroupWording = {
   attentionCaption: 'Turning this off stops alerts for every group below.',
@@ -20,11 +19,7 @@ const WORDING: GroupWording = {
 };
 
 export function AlertIntro() {
-  return (
-    <Text as="p" size="medium" className={styles.intro}>
-      Choose which notifications send a desktop alert.
-    </Text>
-  );
+  return <SectionIntro paragraphs={['Choose which notifications send a desktop alert.']} />;
 }
 
 export function AlertSettings({ page }: { page: AlertPage }) {

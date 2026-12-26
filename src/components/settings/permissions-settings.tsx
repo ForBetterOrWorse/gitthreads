@@ -14,6 +14,7 @@ import type { PageLink } from '../page-link';
 import { DeviceCodeView } from '../sign-in/device-code-view';
 import { failureText } from '../sign-in/device-failure-text';
 import { neededScopes } from '../sign-in/needed-scopes';
+import { SectionIntro } from './section-intro';
 import styles from './permissions-settings.module.css';
 
 // Scopes are edited on the token settings page, so every "Go to GitHub" link for a token opens it.
@@ -84,11 +85,7 @@ function turnOnFailure(reason: unknown): Message {
 }
 
 export function PermissionsIntro() {
-  return (
-    <Text as="p" size="medium" className={styles.intro}>
-      Optional features that need extra GitHub permissions.
-    </Text>
-  );
+  return <SectionIntro paragraphs={['Optional features that need extra GitHub permissions.']} />;
 }
 
 export function PermissionsSettings() {

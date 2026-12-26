@@ -176,7 +176,15 @@ export function SettingsPage({ showTokenForOAuth = false, onBack }: SettingsPage
                       )}
                     </div>
                     {/* Auto-done draws its own intro, so its whole content sits here, at the intro's distance from the title. */}
-                    {rulePage?.kind === 'sidebar' ? <SidebarIntro /> : rulePage?.kind === 'alerts' ? <AlertIntro /> : id === 'auto-done' ? <AutoDoneSettings headingRef={autoDoneHeadingRef} /> : id === 'permissions' ? <PermissionsIntro /> : null}
+                    {rulePage?.kind === 'sidebar' ? (
+                      <SidebarIntro page={rulePage.page} />
+                    ) : rulePage?.kind === 'alerts' ? (
+                      <AlertIntro />
+                    ) : id === 'auto-done' ? (
+                      <AutoDoneSettings headingRef={autoDoneHeadingRef} />
+                    ) : id === 'permissions' ? (
+                      <PermissionsIntro />
+                    ) : null}
                   </Stack>
                   {rulePage?.kind === 'alerts' ? (
                     <AlertSettings page={rulePage.page} />
