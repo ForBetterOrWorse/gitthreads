@@ -79,7 +79,9 @@ export function SignInScreen() {
       </Stack>
       <Stack direction="horizontal" justify="center" paddingInline="normal" paddingBlock="spacious" gap="none">
         <Stack gap="spacious" className={styles.column}>
-          <Heading as="h2">Set up a personal access token</Heading>
+          <Heading as="h2" variant="medium">
+            Set up a personal access token
+          </Heading>
           <TokenPanel onSubmit={handleSubmit} error={error} busy={busy} offerSignOut unavailableReason={unavailableReason} keepProjectScope={keepProjectScope} />
         </Stack>
       </Stack>

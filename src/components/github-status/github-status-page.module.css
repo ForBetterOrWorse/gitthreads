@@ -112,7 +112,7 @@
   margin: 0;
   overflow-wrap: anywhere;
   white-space: pre-line;
-  font: var(--text-body-shorthand-large);
+  font: var(--text-body-shorthand-medium);
 }
 
 .updateStage {
@@ -121,7 +121,7 @@
 
 .updateTimestamp {
   color: var(--fgColor-muted);
-  font: var(--text-body-shorthand-medium);
+  font: var(--text-body-shorthand-small);
 }
 
 .service {
