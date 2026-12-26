@@ -56,6 +56,11 @@ export function isPaletteChord(event: KeyboardEvent): boolean {
   return isPrimaryChord(event, false) && event.key.toLowerCase() === 'k';
 }
 
+/** Cmd+Backspace on macOS, Ctrl+Backspace elsewhere, which clears the command palette's field. */
+export function isClearChord(event: KeyboardEvent): boolean {
+  return isPrimaryChord(event, false) && event.key === 'Backspace';
+}
+
 /**
  * Whether a chord with Cmd on macOS, or Ctrl elsewhere, is one of the app's. A modifier cannot be typed as text, so the chords also work from the search field.
  * Only dialogs and menus, which handle their own keys, keep them.

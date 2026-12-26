@@ -1,13 +1,53 @@
-/* The one scroller in the dialog. In a narrow window the dialog fills the screen, so only its header takes room. */
+/* The one scroller in the dialog. The rest of the height goes to the header and a margin outside the dialog, which closes it on a click. */
 .scroller {
   overflow-y: auto;
-  max-block-size: calc(100dvh - 4rem);
+  max-block-size: min(28rem, calc(100dvh - 12rem));
 }
 
-@media (min-width: 768px) {
-  .scroller {
-    max-block-size: min(28rem, calc(100dvh - 12rem));
-  }
+/* An input otherwise keeps its default width beside a long level, and pushes the Clear button out. */
+.field input {
+  min-inline-size: 0;
+}
+
+.lead {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--base-size-8);
+}
+
+.level {
+  display: flex;
+  gap: var(--base-size-4);
+}
+
+/* Narrow enough that both names leave room to type. */
+.name {
+  overflow: hidden;
+  max-inline-size: min(10rem, 18vw);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Starts where the field's text does, past the gap Primer leaves after a leading visual. */
+.completion {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-start: calc(100% + var(--base-size-8));
+  inline-size: max-content;
+  white-space: pre;
+  pointer-events: none;
+  transform: translateY(-50%);
+}
+
+.completion[data-clipped='true'],
+.typed {
+  visibility: hidden;
+}
+
+.external {
+  margin-inline-start: var(--base-size-8);
+  color: var(--fgColor-muted);
 }
 
 .note {
