@@ -8,14 +8,19 @@
   min-inline-size: 0;
   opacity: 1;
   visibility: visible;
-  transition:
-    opacity 150ms ease-out,
-    visibility 150ms;
+  transition: opacity 150ms ease-out;
 }
 
+/*
+ * Only a panel fading out delays its visibility. One fading in is visible from its first frame, because an element
+ * that is still hidden can't take the focus the app moves there.
+ */
 .panel[data-active='false'] {
   opacity: 0;
   visibility: hidden;
+  transition:
+    opacity 150ms ease-out,
+    visibility 150ms;
 }
 
 @starting-style {
