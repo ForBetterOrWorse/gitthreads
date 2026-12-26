@@ -26,6 +26,7 @@ function navigationShortcuts(): Shortcut[] {
     { keys: ['Mod+Shift+S'], action: 'Collapse or expand the sidebar' },
     { keys: ['g n'], action: 'Go to Inbox' },
     { keys: ['g b'], action: 'Go to GitHub news' },
+    { keys: ['Mod+,'], action: 'Go to Settings' },
     { keys: [backShortcut()], action: 'Go back from Settings, GitHub status, or sign-in' },
     { keys: ['Escape'], action: "Close the thread or post you're reading" },
     { keys: ['/'], action: 'Go to search' },

@@ -257,7 +257,7 @@ describe('AppShell sidebar collapse', () => {
   });
 
   function AppShellWithShortcuts() {
-    useKeyboardShortcuts({ onShowShortcuts: () => undefined });
+    useKeyboardShortcuts({ onShowShortcuts: () => undefined, onOpenSettings: () => undefined });
     return <AppShell />;
   }
 
@@ -283,7 +283,7 @@ describe('AppShell sidebar collapse', () => {
   it('should order the collapsed footer as new notifications, Refresh, GitHub status, and account', async () => {
     const user = userEvent.setup();
     function CollapsibleShell() {
-      useKeyboardShortcuts({ onShowShortcuts: () => undefined });
+      useKeyboardShortcuts({ onShowShortcuts: () => undefined, onOpenSettings: () => undefined });
       return <AppShell navFooter={<button type="button">octocat</button>} />;
     }
     // Left over from earlier tests, it would satisfy the wait before this inbox load, which clears held items.

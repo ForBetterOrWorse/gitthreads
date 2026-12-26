@@ -11,7 +11,7 @@ import { ThreadList } from '../thread-list/thread-list';
 import { ReminderDialog } from './reminder-dialog';
 
 function Harness() {
-  useKeyboardShortcuts({ onShowShortcuts: () => {} });
+  useKeyboardShortcuts({ onOpenSettings: () => undefined, onShowShortcuts: () => {} });
   return (
     <>
       <ThreadList />

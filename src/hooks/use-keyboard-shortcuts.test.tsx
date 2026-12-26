@@ -75,6 +75,7 @@ afterAll(() => {
 });
 
 const onShowShortcuts = vi.fn();
+const onOpenSettings = vi.fn();
 const applyAction = vi.fn((_kind: TriageKind, _ids: string[], _options?: TriageOptions) => Promise.resolve());
 
 /** The kind and ids of each `applyAction` call. */
@@ -83,7 +84,7 @@ function actions() {
 }
 
 function Harness() {
-  useKeyboardShortcuts({ onShowShortcuts });
+  useKeyboardShortcuts({ onOpenSettings, onShowShortcuts });
   return (
     <>
       <KeySequenceHint />
@@ -102,6 +103,7 @@ function focusRow(title: string) {
 describe('useKeyboardShortcuts', () => {
   beforeEach(() => {
     onShowShortcuts.mockClear();
+    onOpenSettings.mockClear();
     applyAction.mockClear();
     useInboxStore.setState({
       threads: [thread({ id: 'a', title: 'Alpha' }), thread({ id: 'b', title: 'Beta', unread: false, bookmarked: true, updatedAt: '2026-05-01T12:00:00Z' })],
@@ -304,6 +306,35 @@ describe('useKeyboardShortcuts', () => {
     });
   });
 
+  describe('the Settings chord', () => {
+    it.each([
+      { from: 'the inbox', screen: 'inbox' as const, singleKeyShortcuts: true, opens: 1 },
+      { from: 'the news', screen: 'news' as const, singleKeyShortcuts: true, opens: 1 },
+      { from: 'the inbox with shortcuts off', screen: 'inbox' as const, singleKeyShortcuts: false, opens: 0 },
+    ])('should open Settings from $from: $opens', ({ screen: current, singleKeyShortcuts, opens }) => {
+      usePreferencesStore.setState({ singleKeyShortcuts });
+      useViewStore.setState({ screen: current });
+      render(<Harness />);
+
+      fireEvent.keyDown(document.body, { key: ',', ctrlKey: true });
+
+      expect(onOpenSettings).toHaveBeenCalledTimes(opens);
+    });
+
+    it('should not open Settings over a dialog with focus on the body', () => {
+      render(
+        <>
+          <Harness />
+          <div role="dialog" aria-label="Other" />
+        </>
+      );
+
+      fireEvent.keyDown(document.body, { key: ',', ctrlKey: true });
+
+      expect(onOpenSettings).not.toHaveBeenCalled();
+    });
+  });
+
   describe('screen navigation', () => {
     it.each([
       ['gn', 'news', 'inbox'],
@@ -410,7 +441,7 @@ describe('useKeyboardShortcuts', () => {
     const markDone = vi.fn();
 
     function NewsHarness() {
-      useKeyboardShortcuts({ onShowShortcuts });
+      useKeyboardShortcuts({ onOpenSettings, onShowShortcuts });
       return (
         <>
           <nav data-pane="navigation">
@@ -898,7 +929,7 @@ describe('useKeyboardShortcuts', () => {
 
   describe('Escape in the content pane', () => {
     function PaneHarness({ children }: { children: ReactNode }) {
-      useKeyboardShortcuts({ onShowShortcuts });
+      useKeyboardShortcuts({ onOpenSettings, onShowShortcuts });
       return (
         <>
           <section id="thread-list" data-pane="list">

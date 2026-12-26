@@ -985,7 +985,7 @@ describe('ThreadList', () => {
     }
 
     function ListWithPane() {
-      useKeyboardShortcuts({ onShowShortcuts: vi.fn() });
+      useKeyboardShortcuts({ onOpenSettings: () => undefined, onShowShortcuts: vi.fn() });
       return (
         <>
           <section id="thread-list" data-pane="list" tabIndex={-1} aria-label="Thread list">

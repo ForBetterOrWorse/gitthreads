@@ -145,12 +145,12 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
                 Keyboard shortcuts
               </ShortcutMenuItem>
             ) : null}
-            <ActionList.Item onSelect={() => onShowSettings(triggerRef.current)}>
+            <ShortcutMenuItem onSelect={() => onShowSettings(triggerRef.current)} shortcut="Mod+," hintClassName={styles.trailing}>
               <ActionList.LeadingVisual>
                 <GearIcon />
               </ActionList.LeadingVisual>
               Settings
-            </ActionList.Item>
+            </ShortcutMenuItem>
             <ActionList.Divider className={styles.divider} />
             <ShortcutMenuItem onSelect={switchScreen} shortcut={inNews ? 'g n' : 'g b'} hintClassName={styles.trailing}>
               <ActionList.LeadingVisual>{inNews ? <InboxIcon /> : <MegaphoneIcon />}</ActionList.LeadingVisual>

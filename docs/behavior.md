@@ -462,6 +462,10 @@ One account is signed in at a time, and each account's data lives in its own fol
 
 Closing the window hides it, and the app keeps checking GitHub and sending alerts, except while the screen is locked. On Windows and Linux the account menu has a Quit item, because a Linux desktop may have no tray. Platform details are in `docs/platform-notes.md`.
 
+## Opening Settings
+
+`Cmd+,`, or `Ctrl+,` on Windows and Linux, opens Settings from the inbox and the news screen. It is the usual desktop key for an app's settings, and [GitHub's documented shortcuts](https://docs.github.com/en/get-started/accessibility/keyboard-shortcuts) don't use it (checked 2026-12-26). It follows the Keyboard shortcuts setting, and the account menu opens Settings either way.
+
 ## New versions
 
 GitThreads updates itself on every supported system, with no setting to turn it off. It looks for and downloads a new version in the background, and installs only a version signed with the GitThreads release key. It never restarts on its own: a ready version installs when the user asks for it in the account menu, or when the user quits, unless that install would ask for a password (`docs/adr/2026-12-02-app-updates.md`).

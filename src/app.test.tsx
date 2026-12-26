@@ -286,7 +286,7 @@ describe('App', () => {
     render(<App />);
 
     await user.click(await screen.findByRole('button', { name: 'octocat' }));
-    await user.click(screen.getByRole('menuitem', { name: 'Settings' }));
+    await user.click(screen.getByRole('menuitem', { name: /^Settings/ }));
     expect(await screen.findByRole('heading', { level: 1, name: 'Settings' })).toHaveFocus();
     const triggerFocused = vi.fn();
     screen.getByRole('button', { name: 'octocat', hidden: true }).addEventListener('focus', triggerFocused);

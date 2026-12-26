@@ -29,7 +29,7 @@ function post(overrides: Partial<NewsPost>): NewsPost {
 const POSTS = [post({ guid: 'a', title: 'Actions runner update', kind: 'Improvement', labels: ['Actions'] }), post({ guid: 'b', title: 'Copilot chat release', kind: 'Release', labels: ['Copilot'] })];
 
 function ListWithPane() {
-  useKeyboardShortcuts({ onShowShortcuts: vi.fn() });
+  useKeyboardShortcuts({ onOpenSettings: () => undefined, onShowShortcuts: vi.fn() });
   return (
     <>
       <section id="news-list" data-pane="list" tabIndex={-1} aria-label="News posts">
