@@ -84,7 +84,10 @@ describe('ReminderDialog', () => {
     await waitFor(() => expect(row).toHaveFocus());
 
     await user.keyboard('h');
-    await screen.findByRole('dialog', { name: 'Change reminder' });
+    const change = await screen.findByRole('dialog', { name: 'Change reminder' });
+    // A set reminder starts on its banner, so move to the choices.
+    await waitFor(() => expect(within(change).getByRole('region', { name: 'Current reminder' })).toHaveFocus());
+    act(() => within(change).getByRole('radio', { name: 'Later today' }).focus());
     const part = await openCustom(user);
     await user.tab();
     expect(part('month')).toHaveFocus();
@@ -103,9 +106,15 @@ describe('ReminderDialog', () => {
 
     await user.keyboard('h');
     const again = await screen.findByRole('dialog', { name: 'Change reminder' });
-    await waitFor(() => expect(within(again).getByRole('radio', { name: 'Later today' })).toHaveFocus());
-    await user.tab({ shift: true });
-    // The banner renders its button twice and CSS shows one, which jsdom doesn't apply.
+    const current = within(again).getByRole('region', { name: 'Current reminder' });
+    await waitFor(() => expect(current).toHaveFocus());
+    expect(current).toHaveAccessibleDescription(/^Set for /);
+    // Return on the banner must not remove anything.
+    await user.keyboard('{Enter}');
+    expect(removeReminder).not.toHaveBeenCalled();
+    // The banner renders its button twice and CSS shows one, which jsdom doesn't apply, so it takes two Tabs here.
+    await user.tab();
+    await user.tab();
     const [, shown] = within(again).getAllByRole('button', { name: 'Remove reminder' });
     expect(shown).toHaveFocus();
     await user.keyboard('{Enter}');

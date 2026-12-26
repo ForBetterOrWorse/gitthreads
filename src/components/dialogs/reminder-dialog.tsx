@@ -83,6 +83,8 @@ function ReminderForm({ thread }: { thread: Thread }) {
   const [value, setValue] = useState<CalendarDateTime | null>(() => defaultCustomTime(openedAt));
   const [problem, setProblem] = useState<CustomTimeProblem | null>(null);
   const firstChoiceRef = useRef<HTMLInputElement>(null);
+  const bannerRef = useRef<HTMLElement>(null);
+  const currentTimeId = useId();
   const fieldRef = useRef<DateTimeFieldHandle>(null);
   const formId = useId();
   const title = reminder ? 'Change reminder' : 'Set reminder';
@@ -132,12 +134,22 @@ function ReminderForm({ thread }: { thread: Thread }) {
   ];
 
   return (
-    <Dialog title={title} subtitle={subtitle} width="large" position={{ narrow: 'fullscreen', regular: 'center' }} initialFocusRef={firstChoiceRef} onClose={close} footerButtons={footerButtons}>
+    <Dialog title={title} subtitle={subtitle} width="large" position={{ narrow: 'fullscreen', regular: 'center' }} initialFocusRef={reminder ? bannerRef : firstChoiceRef} onClose={close} footerButtons={footerButtons}>
       <form id={formId} onSubmit={handleSubmit}>
         <Stack gap="normal">
           {reminder ? (
-            <Banner variant="info" title="Current reminder" hideTitle actionsLayout="inline" primaryAction={<Banner.PrimaryAction onClick={handleRemove}>Remove reminder</Banner.PrimaryAction>}>
-              <Banner.Description>{`Set for ${formatDateTime(reminder.dueAt)}.`}</Banner.Description>
+            // Focus starts here, not on its button, so that Return right after opening removes nothing.
+            <Banner
+              ref={bannerRef}
+              tabIndex={-1}
+              aria-describedby={currentTimeId}
+              variant="info"
+              title="Current reminder"
+              hideTitle
+              actionsLayout="inline"
+              primaryAction={<Banner.PrimaryAction onClick={handleRemove}>Remove reminder</Banner.PrimaryAction>}
+            >
+              <Banner.Description id={currentTimeId}>{`Set for ${formatDateTime(reminder.dueAt)}.`}</Banner.Description>
             </Banner>
           ) : null}
           <RadioGroup name="reminder-time" onChange={(selected) => setChoice(selected as PresetId | 'custom')}>
