@@ -405,9 +405,9 @@ fn merge_thread_state(tx: &Transaction, t: &BackupThread) -> rusqlite::Result<()
                 unread_remote, local_unread, updated_at, last_read_at, bookmarked, bookmarked_at,
                 is_done, subject_html_url, unread_since, repo_owner_avatar_url, owner_type,
                 is_author, subject_state, close_reason, is_draft, unsubscribed, checked_for,
-                activity_at
+                activity_at, never_read_before
              ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-                       ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, NULL, ?28)",
+                       ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, NULL, ?28, ?29)",
             params![
                 t.id,
                 t.repo_full_name,
@@ -438,6 +438,7 @@ fn merge_thread_state(tx: &Transaction, t: &BackupThread) -> rusqlite::Result<()
                 t.unsubscribed,
                 // The same rule as `threads::insert_from_notification`.
                 (t.is_done || !is_checkable(t.subject_type)).then_some(&t.updated_at),
+                t.never_read_before,
             ],
         )?;
         return Ok(());
@@ -448,6 +449,7 @@ fn merge_thread_state(tx: &Transaction, t: &BackupThread) -> rusqlite::Result<()
             bookmarked = ?2, bookmarked_at = ?3,
             local_unread = CASE WHEN ?4 THEN ?5 ELSE local_unread END,
             unread_since = CASE WHEN ?4 THEN ?6 ELSE unread_since END,
+            never_read_before = CASE WHEN ?4 THEN ?9 ELSE never_read_before END,
             unsubscribed = CASE WHEN ?4 THEN ?7 ELSE unsubscribed END,
             is_done = CASE WHEN ?4 THEN ?8 ELSE is_done END,
             activity_at = CASE WHEN ?4 AND ?8 THEN COALESCE(activity_at, updated_at)
@@ -462,6 +464,7 @@ fn merge_thread_state(tx: &Transaction, t: &BackupThread) -> rusqlite::Result<()
             t.unread_since,
             t.unsubscribed,
             t.is_done,
+            t.never_read_before,
         ],
     )?;
     Ok(())
@@ -536,6 +539,11 @@ mod tests {
             "UPDATE thread SET bookmarked = 1, bookmarked_at = '2026-01-05T00:00:00Z',
                 local_unread = 1, unread_since = '2026-01-01T12:00:00Z', unsubscribed = 1
              WHERE id = '101'",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE thread SET never_read_before = 1 WHERE id = '102'",
             [],
         )
         .unwrap();
@@ -667,6 +675,7 @@ mod tests {
             assert_eq!(exported.accounts, original.accounts);
             let t1 = &exported.accounts[0].threads[0];
             assert!(t1.bookmarked && t1.local_unread && t1.unsubscribed);
+            assert!(exported.accounts[0].threads[1].never_read_before);
             assert_eq!(t1.bookmarked_at.as_deref(), Some("2026-01-05T00:00:00Z"));
             assert!(exported.accounts[0].attention_events[0].read);
             assert!(exported.accounts[0].attention_events[0].cleared);
@@ -734,9 +743,18 @@ mod tests {
         let (_b, mut target) = temp_db();
         add_account(&target, 1, "octo");
         add_thread(&target, "101", "2025-12-01T00:00:00Z");
+        add_thread(&target, "102", "2025-12-01T00:00:00Z");
 
         merge_into(&mut target, &backup).unwrap();
 
+        let never_read_before: bool = target
+            .query_row(
+                "SELECT never_read_before FROM thread WHERE id = '102'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(never_read_before);
         let (unread, unsub): (bool, bool) = target
             .query_row(
                 "SELECT local_unread, unsubscribed FROM thread WHERE id = '101'",
@@ -890,6 +908,7 @@ mod tests {
             let thread = thread.as_object_mut().unwrap();
             thread.remove("reminderAt").unwrap();
             thread.remove("reminderSeenAt").unwrap();
+            thread.remove("neverReadBefore").unwrap();
         }
         let at = "2026-03-01T09:00:00Z".parse().unwrap();
         threads::set_reminder(&conn, &["101".to_owned()], at).unwrap();

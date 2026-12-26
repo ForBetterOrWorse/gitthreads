@@ -94,7 +94,8 @@ pub(crate) struct Member {
     /// closed.
     pub settled: bool,
     pub workflow_name: Option<String>,
-    /// The attention anchor, `COALESCE(unread_since, last_read_at)`.
+    /// The saved earlier read time, else the last read time: `COALESCE(unread_since, last_read_at)`.
+    /// Unlike the attention anchor, it is set for a thread whose first read was in the app.
     pub read_at: Option<String>,
     /// Each kind of update since the anchor, with the Julian day of its newest one.
     pub updates: Vec<(UpdateKind, f64)>,

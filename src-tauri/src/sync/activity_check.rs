@@ -10,7 +10,7 @@ use super::apply::SyncContext;
 use super::auto_done::{self, AfterStateCheck};
 use crate::classify::{self, ActivityFacts};
 use crate::db::attention_events::{self, NewAttentionEvent};
-use crate::db::threads::{self, CheckWrite, CheckedActivity, CheckedState};
+use crate::db::threads::{self, ANCHOR_SQL, CheckWrite, CheckedActivity, CheckedState};
 use crate::db::update_events::{self, NewUpdateEvent};
 use crate::diagnostics::event::{CheckKind, CheckStop, FailureKind};
 use crate::diagnostics::{DiagEvent, record};
@@ -54,7 +54,7 @@ pub struct ThreadRef {
     pub subject_title: String,
     pub subject_number: Option<i64>,
     pub updated_at: String,
-    /// The thread's attention anchor: `COALESCE(unread_since, last_read_at)`.
+    /// See `threads::attention_anchor`.
     pub anchor: Option<String>,
 }
 
@@ -112,16 +112,16 @@ pub fn queued_count(conn: &Connection) -> rusqlite::Result<u32> {
 /// Threads on a checkable type that were not checked at their current `updated_at`, newest first: the
 /// live ones, and Done ones waiting for the check to decide whether they come back.
 pub fn next_batch(conn: &Connection, limit: usize) -> rusqlite::Result<Vec<ThreadRef>> {
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare(&format!(
         "SELECT id, repo_owner, repo_name, subject_type, subject_title, subject_number, updated_at,
-                COALESCE(unread_since, last_read_at)
-         FROM thread
+                {ANCHOR_SQL}
+         FROM thread t
          WHERE (is_done = 0 OR revive_pending = 1)
            AND subject_type IN (?1, ?2, ?3)
            AND checked_for IS NOT updated_at
          ORDER BY updated_at DESC, id
-         LIMIT ?4",
-    )?;
+         LIMIT ?4"
+    ))?;
     stmt.query_map(
         params![
             CHECKABLE[0].as_str(),
