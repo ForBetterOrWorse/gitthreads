@@ -3,12 +3,12 @@ use rusqlite::{ErrorCode, OptionalExtension, Transaction, params};
 use serde_json::{Value, error::Category};
 
 use super::format::{
-    BACKUP_FORMAT, BACKUP_VERSION, Backup, BackupAccount, BackupError, BackupPreferences,
-    BackupThread, ImportSummary, OldSwitch,
+    BACKUP_FORMAT, BACKUP_VERSION, Backup, BackupAccount, BackupError, BackupNewsPost,
+    BackupPreferences, BackupThread, ImportSummary, OldSwitch,
 };
 use crate::classify::is_checkable;
 use crate::db::threads::{SEEN_REMINDER_LIFETIME, is_newer};
-use crate::db::{account, alert_rules, auto_done_filters, permissions};
+use crate::db::{account, alert_rules, auto_done_filters, news, permissions};
 use crate::diagnostics::event::ImportRefusal;
 use crate::dto::{
     AutoDoneFilterAnyOp, AutoDoneFilterAuthor, AutoDoneFilterAuthorName, AutoDoneFilterAuthorValue,
@@ -17,6 +17,9 @@ use crate::dto::{
     validate_bot_login,
 };
 use crate::links::{is_github_url, is_safe_segment};
+use crate::news::FeedPost;
+use crate::news::parse::is_post_url;
+use crate::news::sanitize::sanitize_post_html;
 use crate::timestamp::rfc3339_secs;
 
 const AVATAR_PREFIX: &str = "https://avatars.githubusercontent.com/";
@@ -136,10 +139,21 @@ fn check_account(account: &BackupAccount, rules: &UrlRules) -> Result<(), Import
     if !alert_rules_ok {
         return Err(ImportFailure::damaged(ImportRefusal::AlertRule));
     }
+    account.news_bookmarks.iter().try_for_each(check_post)?;
     account
         .threads
         .iter()
         .try_for_each(|t| check_thread(t, rules))
+}
+
+fn check_post(post: &BackupNewsPost) -> Result<(), ImportFailure> {
+    if !is_post_url(&post.url) {
+        return Err(ImportFailure::damaged(ImportRefusal::Url));
+    }
+    if post.published_at.parse::<Timestamp>().is_err() {
+        return Err(ImportFailure::damaged(ImportRefusal::Shape));
+    }
+    Ok(())
 }
 
 fn check_thread(thread: &BackupThread, rules: &UrlRules) -> Result<(), ImportFailure> {
@@ -363,7 +377,27 @@ fn merge_account(
             ],
         )?;
     }
+    for post in &account.news_bookmarks {
+        merge_post(tx, post)?;
+    }
     Ok(())
+}
+
+fn merge_post(tx: &Transaction, post: &BackupNewsPost) -> rusqlite::Result<()> {
+    let feed_post = FeedPost {
+        source: post.source,
+        guid: post.guid.clone(),
+        title: post.title.clone(),
+        url: post.url.clone(),
+        published_at: post
+            .published_at
+            .parse()
+            .expect("validate() accepted every publication time"),
+        kind: post.kind.clone(),
+        labels: post.labels.clone(),
+        body_html: sanitize_post_html(&post.body_html),
+    };
+    news::import_bookmark(tx, &feed_post, post.read, post.done)
 }
 
 fn merge_thread(tx: &Transaction, t: &BackupThread) -> rusqlite::Result<()> {
@@ -672,6 +706,68 @@ mod tests {
             assert!(exported.accounts[0].attention_events[0].cleared);
             assert_eq!(exported.accounts[0].alert_rules.len(), 2);
         }
+    }
+
+    fn news_file(url: &str) -> Value {
+        old_file(
+            BACKUP_VERSION,
+            json!({ "newsBookmarks": [{
+                "guid": "p1",
+                "source": "changelog",
+                "title": "Service retired",
+                "url": url,
+                "publishedAt": "2026-01-02T00:00:00Z",
+                "kind": "Retired",
+                "labels": ["Actions"],
+                "bodyHtml": "<p>Body</p><script>alert(1)</script>",
+                "read": true,
+                "done": true,
+            }] }),
+        )
+    }
+
+    #[test]
+    fn should_restore_a_news_bookmark_with_a_sanitized_body_and_export_it_again() {
+        let (_dir, mut conn) = temp_db();
+        add_account(&conn, 1, "octo");
+        let bytes = serde_json::to_vec(&news_file("https://github.blog/changelog/p1")).unwrap();
+        let backup = validate(&bytes, &RULES).unwrap();
+
+        merge_into(&mut conn, &backup).unwrap();
+
+        let exported = build(&conn, prefs()).unwrap();
+        let expected = BackupNewsPost {
+            body_html: "<p>Body</p>".to_owned(),
+            ..backup.accounts[0].news_bookmarks[0].clone()
+        };
+        assert_eq!(exported.accounts[0].news_bookmarks, [expected]);
+        assert!(!news::has_unseen(&conn).unwrap());
+    }
+
+    #[test]
+    fn should_only_add_the_bookmark_to_a_news_post_already_stored() {
+        let (_dir, mut conn) = temp_db();
+        add_account(&conn, 1, "octo");
+        let bytes = serde_json::to_vec(&news_file("https://github.blog/changelog/p1")).unwrap();
+        let backup = validate(&bytes, &RULES).unwrap();
+        merge_into(&mut conn, &backup).unwrap();
+        conn.execute(
+            "UPDATE news_post SET bookmarked = 0, done = 0, title = 'Local title'",
+            [],
+        )
+        .unwrap();
+
+        merge_into(&mut conn, &backup).unwrap();
+
+        let posts = news::list(&conn).unwrap();
+        assert_eq!(posts[0].title, "Local title");
+        assert!(posts[0].bookmarked && !posts[0].done);
+    }
+
+    #[test]
+    fn should_refuse_a_news_bookmark_that_links_outside_githubs_blog() {
+        let bytes = serde_json::to_vec(&news_file("https://evil.example/p1")).unwrap();
+        assert_eq!(validate(&bytes, &RULES), Err(damaged(ImportRefusal::Url)));
     }
 
     #[test]

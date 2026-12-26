@@ -171,7 +171,7 @@ function triageKind(key: string, shiftKey: boolean): TriageKind {
   }
 }
 
-/** The news's single keys. Bookmark and mute keys have no counterpart here, so they are absent. Each returns whether it acted. */
+/** The news's single keys. Reminder and subscription keys have no counterpart here, so they are absent. Each returns whether it acted. */
 const NEWS_KEYS: Record<string, (ids: string[], shiftKey: boolean, cursor: ListCursor, inContent: boolean) => boolean> = {
   e: (ids) => {
     void useNewsStore.getState().markDone(ids);
@@ -179,6 +179,10 @@ const NEWS_KEYS: Record<string, (ids: string[], shiftKey: boolean, cursor: ListC
   },
   r: (ids, shiftKey) => {
     void useNewsStore.getState().setRead(ids, !shiftKey);
+    return true;
+  },
+  b: (ids, shiftKey) => {
+    void useNewsStore.getState().setBookmarked(ids, !shiftKey);
     return true;
   },
   o: (ids) => {
@@ -206,7 +210,8 @@ function handleNewsKey(event: KeyboardEvent, inContent: boolean) {
     }
     return;
   }
-  const ids = targetIds(cursor, inContent);
+  // The open post stays in the pane when removing its bookmark takes it out of the list, so the key that adds it back still reaches it.
+  const ids = key === 'b' && inContent && cursor.openId !== null ? [cursor.openId] : targetIds(cursor, inContent);
   if (ids.length > 0 && NEWS_KEYS[key]?.(ids, event.shiftKey, cursor, inContent)) {
     event.preventDefault();
   }

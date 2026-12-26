@@ -12,4 +12,8 @@ publishedAt: string,
 /**
  * The changelog post type, or the blog section.
  */
-kind: string | null, labels: Array<string>, read: boolean, };
+kind: string | null, labels: Array<string>, read: boolean, bookmarked: boolean, 
+/**
+ * A done post is sent only while it is bookmarked.
+ */
+done: boolean, };

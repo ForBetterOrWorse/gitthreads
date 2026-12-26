@@ -3,9 +3,10 @@ use rusqlite::{Connection, Row, types::Type};
 
 use super::format::{
     BACKUP_FORMAT, BACKUP_VERSION, Backup, BackupAccount, BackupAlertRule, BackupAttentionEvent,
-    BackupAutoDoneFilter, BackupPreferences, BackupReadProjectChanges, BackupThread,
+    BackupAutoDoneFilter, BackupNewsPost, BackupPreferences, BackupReadProjectChanges,
+    BackupThread,
 };
-use crate::db::{account, alert_rules, auto_done_filters, permissions};
+use crate::db::{account, alert_rules, auto_done_filters, news, permissions};
 use crate::dto::{AlertScope, AttentionCategory, CloseReason, SubjectState, SubjectType};
 use crate::timestamp::rfc3339_secs;
 
@@ -45,6 +46,7 @@ fn read_account(
         }),
         threads: read_threads(conn)?,
         attention_events: read_attention_events(conn)?,
+        news_bookmarks: read_news_bookmarks(conn)?,
     })
 }
 
@@ -158,6 +160,28 @@ fn read_attention_events(conn: &Connection) -> rusqlite::Result<Vec<BackupAttent
         })
     })?
     .collect()
+}
+
+fn read_news_bookmarks(conn: &Connection) -> rusqlite::Result<Vec<BackupNewsPost>> {
+    news::list(conn)?
+        .into_iter()
+        .filter(|post| post.bookmarked)
+        .map(|post| {
+            let body = news::body(conn, &post.guid)?.unwrap_or_default();
+            Ok(BackupNewsPost {
+                body_html: body.as_str().to_owned(),
+                guid: post.guid,
+                source: post.source,
+                title: post.title,
+                url: post.url,
+                published_at: post.published_at,
+                kind: post.kind,
+                labels: post.labels,
+                read: post.read,
+                done: post.done,
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]

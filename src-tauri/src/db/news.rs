@@ -8,8 +8,8 @@ use crate::dto::{NewsPost, SanitizedHtml};
 use crate::news::{FeedPost, Source};
 use crate::timestamp::rfc3339_secs;
 
-/// Stores the posts. A known post gets its content updated and keeps its `read`, `seen`, and
-/// `done` flags. Returns how many posts were new.
+/// Stores the posts. A known post gets its content updated and keeps its `read`, `seen`,
+/// `done`, and `bookmarked` flags. Returns how many posts were new.
 pub fn upsert_posts(tx: &Transaction, posts: &[FeedPost]) -> rusqlite::Result<usize> {
     let mut stmt = tx.prepare(
         "INSERT INTO news_post (guid, source, title, url, published_at, kind, labels, body_html)
@@ -69,23 +69,24 @@ pub fn known_guids(
 }
 
 /// Deletes the source's done posts published before the cutoff. A post published exactly at it
-/// stays, and a post that isn't done stays at any age.
+/// stays, and a post that isn't done or is bookmarked stays at any age.
 pub fn delete_done_older_than(
     tx: &Transaction,
     source: Source,
     cutoff: Timestamp,
 ) -> rusqlite::Result<usize> {
     tx.execute(
-        "DELETE FROM news_post WHERE source = ?1 AND done = 1 AND published_at < ?2",
+        "DELETE FROM news_post WHERE source = ?1 AND done = 1 AND bookmarked = 0
+             AND published_at < ?2",
         params![source.as_str(), rfc3339_secs(cutoff)],
     )
 }
 
-/// The posts that aren't done, newest first, without their bodies.
+/// The posts that aren't done and the bookmarked ones, newest first, without their bodies.
 pub fn list(conn: &Connection) -> rusqlite::Result<Vec<NewsPost>> {
     conn.prepare(
-        "SELECT guid, source, title, url, published_at, kind, labels, read
-         FROM news_post WHERE done = 0 ORDER BY published_at DESC, guid",
+        "SELECT guid, source, title, url, published_at, kind, labels, read, bookmarked, done
+         FROM news_post WHERE done = 0 OR bookmarked = 1 ORDER BY published_at DESC, guid",
     )?
     .query_map([], |row| {
         let source: String = row.get(1)?;
@@ -107,6 +108,8 @@ pub fn list(conn: &Connection) -> rusqlite::Result<Vec<NewsPost>> {
                 rusqlite::Error::FromSqlConversionFailure(6, Type::Text, Box::new(error))
             })?,
             read: row.get(7)?,
+            bookmarked: row.get(8)?,
+            done: row.get(9)?,
         })
     })?
     .collect()
@@ -135,9 +138,44 @@ pub fn set_read(conn: &Connection, guids: &[String], read: bool) -> rusqlite::Re
     Ok(())
 }
 
-/// Marks the posts done, which takes them out of the list for good.
+/// Adds or removes the posts' bookmarks.
+pub fn set_bookmarked(
+    conn: &Connection,
+    guids: &[String],
+    bookmarked: bool,
+) -> rusqlite::Result<()> {
+    let mut stmt = conn.prepare("UPDATE news_post SET bookmarked = ?2 WHERE guid = ?1")?;
+    for guid in guids {
+        stmt.execute(params![guid, bookmarked])?;
+    }
+    Ok(())
+}
+
+/// Adds a bookmarked post from a backup. A post already stored keeps its content and its done flag,
+/// and gets the bookmark.
+pub fn import_bookmark(
+    tx: &Transaction,
+    post: &FeedPost,
+    read: bool,
+    done: bool,
+) -> rusqlite::Result<()> {
+    if known_guids(tx, post.source, &[&post.guid])?.is_empty() {
+        upsert_posts(tx, std::slice::from_ref(post))?;
+        tx.execute(
+            "UPDATE news_post SET seen = 1, done = ?2 WHERE guid = ?1",
+            params![post.guid, done],
+        )?;
+    }
+    tx.execute(
+        "UPDATE news_post SET bookmarked = 1, read = read OR ?2 WHERE guid = ?1",
+        params![post.guid, read],
+    )?;
+    Ok(())
+}
+
+/// Marks the posts done and read. A done post leaves every list but Bookmarked for good.
 pub fn mark_done(conn: &Connection, guids: &[String]) -> rusqlite::Result<()> {
-    let mut stmt = conn.prepare("UPDATE news_post SET done = 1 WHERE guid = ?1")?;
+    let mut stmt = conn.prepare("UPDATE news_post SET done = 1, read = 1 WHERE guid = ?1")?;
     for guid in guids {
         stmt.execute(params![guid])?;
     }
@@ -265,6 +303,27 @@ mod tests {
         assert_eq!(row_count(&conn), 2);
         let guids: Vec<_> = list(&conn).unwrap().into_iter().map(|p| p.guid).collect();
         assert_eq!(guids, ["old-unread"]);
+    }
+
+    #[test]
+    fn should_keep_a_bookmark_through_done_cleanup_and_a_feed_update() {
+        let (_dir, mut conn) = temp_db();
+        upsert(&mut conn, &[post("a", "A", 1), post("b", "B", 1)]);
+        let both = ["a".to_owned(), "b".to_owned()];
+        set_bookmarked(&conn, &both, true).unwrap();
+        mark_done(&conn, &both).unwrap();
+        set_bookmarked(&conn, &both[1..], false).unwrap();
+        upsert(&mut conn, &[post("a", "A2", 1)]);
+        let cutoff = "2026-12-20T10:00:00Z".parse::<Timestamp>().unwrap();
+        let tx = conn.transaction().unwrap();
+        delete_done_older_than(&tx, Source::Changelog, cutoff).unwrap();
+        tx.commit().unwrap();
+
+        assert_eq!(row_count(&conn), 1);
+        let posts = list(&conn).unwrap();
+        assert_eq!(posts.len(), 1);
+        assert_eq!(posts[0].title, "A2");
+        assert!(posts[0].bookmarked && posts[0].done && posts[0].read);
     }
 
     fn blog_post(guid: &str, day: u32) -> FeedPost {

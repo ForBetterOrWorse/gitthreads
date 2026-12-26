@@ -6,7 +6,7 @@ import { useNewsStore } from '../../store/news-store';
 import { useViewStore } from '../../store/view-store';
 import { NewsStrip } from './news-strip';
 
-const post: NewsPost = { guid: 'b1', source: 'blog', title: 'A post', url: 'https://github.blog/security/b1', publishedAt: new Date().toISOString(), kind: 'Security', labels: [], read: false };
+const post: NewsPost = { guid: 'b1', source: 'blog', title: 'A post', url: 'https://github.blog/security/b1', publishedAt: new Date().toISOString(), kind: 'Security', labels: [], read: false, bookmarked: false, done: false };
 
 describe('NewsStrip', () => {
   afterEach(() => {

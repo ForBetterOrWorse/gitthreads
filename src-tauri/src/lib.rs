@@ -274,6 +274,7 @@ pub fn run() {
             commands::news::get_news,
             commands::news::get_news_post_body,
             commands::news::set_news_read,
+            commands::news::set_news_bookmarked,
             commands::news::mark_news_seen,
             commands::news::mark_news_done,
             commands::news::refresh_news,

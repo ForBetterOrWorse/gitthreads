@@ -6,6 +6,7 @@
 //   __stub.emit(event, payload)  sends a Tauri event, such as ('alert-clicked', { target: { kind: 'reminder', threadId: 'due' } })
 //   __stub.state.threads         the rows Rust would return. Change them, then emit ('inbox-changed', { source: 'sync' })
 //   __stub.state.hidden          stored Done rows that no other list shows, which only search_threads and list_done_threads return
+//   __stub.state.posts           the stored news posts. Change them, then emit ('news-changed', { source: 'refresh' })
 //   __stub.searchDelay           milliseconds before search_threads answers
 //   __stub.doneDelay             milliseconds before list_done_threads answers
 //   __stub.calls                 every command that changes something, with its arguments
@@ -92,6 +93,14 @@ async (page) => {
       ],
       alertRules: ['bookmarked', 'need-attention', 'your-prs', 'your-issues', 'viewer', 'organizations', 'people', 'reminders'].map((key) => ({ scope: 'group', key, enabled: true })).concat([{ scope: 'category', key: 'mention', enabled: true }]),
     };
+    const post = (guid, title, kind, age, extra = {}) => ({ guid, source: 'changelog', title, url: `https://github.blog/changelog/${guid}`, publishedAt: at(-age), kind, labels: ['Actions'], read: false, bookmarked: false, done: false, ...extra });
+    state.posts = [
+      post('runner', 'Larger runners start faster', 'Improvement', 3 * HOUR),
+      post('retire', 'Node 20 is being retired on Actions runners', 'Retired', 5 * HOUR, { labels: ['Actions', 'Runners'] }),
+      post('models', 'Pick a model for each repository', 'Release', DAY, { labels: ['Copilot'], read: true }),
+      post('scan', 'How secret scanning finds leaked tokens', 'Security', 2 * DAY, { source: 'blog', url: 'https://github.blog/security/scan', labels: [] }),
+      post('cache', 'The old cache service shuts down', 'Retired', 12 * DAY, { read: true }),
+    ];
     const idle = { state: 'idle', lastUpdatedAt: at(-60_000), firstSyncLeft: null };
     const stub = { state, calls: [], fail: new Set(), focused: true, searchDelay: 0, doneDelay: 0 };
     const change = (ids, patch) => {
@@ -103,6 +112,7 @@ async (page) => {
       state.hidden = stored.filter((row) => !kept(row));
       return { threads: structuredClone(rows.filter(kept)), removedRowKeys: rows.filter((row) => !kept(row)).map((row) => row.rowKey) };
     };
+    const changePosts = (guids, patch) => state.posts.filter((post) => guids.includes(post.guid)).forEach((post) => Object.assign(post, patch));
     const conversation = (id) => {
       const row = [...state.threads, ...state.hidden].find((entry) => entry.id === id);
       const kind = row.subjectType === 'PullRequest' ? 'pullRequest' : row.subjectType === 'Issue' ? 'issue' : 'none';
@@ -143,6 +153,10 @@ async (page) => {
       set_alert_rules: ({ rules }) => {
         state.alertRules = state.alertRules.map((rule) => rules.find((next) => next.scope === rule.scope && next.key === rule.key) ?? rule);
       },
+      set_news_read: ({ guids, read }) => changePosts(guids, { read }),
+      set_news_bookmarked: ({ guids, bookmarked }) => changePosts(guids, { bookmarked }),
+      mark_news_done: ({ guids }) => changePosts(guids, { done: true, read: true }),
+      mark_news_seen: () => null,
       copy_github_link: () => null,
       copy_link: () => null,
       open_link: () => null,
@@ -201,7 +215,8 @@ async (page) => {
       get_launch_state: () => 'ready',
       get_session: () => ({ status: 'signedIn', account: { id: 1, login: 'octo-dev', name: 'Octo Dev', avatarUrl: '' }, authMethod: 'oauth', tokenExpiresAt: null, mockMode: true }),
       get_inbox: () => ({ threads: structuredClone(state.threads), sync: idle, rateLimitHold: null, queueFailing: { kinds: [], autoDone: false, retryAt: null } }),
-      get_news: () => ({ posts: [], hasUnseen: false, lastCheck: null }),
+      get_news: () => ({ posts: structuredClone(state.posts.filter((post) => !post.done || post.bookmarked)), hasUnseen: false, lastCheck: null }),
+      get_news_post_body: () => '<p>A sample post body.</p>',
       get_github_status: () => null,
       get_app_update: () => ({ currentVersion: '0.7.0', ready: null }),
       get_alert_rules: () => structuredClone(state.alertRules),

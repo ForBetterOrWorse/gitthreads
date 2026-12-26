@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { NewsPost } from '../ipc/bindings/NewsPost';
-import { newsTree, selectPosts } from './select-posts';
+import { labelsOf, newsTree, selectPosts } from './select-posts';
 
 function post(guid: string, overrides: Partial<NewsPost> = {}): NewsPost {
-  return { guid, source: 'changelog', title: guid, url: `https://github.blog/changelog/${guid}`, publishedAt: '2026-01-01T00:00:00Z', kind: null, labels: [], read: false, ...overrides };
+  return { guid, source: 'changelog', title: guid, url: `https://github.blog/changelog/${guid}`, publishedAt: '2026-01-01T00:00:00Z', kind: null, labels: [], read: false, bookmarked: false, done: false, ...overrides };
 }
 
 const POSTS = [
@@ -47,6 +47,31 @@ describe('selectPosts across sources', () => {
   });
 });
 
+describe('bookmarked posts', () => {
+  const KEPT = [
+    post('open', { kind: 'Release', labels: ['Actions'] }),
+    post('kept', { kind: 'Release', labels: ['Copilot'], bookmarked: true }),
+    post('done', { source: 'blog', kind: 'Security', labels: ['Runners'], read: true, bookmarked: true, done: true }),
+  ];
+
+  it.each([
+    { name: 'every bookmarked post, Done or not, in Bookmarked', scope: 'bookmarked', expected: ['kept', 'done'] },
+    { name: 'no Done post in All posts', scope: null, expected: ['open', 'kept'] },
+    { name: "no Done post in its kind's list", scope: { source: 'blog', kind: 'Security' }, expected: [] },
+  ] as const)('should show $name', ({ scope, expected }) => {
+    expect(selectPosts(KEPT, { scope, query: '', filters: NO_FILTERS }).map((p) => p.guid)).toEqual(expected);
+  });
+
+  it('should leave Done posts out of the lists and counts but Bookmarked', () => {
+    expect(newsTree(KEPT)).toEqual({ unread: 2, hasBookmarks: true, bookmarkedUnread: 1, changelog: { unread: 2, kinds: [{ kind: 'Release', unread: 2 }] }, blog: { unread: 0, kinds: [] } });
+  });
+
+  it('should offer only the labels of the posts the list can show', () => {
+    expect(labelsOf(KEPT, 'bookmarked')).toEqual(['Copilot', 'Runners']);
+    expect(labelsOf(KEPT, null)).toEqual(['Actions', 'Copilot']);
+  });
+});
+
 describe('newsTree', () => {
   it('should group the types in GitHub tab order and the sections by name, and count a post without a kind only in All posts', () => {
     const posts = [
@@ -63,6 +88,8 @@ describe('newsTree', () => {
     ];
     expect(newsTree(posts)).toEqual({
       unread: 7,
+      hasBookmarks: false,
+      bookmarkedUnread: 0,
       changelog: {
         unread: 3,
         kinds: [
@@ -84,6 +111,6 @@ describe('newsTree', () => {
   });
 
   it('should keep both groups present without posts', () => {
-    expect(newsTree([])).toEqual({ unread: 0, changelog: { unread: 0, kinds: [] }, blog: { unread: 0, kinds: [] } });
+    expect(newsTree([])).toEqual({ unread: 0, hasBookmarks: false, bookmarkedUnread: 0, changelog: { unread: 0, kinds: [] }, blog: { unread: 0, kinds: [] } });
   });
 });

@@ -7,6 +7,7 @@ amends:
 amended-by:
   - 2026-11-29-per-account-storage.md
   - 2026-11-30-single-account-database.md
+  - 2026-12-27-news-bookmark-backup.md
 ---
 
 # ADR: Local data retention and backup

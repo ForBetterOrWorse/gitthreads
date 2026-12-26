@@ -115,3 +115,6 @@ ALTER TABLE thread ADD COLUMN reminder_is_due INTEGER NOT NULL DEFAULT 0;
 -- When the user first opened the thread after its reminder came due. NULL until then.
 ALTER TABLE thread ADD COLUMN reminder_seen_at TEXT;
 CREATE INDEX thread_reminder ON thread (reminder_at) WHERE reminder_at IS NOT NULL;
+
+-- 1 keeps the post after the user marks it Done. The feed can't bring an old post back.
+ALTER TABLE news_post ADD COLUMN bookmarked INTEGER NOT NULL DEFAULT 0;

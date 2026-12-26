@@ -6,13 +6,13 @@ pub mod parse;
 pub mod sanitize;
 
 use jiff::Timestamp;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::dto::SanitizedHtml;
 
 /// Which GitHub feed a post comes from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
 #[ts(export, export_to = "../../src/ipc/bindings/")]
 pub enum Source {

@@ -69,7 +69,8 @@ fn parse_guid(item: &Item) -> Option<&str> {
         .filter(|guid| !guid.is_empty() && guid.len() <= MAX_GUID_BYTES)
 }
 
-fn is_post_url(link: &str) -> bool {
+/// Whether the link is a page on one of GitHub's blog hosts.
+pub fn is_post_url(link: &str) -> bool {
     Url::parse(link).is_ok_and(|url| {
         url.scheme() == "https"
             && url

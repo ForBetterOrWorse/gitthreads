@@ -82,7 +82,7 @@ CREATE TABLE news_post (
     read INTEGER NOT NULL DEFAULT 0,
     seen INTEGER NOT NULL DEFAULT 0,
     done INTEGER NOT NULL DEFAULT 0
-);
+, bookmarked INTEGER NOT NULL DEFAULT 0);
 
 CREATE TABLE team (
     org_login TEXT NOT NULL,

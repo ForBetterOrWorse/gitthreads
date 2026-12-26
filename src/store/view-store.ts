@@ -61,14 +61,17 @@ export type AlertPage = Exclude<SidebarPage, 'done'> | 'reminders';
 export type SettingsSection = 'general' | 'data' | 'permissions' | 'about' | 'replace-token' | 'auto-done' | `alerts-${AlertPage}` | `sidebar-${SidebarPage}`;
 
 /** One changelog type or blog section. */
-export type NewsScope = { source: Source; kind: string };
+export type NewsKindScope = { source: Source; kind: string };
+
+/** A list in the news screen's left pane other than All posts. */
+export type NewsScope = NewsKindScope | 'bookmarked';
 
 /** The GitHub news screen's own view. A post is identified by its guid. An empty filter group leaves that part unfiltered. */
 export type NewsView = {
   /** The list the left pane shows. `null` is All posts. */
   scope: NewsScope | null;
   query: string;
-  /** `sources` applies to All posts only. `labels` holds the post labels to show, such as Copilot. */
+  /** `sources` applies only to the lists that mix both sources, All posts and Bookmarked. `labels` holds the post labels to show, such as Copilot. */
   filters: { sources: readonly Source[]; readStates: readonly ReadFilter[]; labels: readonly string[] };
   selection: Set<string>;
   focusedId: string | null;
@@ -103,7 +106,7 @@ type ViewState = {
   closeStatus: () => void;
   /** `useNewsStore.open` shows the news screen, since opening it also marks its posts as seen. */
   closeNews: () => void;
-  /** Clears the selection, whose posts may not be in the new type. The query and the filters stay, since a label such as Copilot spans every type, except the labels when the source changes. */
+  /** Clears the selection, whose posts may not be in the new type. The query and the filters stay, since a label such as Copilot spans every type, except the source choice, and the labels in a list that may have none of them. */
   setNewsScope: (scope: NewsScope | null) => void;
   /** `openList` for the news screen: shows the picked list and closes the open post. */
   openNewsList: (scope: NewsScope | null) => void;
@@ -168,8 +171,8 @@ export const useViewStore = create<ViewState>()((set, get) => ({
   setNewsScope: (scope) =>
     set((state) => {
       const { filters } = state.news;
-      // Blog posts have no labels, so a label choice would hide every post of a section.
-      const labels = scope?.source === 'blog' ? [] : filters.labels;
+      // Blog posts have no labels, and the few bookmarked posts may not have the chosen ones, so a label choice could hide the whole list.
+      const labels = scope === 'bookmarked' || scope?.source === 'blog' ? [] : filters.labels;
       return { news: { ...state.news, scope, filters: { ...filters, sources: [], labels }, selection: new Set() } };
     }),
   openNewsList: (scope) => {

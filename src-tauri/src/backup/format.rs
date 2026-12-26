@@ -7,6 +7,7 @@ use ts_rs::TS;
 use crate::dto::{
     AlertScope, AttentionCategory, AutoDoneFilterConditions, CloseReason, SubjectState, SubjectType,
 };
+use crate::news::Source;
 
 pub const BACKUP_FORMAT: &str = "gitthreads-backup";
 pub const BACKUP_VERSION: u32 = 5;
@@ -78,6 +79,26 @@ pub struct BackupAccount {
     pub read_project_changes: Option<BackupReadProjectChanges>,
     pub threads: Vec<BackupThread>,
     pub attention_events: Vec<BackupAttentionEvent>,
+    /// Missing in a backup made before news posts had bookmarks.
+    #[serde(default)]
+    pub news_bookmarks: Vec<BackupNewsPost>,
+}
+
+/// One bookmarked news post, whole, because its feed lists only recent posts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupNewsPost {
+    pub guid: String,
+    pub source: Source,
+    pub title: String,
+    pub url: String,
+    pub published_at: String,
+    pub kind: Option<String>,
+    pub labels: Vec<String>,
+    /// Untrusted text, because anyone can edit a backup file. Import sanitizes it again.
+    pub body_html: String,
+    pub read: bool,
+    pub done: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

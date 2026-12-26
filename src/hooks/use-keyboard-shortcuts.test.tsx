@@ -218,7 +218,7 @@ describe('useKeyboardShortcuts', () => {
       useViewStore.setState({ screen: 'news' });
       useNewsStore.setState({
         posts: [],
-        incoming: [{ guid: 'fresh', source: 'changelog', title: 'Fresh post', url: 'https://github.blog/changelog/fresh', publishedAt: '2026-06-02T12:00:00Z', kind: null, labels: [], read: false }],
+        incoming: [{ guid: 'fresh', source: 'changelog', title: 'Fresh post', url: 'https://github.blog/changelog/fresh', publishedAt: '2026-06-02T12:00:00Z', kind: null, labels: [], read: false, bookmarked: false, done: false }],
         loaded: true,
       });
       render(<Harness />);
@@ -237,7 +237,7 @@ describe('useKeyboardShortcuts', () => {
       useViewStore.getState().setNewsFilters({ sources: ['blog'], readStates: ['unread'], labels: ['Copilot'] });
       useNewsStore.setState({
         posts: [],
-        incoming: [{ guid: 'fresh', source: 'changelog', title: 'Fresh post', url: 'https://github.blog/changelog/fresh', publishedAt: '2026-06-02T12:00:00Z', kind: null, labels: [], read: false }],
+        incoming: [{ guid: 'fresh', source: 'changelog', title: 'Fresh post', url: 'https://github.blog/changelog/fresh', publishedAt: '2026-06-02T12:00:00Z', kind: null, labels: [], read: false, bookmarked: false, done: false }],
         loaded: true,
       });
       render(<Harness />);
@@ -460,7 +460,7 @@ describe('useKeyboardShortcuts', () => {
       markDone.mockReset();
       installTauriMocks({ set_news_read: (args) => setRead(args), mark_news_done: (args) => markDone(args) });
       useNewsStore.setState({
-        posts: [{ guid: 'p1', source: 'changelog', title: 'Runner update', url: 'https://github.blog/changelog/p1', publishedAt: new Date().toISOString(), kind: 'Improvement', labels: ['Actions'], read: false }],
+        posts: [{ guid: 'p1', source: 'changelog', title: 'Runner update', url: 'https://github.blog/changelog/p1', publishedAt: new Date().toISOString(), kind: 'Improvement', labels: ['Actions'], read: false, bookmarked: false, done: false }],
         loaded: true,
       });
       useViewStore.setState({ screen: 'news' });
@@ -491,6 +491,22 @@ describe('useKeyboardShortcuts', () => {
       await user.keyboard('r');
 
       expect(setRead).toHaveBeenCalledWith({ guids: ['p1'], read: true });
+    });
+
+    it("should bring back the open Done post's bookmark with b after Shift+B took the post out of every list", async () => {
+      const user = userEvent.setup();
+      const setBookmarked = vi.fn();
+      installTauriMocks({ set_news_bookmarked: (args) => setBookmarked(args) });
+      useNewsStore.setState((state) => ({ posts: state.posts.map((post) => ({ ...post, read: true, bookmarked: true, done: true })) }));
+      useViewStore.getState().openNewsList('bookmarked');
+      useViewStore.getState().setNewsOpenId('p1');
+      render(<NewsHarness />);
+      act(() => screen.getByRole('region', { name: 'News post' }).focus());
+
+      await user.keyboard('{Shift>}B{/Shift}');
+      await user.keyboard('b');
+
+      expect(setBookmarked.mock.calls).toEqual([[{ guids: ['p1'], bookmarked: false }], [{ guids: ['p1'], bookmarked: true }]]);
     });
 
     it('should mark the focused post as done with e and leave the inbox selection and its threads alone', async () => {

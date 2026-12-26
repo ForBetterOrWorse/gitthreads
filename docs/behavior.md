@@ -253,7 +253,7 @@ Known gaps:
 
 ## Bookmarks
 
-Bookmarks are local to the user's computer and outlive Done, so a bookmarked thread stays reachable after the user clears it from GitHub (`docs/adr/2026-11-18-local-bookmarks.md`).
+Bookmarks are local to the user's computer and outlive Done, so a bookmarked thread stays reachable after the user clears it from GitHub (`docs/adr/2026-11-18-local-bookmarks.md`). GitHub news posts have bookmarks of their own (see "GitHub news").
 
 ## Reminders
 
@@ -411,13 +411,16 @@ The groups add up: turning a repository off never mutes a Need attention alert. 
 
 The GitHub news screen shows posts from GitHub's changelog and blog, so the user sees a change to GitHub without leaving the inbox. It is separate from notifications: a post is not a thread, and it never raises a desktop alert or counts toward the Inbox number.
 
-A post belongs to one source and has one kind: a type for a changelog post, such as Release, or a section for a blog post, such as Security. Changelog posts also have labels, the product areas they touch. The left pane has All posts, then a group per source with one list per kind.
+A post belongs to one source and has one kind: a type for a changelog post, such as Release, or a section for a blog post, such as Security. Changelog posts also have labels, the product areas they touch. The left pane has All posts, Bookmarked, then a group per source with one list per kind.
 
 - **Both feeds, because the changelog alone leaves out announcements that GitHub publishes only on its blog.** `docs/adr/2026-12-15-github-changelog-feed.md` covers how the app reads a feed.
 - **One screen and one list.** Both sources share one set of read flags and one "new posts" label in the account menu.
 - **Every list comes from the stored posts,** so a type, label, or section GitHub adds appears without an app release.
 - **Labels are a filter, not groups,** because a post has many labels and would show in several places.
 - **A blog post's section is the first category in its feed entry.** The blog's other categories are loose tags with case variants of one another, so they would make poor groups.
+- **A bookmark keeps a post the user may need again,** such as the notice of a service GitHub is about to shut down. A bookmarked post marked Done leaves every other list and stays in Bookmarked, where it can no longer be marked, only opened or have its bookmark removed.
+- **Bookmarked is a list of the news screen, not part of the inbox's Bookmarked,** because a post is not a thread. It shows only while a post is bookmarked, and a user who has it open when the last bookmark goes lands in All posts.
+- **A post has no reminder.** A bookmark covers coming back to a post, and a reminder would also need alerts, which news never raises.
 - **A post stays until the user marks it Done.** Posts that vanish on a timer would leave a user who checks less than monthly with posts they never saw.
 - **A blog video shows as a play box, not a thumbnail.** The blog embeds videos as YouTube links. Loading the thumbnail would add a Google host to the content security policy and tell Google which post the user read.
 - **A failed check is quiet** unless no post is stored, because missing news costs the user little.
@@ -479,11 +482,11 @@ When a newer GitThreads saved the local data, the app opens on an out-of-date sc
 
 GitThreads keeps a thread for as long as GitHub lists it, Done or not. Once GitHub drops the thread, the app deletes it too, so the local data doesn't grow without end. GitHub keeps notifications for 3 months unless the user saves them there ([About notifications](https://docs.github.com/en/subscriptions-and-notifications/concepts/about-notifications), checked 2026-12-25). A bookmarked thread, or one with a reminder, is never deleted this way, because the bookmark or reminder is the user's own choice to keep it. It leaves Inbox and stays in Bookmarked or Reminders, and the app deletes it once it has neither. Done also deletes a thread's cached conversation, unless the thread is bookmarked or has a reminder.
 
-Export saves a backup of the signed-in account's user-owned data: threads, bookmarks, reminders, read and cleared state, and settings. It holds no token and no cached conversations. A backup made for another account is refused.
+Export saves a backup of the signed-in account's user-owned data: threads, bookmarks (those on news posts too), reminders, read and cleared state, and settings. It holds no token and no cached conversations. A backup made for another account is refused.
 
 Import merges a backup into the local data and deletes nothing:
 
-- A bookmark in either place stays a bookmark, and an event read or cleared in either place stays that way.
+- A bookmark in either place stays a bookmark, on a thread or a news post, and an event read or cleared in either place stays that way.
 - A reminder is added to a thread that has none, and the local one wins when both exist. One the user already opened doesn't alert again.
 - For a thread's read state, Mark as unread, Done, and unsubscribe, the side with newer activity wins, and the local data wins a tie.
 - The backup's alert settings, sidebar choices, theme, and shortcuts setting replace the local ones. Read project changes comes back On only while the current sign-in has the scope.

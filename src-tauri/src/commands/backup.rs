@@ -14,7 +14,8 @@ use crate::backup::format::{BackupError, BackupPreferences, ExportError, ImportS
 use crate::backup::import::{self, ImportFailure, UrlRules};
 use crate::diagnostics::event::{BackupOp, FailureKind};
 use crate::diagnostics::{self, DiagEvent};
-use crate::dto::{InboxChanged, SessionStatus};
+use crate::dto::{InboxChanged, NewsChangeSource, NewsChanged, SessionStatus};
+use crate::news::check::NEWS_CHANGED_EVENT;
 use crate::state::{AppState, lock_db};
 use crate::sync::poller::INBOX_CHANGED_EVENT;
 
@@ -157,6 +158,9 @@ pub async fn import_data(app: AppHandle) -> Result<ImportOutcome, BackupError> {
     let summary = merged.map_err(import_refused)?;
     alerts::refresh_badge(&app);
     let _ = app.emit(INBOX_CHANGED_EVENT, InboxChanged::from_import());
+    // The user asked for this change, as with Refresh, so the UI applies it at once.
+    let source = NewsChangeSource::Refresh;
+    let _ = app.emit(NEWS_CHANGED_EVENT, NewsChanged { source });
     Ok(ImportOutcome::Imported(summary))
 }
 
