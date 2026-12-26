@@ -29,6 +29,7 @@
     "db:migration": "node scripts/db-migration.mjs",
     "mock-server": "tsx mock-server/src/server.ts",
     "mock:tick": "tsx mock-server/src/tick-cli.ts",
+    "mock:reset-db": "node scripts/reset-mock-db.mjs",
     "dev:mock": "tsx mock-server/src/dev-mock.ts",
     "dev:mock-app": "GITTHREADS_MOCK=1 GITTHREADS_API_URL=http://127.0.0.1:4010 GITTHREADS_GRAPHQL_URL=http://127.0.0.1:4010/graphql GITTHREADS_OAUTH_URL=http://127.0.0.1:4010 tauri dev",
     "debug:mock": "tsx mock-server/src/dev-mock.ts debug",
