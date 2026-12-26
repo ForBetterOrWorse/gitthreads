@@ -107,6 +107,17 @@ Each entry has a kind:
 - **Recheck:** remove `returnFocusRef`, then run "should close on {Escape} and return focus to where it was" in `src/app.test.tsx`.
 - **If fixed:** remove the ref.
 
+### `Dialog` covers the focus ring of its scrolling body
+
+- **Primer:** `Dialog` scrolls its body in a wrapper that takes no props. The wrapper takes focus only by Tab, and only once it measures that its content overflows, so it can't be the dialog's initial focus. A ring on the wrapper is partly covered: by the line under the header at the top, and by the scrolled content at the bottom.
+- **Without the workaround:** press `?`. The ring around the shortcuts list is cut off at the top and bottom, and the list is two Tab stops.
+- **Workaround:** `src/components/dialogs/shortcuts-dialog.module.css` makes the wrapper a frame that doesn't scroll. `Dialog.Body` scrolls inside it and takes focus, and the frame draws the ring over both. The frame also sets Primer's internal `--can-scroll`, which keeps the line above the footer.
+- **Kind:** missing option.
+- **Confirmed:** 38.49.0, 2026-12-26.
+- **Upstream:** no report found in a search on 2026-12-26.
+- **Recheck:** remove the rules for `.content`, then press `?` and check that all four sides of the ring are equally thick, and that Tab stops on the list once. No test covers this.
+- **If fixed:** remove the rules, and the `tabIndex`, `role`, and label on `Dialog.Body` if the wrapper can take the initial focus.
+
 ## Lists and pickers
 
 ### `ActionList` has no prop to highlight a row that a field controls

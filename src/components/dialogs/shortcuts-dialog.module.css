@@ -67,3 +67,35 @@
 .banner {
   margin-block-end: var(--base-size-16);
 }
+
+/*
+ * Primer's wrapper around the content is a frame here, and the content scrolls inside it. The frame draws the content's focus ring,
+ * as in the conversation pane: on the scrolling element itself, the rows would paint over the ring.
+ */
+:has(> .content) {
+  /* Primer shows the line above the footer only while the wrapper itself scrolls. This keeps the line on. */
+  --can-scroll: 1;
+
+  display: flex;
+  flex-direction: column;
+}
+
+/* Positioned, so the visually hidden text scrolls with the content. Otherwise it overflows the frame, and Primer makes the frame a second Tab stop. */
+.content {
+  position: relative;
+}
+
+.content:focus-visible {
+  outline: none;
+}
+
+/* The z-index lifts the ring above the line under the header, which would cover its top edge. */
+:has(> .content:focus-visible)::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  outline: var(--focus-outline-width) solid var(--focus-outlineColor);
+  outline-offset: var(--focus-outline-offset);
+  pointer-events: none;
+}

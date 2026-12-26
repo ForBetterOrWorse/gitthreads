@@ -23,6 +23,15 @@ describe('ShortcutsDialog', () => {
     usePreferencesStore.setState({ singleKeyShortcuts: false });
   });
 
+  it('should open with focus on the list, so the arrow keys scroll it', async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+
+    await user.click(screen.getByRole('button', { name: 'Open' }));
+
+    expect(screen.getByRole('region', { name: 'Shortcut list' })).toHaveFocus();
+  });
+
   it('should show a slash but read "or" to screen readers for the selection action', async () => {
     const user = userEvent.setup();
     render(<Harness />);
