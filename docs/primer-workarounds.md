@@ -96,7 +96,29 @@ Each entry has a kind:
 - **Recheck:** replace the `Dialog` with `ConfirmationDialog`, then run "should keep the rule and return to its button after Cancel" in `src/components/settings/auto-done-settings.test.tsx`.
 - **If fixed:** use `ConfirmationDialog` and pass it the return target.
 
+### A dialog forgets where focus was in strict mode
+
+- **Primer:** `Dialog` records the focused element while it renders, and drops the record once it has restored focus. React's strict mode runs the restore once right after mounting, so the next record is the dialog's own field.
+- **Without the workaround:** in the development build, open the command palette and press Esc. Focus is lost.
+- **Workaround:** `CommandPalette` in `src/components/command-palette/command-palette.tsx` passes its own `returnFocusRef`.
+- **Kind:** bug.
+- **Confirmed:** 38.49.0, 2026-12-26.
+- **Upstream:** no report found in a search on 2026-12-26.
+- **Recheck:** remove `returnFocusRef`, then run "should close on {Escape} and return focus to where it was" in `src/app.test.tsx`.
+- **If fixed:** remove the ref.
+
 ## Lists and pickers
+
+### `ActionList` has no prop to highlight a row that a field controls
+
+- **Primer:** its highlight for such a row (background, side bar, and outline in forced colors) depends on the internal `data-is-active-descendant` attribute. The `active` prop doesn't draw it on an `option`.
+- **Without the workaround:** the arrow keys in the command palette show no highlight.
+- **Workaround:** `rowProps` in `src/components/command-palette/command-palette.tsx` sets the attribute.
+- **Kind:** missing option.
+- **Confirmed:** 38.49.0, 2026-12-26.
+- **Upstream:** no report found in a search on 2026-12-26.
+- **Recheck:** look for `data-is-active-descendant` in the CSS of `ActionList`, then press Down in the palette. No test covers the look.
+- **If fixed:** use the supported prop.
 
 ### `SelectPanel` lists chosen values first only behind a flag
 
@@ -126,7 +148,7 @@ Each entry has a kind:
 
 - **Primer:** `ActionList.Item` sets `aria-labelledby` to its text plus its trailing visual. An `aria-label` on the item is ignored, because `aria-labelledby` wins.
 - **Without the workaround:** a screen reader says "web (3)" for a repository in a collapsed sidebar menu, and "web, 3 unread" for the same repository in the expanded sidebar.
-- **Workaround:** `NavStripMenuItem` in `src/components/nav-strip/nav-strip-menu-button.tsx` clears `aria-labelledby` and sets `aria-label`.
+- **Workaround:** `NavStripMenuItem` in `src/components/nav-strip/nav-strip-menu-button.tsx` clears `aria-labelledby` and sets `aria-label`. The results in `src/components/command-palette/command-palette.tsx` do the same, so their names hold the state and leave out "Jump to".
 - **Kind:** missing option.
 - **Confirmed:** 38.49.0 and 38.50.0, 2026-12-22.
 - **Upstream:** none found.

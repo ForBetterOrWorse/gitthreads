@@ -263,6 +263,23 @@ A reminder is upcoming until its time comes. It is then due until the user opens
 - **It works offline and during a rate limit,** and on a thread with held updates, because it never reaches GitHub and hides nothing.
 - **Nothing comes due while the screen is locked or the app is closed.** It comes due at the unlock or the next launch.
 
+## Command palette
+
+The palette, opened with `Cmd+K`, or `Ctrl+K` on Windows and Linux, finds and opens any thread the app holds. Its main use is a thread that no list shows, such as a pull request an Auto-done rule marked Done, so the user can read it again or set a reminder on it. It is modeled on GitHub's own palette.
+
+- **It searches every stored thread, in every repository and state.** List search answers "which threads in this list", and leaves out Done threads outside Bookmarked and Reminders. Both match text by the same rule: each word is part of the title or is the complete number. Threads that are not Done come first.
+- **A pasted GitHub link or `owner/repo#123` names one item.** A link to a comment counts as its item.
+- **The last row always leads to GitHub,** to its issue search or to the item the user named, so a thread the app doesn't hold is one key away. The app sends no request itself and doesn't check that the page exists.
+- **Enter acts on what the user typed.** Pressed before the results arrive, it waits for them, because pasting a link and pressing Enter at once is common.
+- **A result opens in the list that shows it:** Inbox, or for a Done thread Reminders or Bookmarked. A Done thread in neither opens in the conversation pane alone. It joins no list and no count until the user sets a reminder or a bookmark on it.
+- **It has no repository scope,** unlike GitHub's palette, which starts from the page the user is on ([GitHub Command Palette](https://docs.github.com/en/get-started/accessibility/github-command-palette), checked 2026-12-26). Each result names its repository instead.
+- **No button opens it.** It is in the Keyboard shortcuts dialog, and follows the Keyboard shortcuts setting, which is On by default.
+
+### Known gaps
+
+- GitHub keeps notifications for 3 months, so an older thread isn't found unless it is bookmarked or has a reminder.
+- The palette doesn't run commands, and doesn't show GitHub's own search results.
+
 ## Read, unread, and Done
 
 - **Only a real update makes a thread unread.** GitHub marks a thread unread for every event that notifies the user, and many ask nothing of them. A real update is a comment, a review, a push, a merge, close, or reopen, a review request or assignment that names the user, or a failed workflow run. Everything else is housekeeping, such as a label, a title edit, or a review request for someone else. Housekeeping never marks a thread unread, moves it up, brings it back from Done, alerts, or counts in the badge. When the app can't tell, it counts a real update, because missing one costs more than showing a stale thread (`docs/adr/2026-12-19-quiet-housekeeping-updates.md`).
