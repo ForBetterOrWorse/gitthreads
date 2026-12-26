@@ -98,7 +98,7 @@ fn read_threads(conn: &Connection) -> rusqlite::Result<Vec<BackupThread>> {
                 unread_remote, local_unread, updated_at, last_read_at, bookmarked, bookmarked_at,
                 is_done, subject_html_url, unread_since, repo_owner_avatar_url, owner_type,
                 is_author, subject_state, close_reason, is_draft, unsubscribed, reminder_at,
-                reminder_seen_at
+                reminder_seen_at, never_read_before
          FROM thread ORDER BY id",
     )?;
     stmt.query_map([], |row| {
@@ -132,6 +132,7 @@ fn read_threads(conn: &Connection) -> rusqlite::Result<Vec<BackupThread>> {
             unsubscribed: row.get(26)?,
             reminder_at: row.get(27)?,
             reminder_seen_at: row.get(28)?,
+            never_read_before: row.get(29)?,
         })
     })?
     .collect()
