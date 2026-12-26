@@ -144,6 +144,8 @@ function matchesThreadNav(thread: Thread, nav: Exclude<NavKey, { kind: 'attentio
       return thread.bookmarked;
     case 'reminders':
       return thread.reminder !== null;
+    case 'done':
+      return thread.isDone;
     case 'repo':
       return !thread.isDone && thread.repoFullName === nav.repo && homeOf(thread) === 'repo';
     case 'authored':
@@ -226,6 +228,11 @@ export function showsReminders(nav: NavKey, scope: 'view' | 'all', query: string
   return nav.kind === 'reminders' && !(scope === 'all' && query.trim() !== '');
 }
 
+/** Whether the list on screen is Done. A search of all repositories started there is not. */
+export function showsDone(nav: NavKey, scope: 'view' | 'all', query: string): boolean {
+  return nav.kind === 'done' && !(scope === 'all' && query.trim() !== '');
+}
+
 /** An attention item is as new as its latest event, a thread item as its thread's last real update (`activityAt`, which housekeeping does not move). */
 export function itemTime(item: ListItem): string {
   return item.attention?.latestEventAt ?? item.thread.activityAt;
@@ -233,17 +240,22 @@ export function itemTime(item: ListItem): string {
 
 /**
  * Attention views give one item per uncleared attention item, and the other views one item per thread. Inbox gives every non-Done
- * thread once, Bookmarked every bookmarked thread, and Reminders every thread with a reminder, Done or not; the rest give the threads
- * whose home is that list. Reminders is ordered by reminder (`byReminder`), and every other list newest first.
+ * thread once, Bookmarked every bookmarked thread, Reminders every thread with a reminder, Done or not, and Done every Done thread; the
+ * rest give the threads whose home is that list. Reminders is ordered by reminder (`byReminder`), and every other list newest first.
  * Searching all repositories gives every non-Done thread once.
- * The filters apply to every view but Reminders, which takes only Type and Reminder. A search of all repositories started there takes
- * only Type. An attention item filters by its thread's type and status, and by its own read state and teams.
+ * The filters apply to every view but Reminders and Done. Reminders takes only Type and Reminder, and a search of all repositories
+ * started there only Type. Done, and a search started there, takes Type, Status, and Author. An attention item filters by its thread's type and status, and by its own read state and teams.
  */
 export function selectItems(threads: Thread[], options: SelectOptions): ListItem[] {
   const { nav, filters, query, scope } = options;
   const terms = parseTerms(query);
   // The other filters are hidden in Reminders, and one carried over from another list must not narrow what the user can't clear.
-  const applied: ListFilters = nav.kind === 'reminders' ? { ...filters, statuses: [], checks: [], authors: [], readStates: [] } : filters;
+  let applied = filters;
+  if (nav.kind === 'reminders') {
+    applied = { ...filters, statuses: [], checks: [], authors: [], readStates: [] };
+  } else if (nav.kind === 'done') {
+    applied = { ...filters, checks: [], readStates: [] };
+  }
   if (showsReminders(nav, scope, query)) {
     return reminderItems(threads, applied, terms);
   }

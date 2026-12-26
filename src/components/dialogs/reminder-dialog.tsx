@@ -6,7 +6,7 @@ import { focusAfterLastInput, focusPane } from '../../hooks/focus-pane';
 import { checkCustomTime, defaultCustomTime, presetTime, reminderPresets, type CustomTimeProblem, type PresetId } from '../../inbox/reminder-times';
 import type { Thread } from '../../ipc/bindings/Thread';
 import { upcomingReminder } from '../../inbox/reminder-state';
-import { applyPending, useInboxStore } from '../../store/inbox-store';
+import { lookupThreads, useInboxStore } from '../../store/inbox-store';
 import { useViewStore, type ReminderTarget } from '../../store/view-store';
 import { formatDateTime } from '../app-shell/format-time';
 import { SubjectIcon } from '../thread-list/subject-icon';
@@ -57,7 +57,9 @@ export function ReminderDialog() {
   const target = useViewStore((state) => state.reminderDialog);
   const threads = useInboxStore((state) => state.threads);
   const pending = useInboxStore((state) => state.pending);
-  const thread = useMemo(() => (target === null ? undefined : applyPending(threads, pending).find((candidate) => candidate.rowKey === target.rowKey)), [target, threads, pending]);
+  const openedThread = useInboxStore((state) => state.openedThread);
+  const doneThreads = useInboxStore((state) => state.doneThreads);
+  const thread = useMemo(() => (target === null ? undefined : lookupThreads(threads, pending, doneThreads, openedThread).find((candidate) => candidate.rowKey === target.rowKey)), [target, threads, pending, doneThreads, openedThread]);
   // A sync removed the thread.
   const gone = target !== null && thread === undefined;
 
@@ -81,6 +83,8 @@ function ReminderForm({ thread }: { thread: Thread }) {
   const [value, setValue] = useState<CalendarDateTime | null>(() => defaultCustomTime(openedAt));
   const [problem, setProblem] = useState<CustomTimeProblem | null>(null);
   const firstChoiceRef = useRef<HTMLInputElement>(null);
+  const bannerRef = useRef<HTMLElement>(null);
+  const currentTimeId = useId();
   const fieldRef = useRef<DateTimeFieldHandle>(null);
   const formId = useId();
   const title = reminder ? 'Change reminder' : 'Set reminder';
@@ -130,12 +134,22 @@ function ReminderForm({ thread }: { thread: Thread }) {
   ];
 
   return (
-    <Dialog title={title} subtitle={subtitle} width="large" position={{ narrow: 'fullscreen', regular: 'center' }} initialFocusRef={firstChoiceRef} onClose={close} footerButtons={footerButtons}>
+    <Dialog title={title} subtitle={subtitle} width="large" position={{ narrow: 'fullscreen', regular: 'center' }} initialFocusRef={reminder ? bannerRef : firstChoiceRef} onClose={close} footerButtons={footerButtons}>
       <form id={formId} onSubmit={handleSubmit}>
         <Stack gap="normal">
           {reminder ? (
-            <Banner variant="info" title="Current reminder" hideTitle actionsLayout="inline" primaryAction={<Banner.PrimaryAction onClick={handleRemove}>Remove reminder</Banner.PrimaryAction>}>
-              <Banner.Description>{`Set for ${formatDateTime(reminder.dueAt)}.`}</Banner.Description>
+            // Focus starts here, not on its button, so that Return right after opening removes nothing.
+            <Banner
+              ref={bannerRef}
+              tabIndex={-1}
+              aria-describedby={currentTimeId}
+              variant="info"
+              title="Current reminder"
+              hideTitle
+              actionsLayout="inline"
+              primaryAction={<Banner.PrimaryAction onClick={handleRemove}>Remove reminder</Banner.PrimaryAction>}
+            >
+              <Banner.Description id={currentTimeId}>{`Set for ${formatDateTime(reminder.dueAt)}.`}</Banner.Description>
             </Banner>
           ) : null}
           <RadioGroup name="reminder-time" onChange={(selected) => setChoice(selected as PresetId | 'custom')}>

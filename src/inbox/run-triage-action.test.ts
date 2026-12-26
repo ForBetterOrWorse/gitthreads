@@ -47,6 +47,15 @@ describe('runTriageAction', () => {
     });
   });
 
+  it.each<TriageKind>(['done', 'read', 'unsubscribe', 'subscribe'])('should send nothing for %s on a Done thread', (kind) => {
+    useInboxStore.setState({ threads: [makeThread({ id: 'a', isDone: true, bookmarked: true })] });
+    const applyAction = vi.spyOn(useInboxStore.getState(), 'applyAction').mockResolvedValue(undefined);
+
+    runTriageAction(kind, ['a']);
+
+    expect(applyAction).not.toHaveBeenCalled();
+  });
+
   it('should unsubscribe only from the targets that have a subscription to change', () => {
     const unsubscribe = vi.fn(() => ok);
     installTauriMocks({ unsubscribe });

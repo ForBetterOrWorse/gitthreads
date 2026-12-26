@@ -1,6 +1,7 @@
 import { BaseStyles, ThemeProvider } from '@primer/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppShell } from './components/app-shell/app-shell';
+import { CommandPalette } from './components/command-palette/command-palette';
 import { CopyNoticePill } from './components/copy-notice/copy-notice-pill';
 import { ReminderDialog } from './components/dialogs/reminder-dialog';
 import { ShortcutsDialog } from './components/dialogs/shortcuts-dialog';
@@ -101,6 +102,7 @@ function SignedInApp() {
       <KeySequenceHint />
       <CopyNoticePill />
       <ReminderDialog />
+      <CommandPalette />
       {shortcutsOpen ? (
         <ShortcutsDialog
           returnFocusRef={shortcutsReturnFocusRef}

@@ -29,6 +29,7 @@ function navigationShortcuts(): Shortcut[] {
     { keys: [backShortcut()], action: 'Go back from Settings, GitHub status, or sign-in' },
     { keys: ['Escape'], action: "Close the thread or post you're reading" },
     { keys: ['/'], action: 'Go to search' },
+    { keys: ['Mod+K'], action: 'Open the command palette' },
     { keys: ['Shift+S'], action: 'Open the filter menu' },
     { keys: ['n'], action: 'Load new notifications or posts' },
     { keys: ['?'], action: 'Show keyboard shortcuts' },
@@ -106,7 +107,7 @@ export function ShortcutsDialog({ onClose, onOpenSettings, returnFocusRef }: Sho
 
   return (
     <Dialog title="Keyboard shortcuts" width="large" returnFocusRef={returnFocusRef} onClose={onClose} footerButtons={[{ buttonType: 'primary', content: 'Done', autoFocus: true, onClick: onClose }]}>
-      {singleKeyShortcuts ? null : <Banner variant="info" title="You haven't enabled keyboard shortcuts." primaryAction={<Banner.PrimaryAction onClick={onOpenSettings}>Go to Settings</Banner.PrimaryAction>} className={styles.banner} />}
+      {singleKeyShortcuts ? null : <Banner variant="info" title="Keyboard shortcuts are off." primaryAction={<Banner.PrimaryAction onClick={onOpenSettings}>Go to Settings</Banner.PrimaryAction>} className={styles.banner} />}
       <Stack gap="spacious">
         <ShortcutSection label="Navigation" shortcuts={navigationShortcuts()} />
         <ShortcutSection label="Thread actions" shortcuts={THREAD_ACTIONS} />

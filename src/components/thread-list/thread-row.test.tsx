@@ -2,6 +2,7 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { ListItem } from '../../inbox/select-items';
+import { usePreferencesStore } from '../../store/preferences-store';
 import { makeThread } from '../conversation/conversation-fixtures';
 import { teamLabel, ThreadRow } from './thread-row';
 
@@ -101,6 +102,7 @@ describe('ThreadRow', () => {
 
   it('should run a More actions item without opening the thread', async () => {
     const user = userEvent.setup();
+    usePreferencesStore.setState({ singleKeyShortcuts: false });
     const handlers = setupRow({ key: 't1', thread: makeThread({ id: 't1', unsubscribed: false }), attention: null });
 
     await user.click(screen.getByRole('button', { name: 'More actions' }));

@@ -1,0 +1,98 @@
+/* The page's color, as in GitHub's palette, in place of Primer's dialog color. */
+.dialog {
+  background-color: var(--bgColor-default);
+}
+
+/* The one scroller in the dialog. The rest of the height goes to the header and a margin outside the dialog, which closes it on a click. */
+.scroller {
+  overflow-y: auto;
+  max-block-size: min(28rem, calc(100dvh - 12rem));
+  /* Keeps the highlighted row's side bar off the dialog's edge, in line with the field's. */
+  padding-inline: var(--base-size-8);
+}
+
+/* An input otherwise keeps its default width beside a long level, and pushes the Clear button out. */
+.field input {
+  min-inline-size: 0;
+}
+
+.lead {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--base-size-8);
+}
+
+.level {
+  display: flex;
+  gap: var(--base-size-4);
+}
+
+/* Narrow enough that both names leave room to type. */
+.name {
+  overflow: hidden;
+  max-inline-size: min(10rem, 18vw);
+  color: var(--fgColor-default);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Starts where the field's text does, past the gap Primer leaves after a leading visual. */
+.completion {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-start: calc(100% + var(--base-size-8));
+  inline-size: max-content;
+  white-space: pre;
+  pointer-events: none;
+  transform: translateY(-50%);
+}
+
+.completion[data-clipped='true'],
+.typed {
+  visibility: hidden;
+}
+
+.done {
+  gap: var(--base-size-4);
+  margin-inline-start: var(--base-size-8);
+}
+
+.external {
+  margin-inline-start: var(--base-size-8);
+  color: var(--fgColor-muted);
+}
+
+.note {
+  margin: 0;
+  color: var(--fgColor-muted);
+  font-size: var(--text-body-size-medium);
+}
+
+.title {
+  overflow-wrap: anywhere;
+}
+
+.number {
+  color: var(--fgColor-muted);
+  font-weight: var(--base-text-weight-normal);
+  white-space: nowrap;
+}
+
+.jump {
+  visibility: hidden;
+  white-space: nowrap;
+}
+
+.jump[data-shown='true'] {
+  visibility: visible;
+}
+
+.visuallyHidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

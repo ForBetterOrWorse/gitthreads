@@ -40,7 +40,7 @@ describe('ShortcutsDialog', () => {
     render(<Harness onOpenSettings={onOpenSettings} />);
     await user.click(screen.getByRole('button', { name: 'Open' }));
 
-    expect(screen.getByText("You haven't enabled keyboard shortcuts.")).toBeInTheDocument();
+    expect(screen.getByText('Keyboard shortcuts are off.')).toBeInTheDocument();
     await user.click(screen.getAllByRole('button', { name: 'Go to Settings' })[0]);
 
     expect(onOpenSettings).toHaveBeenCalledTimes(1);
@@ -52,7 +52,7 @@ describe('ShortcutsDialog', () => {
     render(<Harness />);
     await user.click(screen.getByRole('button', { name: 'Open' }));
 
-    expect(screen.queryByText("You haven't enabled keyboard shortcuts.")).not.toBeInTheDocument();
+    expect(screen.queryByText('Keyboard shortcuts are off.')).not.toBeInTheDocument();
     expect(screen.queryAllByRole('button', { name: 'Go to Settings' })).toHaveLength(0);
   });
 });

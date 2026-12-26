@@ -6,6 +6,18 @@ import { makeThread } from './conversation-fixtures';
 import { openItemOnGithub, openItemsOnGithub } from './open-on-github';
 
 describe('openItemOnGithub', () => {
+  beforeEach(() => useInboxStore.setState({ openedThread: null }));
+
+  it('should open the page of an opened thread that no list shows', async () => {
+    const openOnGithub = vi.fn();
+    installTauriMocks({ open_on_github: openOnGithub });
+    useInboxStore.setState({ threads: [], pending: new Map(), openedThread: makeThread({ id: 'found', rowKey: 'acme/web#9', isDone: true, unread: false }) });
+
+    openItemOnGithub('acme/web#9');
+
+    await vi.waitFor(() => expect(openOnGithub).toHaveBeenCalledWith({ threadId: 'found', target: { kind: 'thread', newSince: null } }));
+  });
+
   it('should open the thread page', async () => {
     const openOnGithub = vi.fn();
     installTauriMocks({ open_on_github: openOnGithub });

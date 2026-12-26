@@ -30,6 +30,7 @@ function ancestorIdsOf(nav: NavKey, shown: SidebarShown): string[] {
       return [];
     case 'bookmarked':
     case 'reminders':
+    case 'done':
       return [];
     case 'authored':
       return [PRIORITY_SECTION_ID];
@@ -102,6 +103,7 @@ export function NavTree() {
         <NavItem navKey={{ kind: 'inbox' }} label="Inbox" count={tree.inboxUnread} current={current} icon={<InboxIcon />} />
         {shown.bookmarked ? <NavItem navKey={{ kind: 'bookmarked' }} label="Bookmarked" count={tree.bookmarkedUnread} current={current} icon={PRIORITY_ICONS['bookmarked']} /> : null}
         {shown.reminders ? <NavItem navKey={{ kind: 'reminders' }} label="Reminders" count={tree.remindersDue} countNoun="due" current={current} icon={PRIORITY_ICONS.reminders} /> : null}
+        {shown.done ? <NavItem navKey={{ kind: 'done' }} label="Done" count={0} current={current} icon={PRIORITY_ICONS.done} /> : null}
         {hasPriority ? (
           <SidebarSection id={PRIORITY_SECTION_ID} title="Priority">
             {shown.yourPrs ? <NavItem navKey={{ kind: 'authored', subject: 'pr' }} label="Your PRs" count={tree.authored.prs} current={current} icon={PRIORITY_ICONS['your-prs']} /> : null}

@@ -6,9 +6,13 @@ paths:
 
 # Database schema and backups
 
-The schema lives in `src-tauri/src/db/migrations/`, and migrations are append-only. `docs/architecture.md` ("Migrations") explains how the runner applies them.
+The schema lives in `src-tauri/src/db/migrations/`, and released migrations are append-only. `docs/architecture.md` ("Migrations") explains how the runner applies them.
 
-- **Adding a migration.** Add `NNNN_<slug>.sql`, append it to `MIGRATIONS`, bump `SCHEMA_VERSION`, and update `schema_snapshot.sql` (regeneration is in `docs/development.md`). A released migration file is never edited.
+- **One migration per release.** Before a schema change, run `pnpm db:migration`. It compares the migration files with the latest release and names the file to use, so there is no need to read the others. CI runs it too, and it fails on a second unreleased file or a change to a released one.
+  - **It names an unreleased file:** make the change in that file, even when another pull request added it. Edit its statements so it goes straight from the last release to the schema you want, instead of adding a column and then altering it. `SCHEMA_VERSION` stays the same.
+  - **It says to add a file:** add `NNNN_<slug>.sql`, append it to `MIGRATIONS`, and bump `SCHEMA_VERSION`.
+  - **Either way:** update `schema_snapshot.sql` (regeneration is in `docs/development.md`).
+- **After editing an unreleased migration,** a database that already ran it won't run it again. Tell the owner to reset the mock database (`docs/development.md`, "Reset the mock database"). Never write code to repair such a database.
 - **What a migration may do.** It changes structure by adding (`ALTER TABLE ... ADD COLUMN` with a default) or rebuilding (create-copy-drop-rename), and never drops data the app still uses. It may also clear a derived column (one the next sync rebuilds, such as `ci_pr_checked_for`) so new columns get filled in, or fill an empty derived value. It never drops or changes what the user chose. It may convert a user-owned value into a new shape only when the result has the same effect and a test proves it, as the migration that turned Auto-done switches into rules does. Why: `docs/adr/2026-12-07-derived-column-migrations.md` and `docs/adr/2026-12-25-auto-done-rule-format.md`.
 - **Columns that decide whether a row shows.** A migration that adds one (such as `activity_at`) also fills it for existing rows that no sync or check will fill.
 - **Backups.** A migration that touches a user-owned column of `thread`, `attention_event`, `alert_rule`, or `auto_done_filter` also updates `src-tauri/src/backup/` (export, `validate`, `merge`), and bumps `BACKUP_VERSION` when an older app could not read the new file.

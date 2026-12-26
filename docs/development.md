@@ -106,13 +106,13 @@ After a change to a Rust type that the UI receives, run `pnpm gen:types`. It reg
 | Job              | Runs on                                                           | What it checks                                                                                                                                                                                                                     |
 | ---------------- | ----------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `lint-workflows` | Ubuntu                                                            | `actionlint` and `zizmor` on the workflow files                                                                                                                                                                                    |
-| `test-webview`   | Ubuntu                                                            | `pnpm check:tauri-versions`, `pnpm lint`, `pnpm format:check` (Prettier and `cargo fmt`), `pnpm typecheck`, `pnpm test`, `pnpm build:web`                                                                                          |
+| `test-webview`   | Ubuntu                                                            | `pnpm check:tauri-versions`, `pnpm db:migration` (one migration per release), `pnpm lint`, `pnpm format:check` (Prettier and `cargo fmt`), `pnpm typecheck`, `pnpm test`, `pnpm build:web`                                         |
 | `rust-systems`   | Ubuntu                                                            | Picks the systems `test-rust` runs on (see below)                                                                                                                                                                                  |
 | `test-rust`      | macOS 26, Windows, and Ubuntu 24.04, each on its own, when needed | `pnpm build:web`, then `pnpm lint:rust` and `pnpm test:rust`. On Ubuntu it also runs `pnpm gen:types` and fails when `src/ipc/bindings/` changes, so a binding you did not regenerate and commit fails the run                     |
 | `ci-passed`      | Ubuntu                                                            | Passes when every job above passed or was skipped. On a pull request other than the release PR, a macOS leg that was cancelled also passes. The ruleset requires this one check, because the `test-rust` legs vary by pull request |
 
 - **`test-rust` runs only where it can catch something.** Each change gets the Rust checks once before it ships, so CI spends no runners checking the same code twice:
-  - A pull request that changes a file that can affect these checks runs every leg. Those files are `src-tauri/`, `.cargo/`, `src/ipc/bindings/`, `ci.yml`, `pnpm-lock.yaml` (the web build's tools ship a separate binary per system), and the ones that Rust tests load: `src/test/ui-rules-fixture.json`, `src/test/auto-done-rules-fixture.json`, and `docs/diagnostic-log.md`. A Rust test that starts reading another file outside `src-tauri/` needs it added to `paths` in `ci.yml`.
+  - A pull request that changes a file that can affect these checks runs every leg. Those files are `src-tauri/`, `.cargo/`, `src/ipc/bindings/`, `ci.yml`, `pnpm-lock.yaml` (the web build's tools ship a separate binary per system), and the ones that Rust tests load: `src/test/ui-rules-fixture.json`, `src/test/auto-done-rules-fixture.json`, `src/test/thread-search-fixture.json`, and `docs/diagnostic-log.md`. A Rust test that starts reading another file outside `src-tauri/` needs it added to `paths` in `ci.yml`.
   - Any other pull request skips `test-rust`.
   - The release PR reruns after every merge and covers everything merged since the last release.
   - Both skip a leg that already passed on the same code. Each pass is recorded as a workflow artifact named after the system and a hash of those files. Two pull requests that each passed alone make new code once both are merged, so the release PR runs every leg on the combination. A record expires after 30 days, which only costs another run.
@@ -177,7 +177,7 @@ Each account's database holds only that account's rows. Sign-out closes the data
 
 ### Reset the mock database
 
-Do this when a change makes cached data stale, such as a new field in a cached conversation. Quit the app first, then move the mock accounts folder and the mock pointer file from the data folder (see "Local data") to the trash, so they can be restored. The commands skip whichever of the two is missing. The parentheses keep the `cd` inside the command, so the terminal stays in the folder you ran it from:
+Do this when a change makes cached data stale, such as a new field in a cached conversation, or when an unreleased migration was edited. A database that already ran the migration never runs it again. Quit the app first, then move the mock accounts folder and the mock pointer file from the data folder (see "Local data") to the trash, so they can be restored. The commands skip whichever of the two is missing. The parentheses keep the `cd` inside the command, so the terminal stays in the folder you ran it from:
 
 ```bash
 # macOS
@@ -227,6 +227,10 @@ GITTHREADS_UPDATE_UI_RULES_FIXTURE=1 cargo test --manifest-path src-tauri/Cargo.
 ### The Auto-done rules fixture
 
 `src/test/auto-done-rules-fixture.json` lists complete and incomplete Auto-done rules, because the rule form and the Rust core both decide which rules can be saved. Edit it by hand when the requirements change. The Rust test `should_agree_with_the_form_on_which_auto_done_rules_are_complete` and the tests in `src/components/settings/auto-done-draft.test.ts` read it.
+
+### The thread search fixture
+
+`src/test/thread-search-fixture.json` lists titles, numbers, and queries with whether they match, because list search runs in the webview and the command palette's search runs in Rust. Edit it by hand when the rule changes. The tests in `src/inbox/select-items.test.ts` and `src-tauri/src/db/thread_search.rs` read it.
 
 ### Diagnostic log
 

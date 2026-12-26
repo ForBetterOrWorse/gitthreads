@@ -121,6 +121,87 @@ pub fn require_github(url: String) -> Result<String, AppError> {
     }
 }
 
+/// One issue, pull request, or discussion, as a search query names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemRef {
+    pub owner: String,
+    pub repo: String,
+    pub number: i64,
+    /// Whether the query is a discussion link, the one form that says so.
+    pub is_discussion: bool,
+}
+
+impl ItemRef {
+    /// `owner/repo#123`.
+    pub fn label(&self) -> String {
+        format!("{}/{}#{}", self.owner, self.repo, self.number)
+    }
+
+    /// The item's GitHub page. GitHub redirects an `issues` page to the pull request of that
+    /// number.
+    pub fn url(&self) -> Result<String, AppError> {
+        let page = if self.is_discussion {
+            "discussions"
+        } else {
+            "issues"
+        };
+        require_github(format!(
+            "{GITHUB_PREFIX}{}/{}/{page}/{}",
+            self.owner, self.repo, self.number
+        ))
+    }
+}
+
+/// An issue or pull request number written in digits only.
+pub(crate) fn parse_number(digits: &str) -> Option<i64> {
+    digits
+        .bytes()
+        .all(|b| b.is_ascii_digit())
+        .then(|| digits.parse().ok())
+        .flatten()
+}
+
+/// The item `query` names, as `owner/repo#123` or as its github.com link with any suffix, query,
+/// or fragment. `None` for anything else, which is searched as text.
+pub fn parse_item(query: &str) -> Option<ItemRef> {
+    if query.contains(char::is_whitespace) {
+        return None;
+    }
+    let item = |owner: &str, repo: &str, number: &str, is_discussion| {
+        if !is_safe_segment(owner) || !is_safe_segment(repo) {
+            return None;
+        }
+        Some(ItemRef {
+            owner: owner.to_owned(),
+            repo: repo.to_owned(),
+            number: parse_number(number)?,
+            is_discussion,
+        })
+    };
+    if is_github_url(query) {
+        let url = Url::parse(query).ok()?;
+        let mut segments = url.path_segments()?;
+        let (owner, repo) = (segments.next()?, segments.next()?);
+        let (kind, number) = (segments.next()?, segments.next()?);
+        return matches!(kind, "issues" | "pull" | "discussions")
+            .then(|| item(owner, repo, number, kind == "discussions"))
+            .flatten();
+    }
+    let (repo_full_name, number) = query.split_once('#')?;
+    let (owner, repo) = repo_full_name.split_once('/')?;
+    item(owner, repo, number, false)
+}
+
+/// GitHub's search of issues and pull requests for `text`.
+pub fn issue_search_url(text: &str) -> Result<String, AppError> {
+    let mut url =
+        Url::parse(&format!("{GITHUB_PREFIX}search")).map_err(|_| AppError::ForeignLink)?;
+    url.query_pairs_mut()
+        .append_pair("q", text)
+        .append_pair("type", "issues");
+    require_github(url.into())
+}
+
 /// The repo's Actions page filtered to `branch` and `outcome`. GitHub's run search takes the run
 /// conclusion as its `is:` filter. Used when a CI notification cannot be tied to one run.
 pub fn runs_url(

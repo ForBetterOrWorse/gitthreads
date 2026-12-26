@@ -4,7 +4,7 @@ import type { Source } from '../ipc/bindings/Source';
 import type { ThreadCheckStatus } from '../ipc/bindings/ThreadCheckStatus';
 import { parseItemKey } from '../inbox/select-items';
 
-export type NavKey = { kind: 'inbox' } | { kind: 'attention'; category?: AttentionCategory } | { kind: 'bookmarked' } | { kind: 'reminders' } | { kind: 'authored'; subject: 'pr' | 'issue' } | { kind: 'repo'; repo: string };
+export type NavKey = { kind: 'inbox' } | { kind: 'attention'; category?: AttentionCategory } | { kind: 'bookmarked' } | { kind: 'reminders' } | { kind: 'done' } | { kind: 'authored'; subject: 'pr' | 'issue' } | { kind: 'repo'; repo: string };
 
 /** `other` is every subject that is not a pull request or an issue, such as a discussion, a release, or a CI run. */
 export type TypeFilter = 'pull-request' | 'issue' | 'other';
@@ -53,10 +53,10 @@ export type NewUpdatesRefusal = { rowKey: string; holdId: number; message: strin
 export type ReminderTarget = { rowKey: string; itemKey: string; opener: HTMLElement | null };
 
 /** The Sidebar settings pages, one per part of the inbox sidebar that can be hidden. */
-export type SidebarPage = 'bookmarked' | 'priority' | 'viewer' | 'organizations' | 'people';
+export type SidebarPage = 'bookmarked' | 'done' | 'priority' | 'viewer' | 'organizations' | 'people';
 
-/** The Desktop alerts settings pages. Inbox has none, because it has no alert of its own. Reminders has no Sidebar page, because its row shows whenever a reminder exists. */
-export type AlertPage = SidebarPage | 'reminders';
+/** The Desktop alerts settings pages. Inbox and Done have none, because they have no alert of their own. Reminders has no Sidebar page, because its row shows whenever a reminder exists. */
+export type AlertPage = Exclude<SidebarPage, 'done'> | 'reminders';
 
 export type SettingsSection = 'general' | 'data' | 'permissions' | 'about' | 'replace-token' | 'auto-done' | `alerts-${AlertPage}` | `sidebar-${SidebarPage}`;
 
@@ -92,6 +92,7 @@ type ViewState = {
   failure: Failure | null;
   newUpdatesRefusal: NewUpdatesRefusal | null;
   reminderDialog: ReminderTarget | null;
+  paletteOpen: boolean;
   /** The open thread's unread anchor, captured when it opened and before marking it read. `since` is `null` when the thread had nothing new. Open on GitHub sends it so the page opens at the first new event. */
   dividerSince: { rowKey: string; since: string | null } | null;
   /** Shows the Settings page. Without a section it keeps the one last shown. */
@@ -129,6 +130,8 @@ type ViewState = {
   /** Takes a list item key. A reminder belongs to the whole thread, whichever of its items was picked. */
   openReminderDialog: (itemKey: string, opener: HTMLElement | null) => void;
   closeReminderDialog: () => void;
+  openPalette: () => void;
+  closePalette: () => void;
   setDividerSince: (dividerSince: { rowKey: string; since: string | null } | null) => void;
 };
 
@@ -150,6 +153,7 @@ export const useViewStore = create<ViewState>()((set, get) => ({
   failure: null,
   newUpdatesRefusal: null,
   reminderDialog: null,
+  paletteOpen: false,
   dividerSince: null,
   openSettings: (section) =>
     set((state) => ({
@@ -193,5 +197,7 @@ export const useViewStore = create<ViewState>()((set, get) => ({
   setNewUpdatesRefusal: (newUpdatesRefusal) => set({ newUpdatesRefusal }),
   openReminderDialog: (itemKey, opener) => set({ reminderDialog: { rowKey: parseItemKey(itemKey).rowKey, itemKey, opener } }),
   closeReminderDialog: () => set({ reminderDialog: null }),
+  openPalette: () => set({ paletteOpen: true }),
+  closePalette: () => set({ paletteOpen: false }),
   setDividerSince: (dividerSince) => set({ dividerSince }),
 }));

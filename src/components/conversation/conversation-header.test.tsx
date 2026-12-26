@@ -2,6 +2,7 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useInboxStore } from '../../store/inbox-store';
+import { usePreferencesStore } from '../../store/preferences-store';
 import { useSyncStore } from '../../store/sync-store';
 import { useViewStore } from '../../store/view-store';
 import { installTauriMocks } from '../../test/tauri-mocks';
@@ -11,6 +12,7 @@ import { ConversationHeader } from './conversation-header';
 
 describe('ConversationHeader', () => {
   beforeEach(() => {
+    usePreferencesStore.setState({ singleKeyShortcuts: false });
     useInboxStore.setState({ threads: [], pending: new Map() });
     useViewStore.setState({ failure: null, openId: null, selection: new Set() });
     useSyncStore.setState({ syncStatus: null });

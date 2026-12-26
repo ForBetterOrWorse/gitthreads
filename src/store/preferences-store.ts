@@ -5,7 +5,7 @@ const COLOR_MODE_KEY = 'gitthreads:color-mode';
 const SIDEBAR_ROWS_KEY = 'gitthreads:sidebar-rows';
 
 /** Sidebar rows that are Off until the user turns them On. Every other row is On by default. */
-export const SIDEBAR_ROWS_OFF_BY_DEFAULT: readonly string[] = ['category:team-review-requested'];
+export const SIDEBAR_ROWS_OFF_BY_DEFAULT: readonly string[] = ['category:team-review-requested', 'group:done'];
 
 export type SidebarRows = Record<string, boolean>;
 
@@ -14,6 +14,7 @@ export type ColorModePreference = 'auto' | 'light' | 'dark' | 'dark_dimmed';
 const COLOR_MODES: readonly ColorModePreference[] = ['light', 'dark', 'dark_dimmed'];
 
 type PreferencesState = {
+  /** On until the user turns it Off. */
   singleKeyShortcuts: boolean;
   /** Persists to `localStorage`. An unavailable storage keeps the choice for this session only. */
   setSingleKeyShortcuts: (singleKeyShortcuts: boolean) => void;
@@ -68,19 +69,15 @@ function writeSidebarRows(rows: SidebarRows): void {
 
 function readSingleKeyShortcuts(): boolean {
   try {
-    return localStorage.getItem(SINGLE_KEY_SHORTCUTS_KEY) === 'true';
+    return localStorage.getItem(SINGLE_KEY_SHORTCUTS_KEY) !== 'false';
   } catch {
-    return false;
+    return true;
   }
 }
 
 function writeSingleKeyShortcuts(singleKeyShortcuts: boolean): void {
   try {
-    if (singleKeyShortcuts) {
-      localStorage.setItem(SINGLE_KEY_SHORTCUTS_KEY, 'true');
-    } else {
-      localStorage.removeItem(SINGLE_KEY_SHORTCUTS_KEY);
-    }
+    localStorage.setItem(SINGLE_KEY_SHORTCUTS_KEY, String(singleKeyShortcuts));
   } catch {
     // Storage is unavailable, so the preference resets on the next launch.
   }

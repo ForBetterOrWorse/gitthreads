@@ -5,6 +5,8 @@ import type { AttentionCategory } from '../ipc/bindings/AttentionCategory';
 import type { Inbox } from '../ipc/bindings/Inbox';
 import type { InboxChangeSource } from '../ipc/bindings/InboxChangeSource';
 import type { Thread } from '../ipc/bindings/Thread';
+import { openItem } from '../inbox/open-item';
+import { currentItems } from '../inbox/run-triage-action';
 import { parseItemKey, resolveItem } from '../inbox/select-items';
 import { emitMockEvent, installTauriMocks } from '../test/tauri-mocks';
 import { useInboxStore, type TriageKind } from './inbox-store';
@@ -74,7 +76,7 @@ function makeThread(id: string, overrides: Partial<Thread> = {}): Thread {
 describe('inbox store', () => {
   beforeEach(() => {
     useInboxStore.setState(useInboxStore.getInitialState(), true);
-    useViewStore.setState({ failure: null, screen: 'inbox', openId: null, selection: new Set() });
+    useViewStore.setState({ failure: null, screen: 'inbox', nav: { kind: 'inbox' }, openId: null, selection: new Set() });
     usePreferencesStore.setState({ singleKeyShortcuts: false });
     useWindowFocusStore.setState({ focused: true });
     vi.restoreAllMocks();
@@ -1065,6 +1067,209 @@ describe('inbox store', () => {
       await useInboxStore.getState().removeReminder('a');
 
       expect([...useViewStore.getState().selection]).toEqual(['b']);
+    });
+  });
+
+  describe('an opened thread that no list shows', () => {
+    const dueAt = '2026-02-01T09:00:00.000Z';
+    const reminder = { dueAt, isDue: false, leavesAt: null };
+    const found = makeThread('z', { isDone: true, unread: false });
+    const keyed = () =>
+      useInboxStore
+        .getState()
+        .lookupThreads()
+        .find((thread) => thread.rowKey === 'z');
+    const rowKeys = (threads: Thread[] | null) => threads?.map((thread) => thread.rowKey);
+
+    function openFound() {
+      useInboxStore.setState({ threads: [makeThread('a'), makeThread('b')], openedThread: found });
+      useViewStore.setState({ openId: 'z' });
+    }
+
+    it('should forget it when the reader opens something else or closes it', () => {
+      openFound();
+      useViewStore.getState().setOpenId(null);
+
+      expect(useInboxStore.getState().openedThread).toBeNull();
+      expect(keyed()).toBeUndefined();
+    });
+
+    it('should use the snapshot row once a sync brings the thread back', () => {
+      openFound();
+      useInboxStore.setState({ threads: [makeThread('z', { title: 'back' })] });
+
+      expect(keyed()?.title).toBe('back');
+    });
+
+    it('should keep it in Reminders after another thread opens while a sync is held, though the reader left before the save ended', async () => {
+      const answer = deferred<ActionOutcome>();
+      installTauriMocks({ set_reminder: () => answer.promise });
+      openFound();
+      useInboxStore.setState({ incoming: [makeThread('a'), makeThread('b'), makeThread('c')] });
+
+      const saving = useInboxStore.getState().setReminder('z', dueAt);
+      expect(keyed()?.reminder).toEqual(reminder);
+      useViewStore.getState().setOpenId('a');
+      answer.resolve({ threads: [makeThread('z', { isDone: true, unread: false, reminder })], removedRowKeys: [] });
+      await saving;
+      useViewStore.getState().setOpenId('b');
+
+      expect(useInboxStore.getState().threads.find((thread) => thread.rowKey === 'z')?.reminder).toEqual(reminder);
+      useInboxStore.getState().showHeld();
+      expect(useInboxStore.getState().threads.find((thread) => thread.rowKey === 'z')?.reminder).toEqual(reminder);
+    });
+
+    it('should not add a second row when a sync brought the thread in during the save', async () => {
+      const answer = deferred<ActionOutcome>();
+      installTauriMocks({ set_bookmarked: () => answer.promise });
+      openFound();
+
+      const saving = useInboxStore.getState().applyAction('bookmark', ['z']);
+      useInboxStore.setState({ threads: [makeThread('z')], incoming: [makeThread('z')] });
+      answer.resolve({ threads: [makeThread('z', { bookmarked: true })], removedRowKeys: [] });
+      await saving;
+
+      expect(rowKeys(useInboxStore.getState().threads)).toEqual(['z']);
+      expect(rowKeys(useInboxStore.getState().incoming)).toEqual(['z']);
+      expect(useInboxStore.getState().threads[0].bookmarked).toBe(true);
+    });
+
+    it.each([
+      { name: 'a reminder', command: 'set_reminder', act: () => useInboxStore.getState().setReminder('z', dueAt), message: "Couldn't set the reminder." },
+      { name: 'a bookmark', command: 'set_bookmarked', act: () => useInboxStore.getState().applyAction('bookmark', ['z']), message: "Couldn't bookmark" },
+    ])('should roll back $name that cannot be saved and leave the thread unlisted', async ({ command, act, message }) => {
+      installTauriMocks({
+        [command]: () => {
+          throw new Error('disk full');
+        },
+      });
+      openFound();
+
+      await act();
+
+      expect(keyed()).toEqual(found);
+      expect(rowKeys(useInboxStore.getState().threads)).toEqual(['a', 'b']);
+      expect(useViewStore.getState().failure?.message).toContain(message);
+    });
+
+    it('should stay open with the right state through bookmark and remove bookmark', async () => {
+      const removal = deferred<ActionOutcome>();
+      installTauriMocks({ set_bookmarked: ({ bookmarked }) => (bookmarked ? { threads: [makeThread('z', { isDone: true, unread: false, bookmarked: true })], removedRowKeys: [] } : removal.promise) });
+      openFound();
+
+      await useInboxStore.getState().applyAction('bookmark', ['z']);
+      expect(keyed()?.bookmarked).toBe(true);
+      expect(rowKeys(useInboxStore.getState().threads)).toEqual(['a', 'b', 'z']);
+      const removing = useInboxStore.getState().applyAction('unbookmark', ['z']);
+      expect(keyed()?.bookmarked).toBe(false);
+      removal.resolve({ threads: [], removedRowKeys: ['z'] });
+      await removing;
+
+      expect(keyed()?.bookmarked).toBe(false);
+      expect(rowKeys(useInboxStore.getState().threads)).toEqual(['a', 'b']);
+      expect(useViewStore.getState().openId).toBe('z');
+    });
+  });
+
+  describe('the Done list', () => {
+    const dueAt = '2026-02-01T09:00:00.000Z';
+    const reminder = { dueAt, isDue: false, leavesAt: null };
+    const done = (id: string, overrides: Partial<Thread> = {}) => makeThread(id, { isDone: true, unread: false, ...overrides });
+    const listed = () => currentItems().map((item) => item.key);
+    const inbox = (threads: Thread[]) => ({ threads, sync, rateLimitHold: null, queueFailing: { kinds: [], autoDone: false, retryAt: null } });
+    let stored: Thread[];
+
+    beforeEach(() => {
+      stored = [done('z')];
+    });
+
+    async function openDoneList(commands: Parameters<typeof installTauriMocks>[0] = {}) {
+      installTauriMocks({ list_done_threads: () => stored, get_inbox: () => inbox(useInboxStore.getState().threads), ...commands });
+      useViewStore.getState().setNav({ kind: 'done' });
+      await vi.waitFor(() => expect(listed()).toEqual(stored.map((thread) => thread.rowKey)));
+    }
+
+    it('should add a thread marked Done while it is open', async () => {
+      await openDoneList();
+      await useInboxStore.getState().subscribe();
+
+      stored = [done('a'), done('z')];
+      await emitMockEvent('inbox-changed', { source: 'userAction' });
+
+      await vi.waitFor(() => expect(listed()).toEqual(['a', 'z']));
+    });
+
+    it('should show a reminder set from it in Reminders', async () => {
+      useInboxStore.setState({ threads: [makeThread('a')] });
+      await openDoneList({ set_reminder: () => ({ threads: [done('z', { reminder })], removedRowKeys: [] }) });
+
+      await useInboxStore.getState().setReminder('z', dueAt);
+      useViewStore.getState().setNav({ kind: 'reminders' });
+
+      expect(listed()).toEqual(['z']);
+    });
+
+    it('should keep the row, without its bookmark, when the last bookmark is removed', async () => {
+      stored = [done('z', { bookmarked: true })];
+      useInboxStore.setState({ threads: stored });
+      const answer = deferred<ActionOutcome>();
+      await openDoneList({ set_bookmarked: () => answer.promise });
+
+      const removing = useInboxStore.getState().applyAction('unbookmark', ['z']);
+      expect(currentItems().map((item) => item.thread.bookmarked)).toEqual([false]);
+      stored = [done('z')];
+      answer.resolve({ threads: [], removedRowKeys: ['z'] });
+      await removing;
+
+      expect(currentItems().map((item) => item.thread.bookmarked)).toEqual([false]);
+    });
+
+    it('should not show the old row again when a sync reads the list while an action is saving', async () => {
+      const reads: { resolve: (threads: Thread[]) => void }[] = [];
+      await openDoneList();
+      installTauriMocks({
+        set_bookmarked: () => ({ threads: [done('z', { bookmarked: true })], removedRowKeys: [] }),
+        get_inbox: () => inbox([]),
+        list_done_threads: () => {
+          const read = deferred<Thread[]>();
+          reads.push(read);
+          return read.promise;
+        },
+      });
+      await useInboxStore.getState().subscribe();
+
+      const saving = useInboxStore.getState().applyAction('bookmark', ['z']);
+      await vi.waitFor(() => expect(reads).toHaveLength(1));
+      await emitMockEvent('inbox-changed', { source: 'sync' });
+      reads[0].resolve([done('z', { bookmarked: true })]);
+      await saving;
+
+      expect(currentItems().map((item) => item.thread.bookmarked)).toEqual([true]);
+    });
+
+    it('should keep its rows selected through a held sync', async () => {
+      useInboxStore.setState({ threads: [makeThread('a')] });
+      await openDoneList({ get_inbox: () => inbox([makeThread('a'), makeThread('b')]) });
+      await useInboxStore.getState().subscribe();
+      useViewStore.setState({ selection: new Set(['z']) });
+
+      await emitMockEvent('inbox-changed', { source: 'sync' });
+      await vi.waitFor(() => expect(useInboxStore.getState().incoming).not.toBeNull());
+
+      expect([...useViewStore.getState().selection]).toEqual(['z']);
+    });
+
+    it('should keep an open thread in the pane when a held sync returns it to Inbox', async () => {
+      await openDoneList({ get_inbox: () => inbox([makeThread('z')]) });
+      await useInboxStore.getState().subscribe();
+      openItem('z', 'key');
+
+      stored = [];
+      await emitMockEvent('inbox-changed', { source: 'sync' });
+      await vi.waitFor(() => expect(listed()).toEqual([]));
+
+      expect(useInboxStore.getState().incoming).not.toBeNull();
+      expect(resolveItem(useInboxStore.getState().lookupThreads(), 'z')).not.toBeNull();
     });
   });
 });

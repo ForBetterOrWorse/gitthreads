@@ -37,6 +37,7 @@ const ALERT_SECTIONS: Section[] = [
 
 const SIDEBAR_SECTIONS: Section[] = [
   { id: 'sidebar-bookmarked', label: 'Bookmarked', rulePage: { kind: 'sidebar', page: 'bookmarked' } },
+  { id: 'sidebar-done', label: 'Done', rulePage: { kind: 'sidebar', page: 'done' } },
   { id: 'sidebar-priority', label: 'Priority', rulePage: { kind: 'sidebar', page: 'priority' } },
   { id: 'sidebar-viewer', label: 'Your repositories', rulePage: { kind: 'sidebar', page: 'viewer' } },
   { id: 'sidebar-organizations', label: 'Organizations', rulePage: { kind: 'sidebar', page: 'organizations' } },

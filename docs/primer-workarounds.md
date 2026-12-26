@@ -96,7 +96,29 @@ Each entry has a kind:
 - **Recheck:** replace the `Dialog` with `ConfirmationDialog`, then run "should keep the rule and return to its button after Cancel" in `src/components/settings/auto-done-settings.test.tsx`.
 - **If fixed:** use `ConfirmationDialog` and pass it the return target.
 
+### A dialog forgets where focus was in strict mode
+
+- **Primer:** `Dialog` records the focused element while it renders, and drops the record once it has restored focus. React's strict mode runs the restore once right after mounting, so the next record is the dialog's own field.
+- **Without the workaround:** in the development build, open the command palette and press Esc. Focus is lost.
+- **Workaround:** `CommandPalette` in `src/components/command-palette/command-palette.tsx` passes its own `returnFocusRef`.
+- **Kind:** bug.
+- **Confirmed:** 38.49.0, 2026-12-26.
+- **Upstream:** no report found in a search on 2026-12-26.
+- **Recheck:** remove `returnFocusRef`, then run "should close on {Escape} and return focus to where it was" in `src/app.test.tsx`.
+- **If fixed:** remove the ref.
+
 ## Lists and pickers
+
+### `ActionList` has no prop to highlight a row that a field controls
+
+- **Primer:** its highlight for such a row (background, side bar, and outline in forced colors) depends on the internal `data-is-active-descendant` attribute. The `active` prop doesn't draw it on an `option`.
+- **Without the workaround:** the arrow keys in the command palette show no highlight.
+- **Workaround:** `rowProps` in `src/components/command-palette/command-palette.tsx` sets the attribute.
+- **Kind:** missing option.
+- **Confirmed:** 38.49.0, 2026-12-26.
+- **Upstream:** no report found in a search on 2026-12-26.
+- **Recheck:** look for `data-is-active-descendant` in the CSS of `ActionList`, then press Down in the palette. No test covers the look.
+- **If fixed:** use the supported prop.
 
 ### `SelectPanel` lists chosen values first only behind a flag
 
@@ -126,12 +148,23 @@ Each entry has a kind:
 
 - **Primer:** `ActionList.Item` sets `aria-labelledby` to its text plus its trailing visual. An `aria-label` on the item is ignored, because `aria-labelledby` wins.
 - **Without the workaround:** a screen reader says "web (3)" for a repository in a collapsed sidebar menu, and "web, 3 unread" for the same repository in the expanded sidebar.
-- **Workaround:** `NavStripMenuItem` in `src/components/nav-strip/nav-strip-menu-button.tsx` clears `aria-labelledby` and sets `aria-label`.
+- **Workaround:** `NavStripMenuItem` in `src/components/nav-strip/nav-strip-menu-button.tsx` clears `aria-labelledby` and sets `aria-label`. The results in `src/components/command-palette/command-palette.tsx` do the same, so a thread's name holds its state and leaves out "Jump to", and a suggestion's name says whether it is an owner or a repository.
 - **Kind:** missing option.
 - **Confirmed:** 38.49.0 and 38.50.0, 2026-12-22.
 - **Upstream:** none found.
 - **Recheck:** remove only `aria-labelledby={undefined}`, then run "should name a button and a menu item with its unread count" in `src/components/nav-strip/nav-strip.test.tsx`.
 - **If fixed:** remove `aria-labelledby={undefined}` and keep `aria-label`.
+
+### `TextInput` describes the field with its leading visual
+
+- **Primer:** adds the leading visual's id to the field's `aria-describedby`, with no way to opt out. `aria-hidden` on the visual's content doesn't help, because Chromium builds the description from it anyway.
+- **Without the workaround:** inside a repository, a screen reader reads the command palette's level twice, in the field's name and in its description.
+- **Workaround:** `fieldRef` in `src/components/command-palette/command-palette.tsx` removes the attribute.
+- **Kind:** missing option.
+- **Confirmed:** 38.49.0, 2026-12-26, in Chromium's accessibility tree.
+- **Upstream:** not searched.
+- **Recheck:** remove the `removeAttribute` call, then run "should add the suggested level on Tab and search inside it" in `src/components/command-palette/command-palette.test.tsx`.
+- **If fixed:** use the supported option and remove `fieldRef`.
 
 ### A label tooltip replaces the button's name
 
@@ -165,6 +198,17 @@ Confirmed by reading the source of 38.49.0 and 38.50.0 on 2026-12-22. Upstream: 
 | `Banner` has no live role.                                                                                                               | Screen readers don't announce a banner that appears.                                                               | `useAnnounceOnShow` (`docs/architecture.md`, "Screen reader announcements"). Keep it for messages that aren't banners.                                                                                                                        | Intentional design |
 | `Link` underlines at rest only with `inline`, and only inside an element with `data-a11y-link-underlines="true"`.                        | Links inside a sentence have no underline until hovered.                                                           | The `underline` prop in `src/components/link.tsx`.                                                                                                                                                                                            | Intentional design |
 | `@primer/primitives` 11.10.1 has no color for a mention of the signed-in user, which github.com has.                                     | Mentions of the user don't match github.com.                                                                       | `--color-user-mention-fg` in `src/global.css`.                                                                                                                                                                                                | Missing option     |
+
+### `TextInput.Action` leaves `keybindingHint` out of its types
+
+- **Primer:** passes the prop on to its `IconButton`, which shows the shortcut in the tooltip, but the types don't list it.
+- **Without the workaround:** the Clear button in the command palette can't show its shortcut without a type error.
+- **Workaround:** `CLEAR_HINT` in `src/components/command-palette/command-palette.tsx` is spread onto the button.
+- **Kind:** bug.
+- **Confirmed:** 38.49.0, 2026-12-26.
+- **Upstream:** not searched.
+- **Recheck:** pass `keybindingHint` directly, then run `pnpm typecheck`.
+- **If fixed:** pass the prop directly and remove `CLEAR_HINT`.
 
 ## Tests only
 

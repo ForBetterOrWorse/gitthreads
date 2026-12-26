@@ -7,6 +7,7 @@ pub mod conversations;
 pub mod news;
 pub mod permissions;
 pub mod rows;
+pub mod thread_search;
 pub mod threads;
 pub mod update_events;
 
@@ -18,7 +19,7 @@ use rusqlite::{Connection, OpenFlags};
 use crate::diagnostics::event::{DbFailureKind, DbOp};
 use crate::diagnostics::{self, DiagEvent};
 
-pub const SCHEMA_VERSION: i32 = 16;
+pub const SCHEMA_VERSION: i32 = 15;
 
 const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [
     include_str!("migrations/0001_initial.sql"),
@@ -36,7 +37,6 @@ const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [
     include_str!("migrations/0013_attention_event_teams.sql"),
     include_str!("migrations/0014_project_permissions.sql"),
     include_str!("migrations/0015_thread_author_and_checks.sql"),
-    include_str!("migrations/0016_reminders.sql"),
 ];
 
 /// Why opening the app's database failed.

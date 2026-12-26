@@ -4,6 +4,7 @@ import type { Thread } from '../ipc/bindings/Thread';
 import type { ThreadAttention } from '../ipc/bindings/ThreadAttention';
 import type { ThreadCheckStatus } from '../ipc/bindings/ThreadCheckStatus';
 import { NO_FILTERS, type ListFilters, type NavKey, type ReadFilter, type StatusFilter } from '../store/view-store';
+import searchFixture from '../test/thread-search-fixture.json';
 import { buildNavTree } from './build-nav-tree';
 import { isItemUnread, itemKey, listNoun, parseItemKey, resolveItem, selectItems, showsRepoName, teamsInList } from './select-items';
 
@@ -61,6 +62,10 @@ function select(threads: Thread[], options: Partial<Parameters<typeof selectItem
 }
 
 describe('selectItems', () => {
+  it.each(searchFixture)('should agree with the thread search on whether "$query" matches "$title" #$number', ({ title, number, query, matches }) => {
+    expect(select([makeThread({ title, number })], { query })).toHaveLength(matches ? 1 : 0);
+  });
+
   describe('Inbox', () => {
     it('should list every non-Done thread once as a thread item, including one with attention items', () => {
       const mentioned = makeThread({ attention: [item('mention'), item('assign')] });
@@ -401,6 +406,27 @@ describe('selectItems', () => {
 
     expect(select(input, { nav: { kind: 'repo', repo: 'acme/web' } })).toEqual([newest.id, mid.id, old.id]);
     expect(input).toEqual([old, newest, mid]);
+  });
+});
+
+describe('the Done list', () => {
+  const done: NavKey = { kind: 'done' };
+  const finished = () => [makeThread({ id: 'older', isDone: true, unread: false }), makeThread({ id: 'newer', isDone: true, unread: false, activityAt: '2026-02-01T00:00:00Z' })];
+
+  it('should list the Done threads newest first, which Inbox leaves out', () => {
+    const threads = [...finished(), makeThread({ id: 'open' })];
+
+    expect(select(threads, { nav: done })).toEqual(['newer', 'older']);
+    expect(select(threads)).toEqual(['open']);
+  });
+
+  it.each<[string, Partial<ListFilters>, string[]]>([
+    ['a Read and a check filter carried over, which are hidden there', { readStates: ['unread'], checks: ['failing'] }, ['newer', 'older']],
+    ['a Type filter', { types: ['pull-request'] }, []],
+    ['an Author filter', { authors: ['bot'] }, []],
+    ['a Status filter', { statuses: ['merged'] }, []],
+  ])('should apply only the filters it shows, given %s', (_name, filters, expected) => {
+    expect(select(finished(), { nav: done, filters: { ...NO_FILTERS, ...filters } })).toEqual(expected);
   });
 });
 
