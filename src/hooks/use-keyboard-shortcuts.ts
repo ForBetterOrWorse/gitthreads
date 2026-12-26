@@ -21,7 +21,7 @@ import { useSyncStore } from '../store/sync-store';
 import { useViewStore } from '../store/view-store';
 import { focusPane, type Pane } from './focus-pane';
 import { isEditableElement } from './is-editable-element';
-import { inboxCursor, newsCursor, stepBack, targetId, targetIds, toggleSelected, type ListCursor } from './list-cursor';
+import { inboxCursor, newsCursor, stepBack, targetId, targetIds, toggleSelected, unlistedPaneId, type ListCursor } from './list-cursor';
 import { navigateToListScreen, type ListScreen } from './navigate-to-list-screen';
 
 const CONVERSATION_PANE_SELECTOR = '#conversation-pane';
@@ -85,7 +85,9 @@ function copyTargetLink(event: KeyboardEvent): boolean {
     reportLinkCopy(copyLink(post.url));
     return true;
   }
-  const id = targetId(inboxCursor(), target?.closest(CONVERSATION_PANE_SELECTOR) != null);
+  const cursor = inboxCursor();
+  const inPane = target?.closest(CONVERSATION_PANE_SELECTOR) != null;
+  const id = targetId(cursor, inPane) ?? unlistedPaneId(cursor, inPane);
   if (id === null) {
     return false;
   }
@@ -282,8 +284,9 @@ export function useKeyboardShortcuts({ onShowShortcuts }: UseKeyboardShortcutsOp
       // Caps Lock turns a plain `r` into `'R'`, so the letter picks the action and Shift alone picks the direction.
       const key = event.key.toLowerCase();
       const cursor = inboxCursor();
+      const unlisted = unlistedPaneId(cursor, inConversation);
       if (TRIAGE_KEYS.has(key)) {
-        const keys = targetIds(cursor, inConversation);
+        const keys = key === 'b' && unlisted !== null ? [unlisted] : targetIds(cursor, inConversation);
         if (keys.length === 0) {
           return;
         }
@@ -299,13 +302,13 @@ export function useKeyboardShortcuts({ onShowShortcuts }: UseKeyboardShortcutsOp
         event.preventDefault();
         return;
       }
-      const id = targetId(cursor, inConversation);
+      const id = targetId(cursor, inConversation) ?? (key === 'x' ? null : unlisted);
       if (id === null) {
         return;
       }
       switch (key) {
         case 'o':
-          openItemsOnGithub(targetIds(cursor, inConversation));
+          openItemsOnGithub(unlisted === null ? targetIds(cursor, inConversation) : [unlisted]);
           break;
         case 'x':
           toggleSelected(cursor, id);

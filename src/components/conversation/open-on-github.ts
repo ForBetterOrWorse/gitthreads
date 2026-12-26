@@ -21,7 +21,7 @@ function linkFor(key: string): { threadId: string; target: LinkTarget } {
   const { rowKey, category } = parseItemKey(key);
   const thread = useInboxStore
     .getState()
-    .visibleThreads()
+    .lookupThreads()
     .find((candidate) => candidate.rowKey === rowKey);
   if (thread === undefined) {
     throw new Error(`No row ${rowKey} in the inbox`);

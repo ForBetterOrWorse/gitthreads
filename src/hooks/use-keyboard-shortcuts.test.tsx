@@ -6,6 +6,7 @@ import type { ReactNode } from 'react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NewsList } from '../components/news/news-list';
 import { NewsNav } from '../components/news/news-nav';
+import { ReminderDialog } from '../components/dialogs/reminder-dialog';
 import { KeySequenceHint } from '../components/key-sequence-hint/key-sequence-hint';
 import { ThreadList } from '../components/thread-list/thread-list';
 import { setAnnouncer } from '../components/live-region/announce';
@@ -106,14 +107,79 @@ describe('useKeyboardShortcuts', () => {
       threads: [thread({ id: 'a', title: 'Alpha' }), thread({ id: 'b', title: 'Beta', unread: false, bookmarked: true, updatedAt: '2026-05-01T12:00:00Z' })],
       incoming: null,
       pending: new Map(),
+      openedThread: null,
       applyAction,
     });
     useSyncStore.setState({ syncStatus: null });
     usePreferencesStore.setState({ singleKeyShortcuts: true });
-    useViewStore.setState({ screen: 'inbox', nav: { kind: 'repo', repo: 'acme/frontend' }, filters: NO_FILTERS, query: '', scope: 'view', selection: new Set(), focusedId: null, openId: null, failure: null });
+    useViewStore.setState({ screen: 'inbox', nav: { kind: 'repo', repo: 'acme/frontend' }, filters: NO_FILTERS, query: '', scope: 'view', selection: new Set(), focusedId: null, openId: null, failure: null, reminderDialog: null });
   });
 
   afterEach(() => setAnnouncer(null));
+
+  describe('in the pane of an open thread that no list shows', () => {
+    async function openUnlisted(overrides: Partial<Thread> = {}) {
+      const user = userEvent.setup();
+      render(
+        <>
+          <Harness />
+          <ReminderDialog />
+        </>
+      );
+      const found = thread({ id: 'z', title: 'Zeta', isDone: true, unread: false, ...overrides });
+      act(() => {
+        useInboxStore.setState({ openedThread: found });
+        useViewStore.setState({ openId: 'z' });
+      });
+      act(() => screen.getByRole('region', { name: 'Conversation' }).focus());
+      return user;
+    }
+
+    it('should open the reminder dialog with H and keep it open', async () => {
+      const user = await openUnlisted();
+
+      await user.keyboard('h');
+      await act(async () => undefined);
+
+      expect(screen.getByRole('dialog', { name: 'Set reminder' })).toHaveTextContent('Zeta');
+    });
+
+    it('should bookmark with B, and remove the bookmark with Shift+B once the thread is in the snapshot', async () => {
+      const user = await openUnlisted();
+
+      await user.keyboard('b');
+      act(() => useInboxStore.setState({ threads: [...useInboxStore.getState().threads, thread({ id: 'z', title: 'Zeta', isDone: true, bookmarked: true })] }));
+      await user.keyboard('{Shift>}b{/Shift}');
+
+      expect(actions()).toEqual([
+        ['bookmark', ['z']],
+        ['unbookmark', ['z']],
+      ]);
+    });
+
+    it.each(['e', 'r', '{Shift>}r{/Shift}', 'm', 'x'])('should do nothing with %s', async (key) => {
+      const user = await openUnlisted();
+
+      await user.keyboard(key);
+
+      expect(actions()).toEqual([]);
+      expect(useViewStore.getState().selection.size).toBe(0);
+    });
+
+    it.each([
+      { name: 'o', command: 'open_on_github', press: (user: ReturnType<typeof userEvent.setup>) => user.keyboard('o') },
+      { name: 'Copy link', command: 'copy_github_link', press: (user: ReturnType<typeof userEvent.setup>) => user.keyboard('{Meta>}{Shift>}c{/Shift}{/Meta}') },
+    ])('should send $name to Rust', async ({ command, press }) => {
+      const sent = vi.fn();
+      installTauriMocks({ [command]: sent });
+      vi.mocked(platform).mockReturnValue('macos');
+      const user = await openUnlisted();
+
+      await press(user);
+
+      await vi.waitFor(() => expect(sent).toHaveBeenCalledWith({ threadId: 'z', target: { kind: 'thread', newSince: null } }));
+    });
+  });
 
   describe('N', () => {
     function holdNewThread() {

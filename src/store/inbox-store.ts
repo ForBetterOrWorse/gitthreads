@@ -37,6 +37,19 @@ export function applyPending(threads: Thread[], pending: Map<string, ThreadPatch
   return visible;
 }
 
+/**
+ * The rows a list item key can name: the snapshot's with pending edits, and the opened thread that no list shows. Only lookups by key
+ * use it. A pending removal takes a Done thread's last bookmark or reminder, so the opened thread then shows as it was opened, with neither.
+ */
+export function lookupThreads(threads: Thread[], pending: Map<string, ThreadPatch | 'removed'>, openedThread: Thread | null): Thread[] {
+  const shown = applyPending(threads, pending);
+  if (openedThread === null || shown.some((thread) => thread.rowKey === openedThread.rowKey)) {
+    return shown;
+  }
+  const [patched = openedThread] = applyPending([openedThread], pending);
+  return [...shown, patched];
+}
+
 export type { TriageKind };
 
 const COMMANDS: Record<TriageKind, (ids: string[]) => Promise<ActionOutcome>> = {
@@ -142,13 +155,24 @@ function patchFor(kind: TriageKind, thread: Thread, targets: Target[]): ThreadPa
   return merged;
 }
 
-/** Every key an action receives comes from a row of the snapshot, so a missing row is a bug. */
+/** Every key an action receives comes from a row of the snapshot or from the opened thread, so a missing row is a bug. */
 function shownRow(threads: Thread[], rowKey: string): Thread {
   const row = threads.find((thread) => thread.rowKey === rowKey);
   if (row === undefined) {
     throw new Error(`No row ${rowKey} in the inbox snapshot`);
   }
   return row;
+}
+
+/** Adds the row of a thread no list shows, so that an action's outcome applies to it and can list it. A row a sync brought in meanwhile stays as it is. */
+function withRow(threads: Thread[], row: Thread | null): Thread[] {
+  return row === null || threads.some((thread) => thread.rowKey === row.rowKey) ? threads : [...threads, row];
+}
+
+/** The opened thread, when the snapshot has no row for it. Read before a command is sent, because the user may open something else before it answers. */
+function unlistedThread(): Thread | null {
+  const { threads, openedThread } = useInboxStore.getState();
+  return openedThread !== null && !threads.some((thread) => thread.rowKey === openedThread.rowKey) ? openedThread : null;
 }
 
 /** The ids of the events the list shows for one item, so the command touches only those. */
@@ -483,9 +507,16 @@ type InboxState = {
   hasNewUpdates: (rowKey: string) => boolean;
   /** Shows the held snapshot, new notifications and read updates alike. Leaves navigation and focus to the caller. */
   showHeld: () => void;
+  /**
+   * The open thread when no list showed it as it opened, such as a Done thread from a search. Lists and counts never see it
+   * (`lookupThreads`). Set before `openId`, and cleared when `openId` moves to another thread.
+   */
+  openedThread: Thread | null;
   /** Optimistic edits by row key, layered over `threads` until the matching `inbox-changed` arrives. */
   pending: Map<string, ThreadPatch | 'removed'>;
   visibleThreads: () => Thread[];
+  /** `lookupThreads` of the current state. */
+  lookupThreads: () => Thread[];
   setPending: (rowKey: string, change: ThreadPatch | 'removed') => void;
   clearPending: (rowKey: string) => void;
   /**
@@ -542,8 +573,10 @@ export const useInboxStore = create<InboxState>()((set, get) => ({
   showHeld: () => {
     set((state) => ({ threads: state.incoming ?? state.threads, incoming: null, announcedNew: new Set() }));
   },
+  openedThread: null,
   pending: new Map(),
   visibleThreads: () => applyPending(get().threads, get().pending),
+  lookupThreads: () => lookupThreads(get().threads, get().pending, get().openedThread),
   setPending: (rowKey, change) => set((state) => ({ pending: new Map(state.pending).set(rowKey, change) })),
   clearPending: (rowKey) =>
     set((state) => {
@@ -557,11 +590,12 @@ export const useInboxStore = create<InboxState>()((set, get) => ({
     }
     const targets: Target[] = keys.map((key) => ({ key, ...parseItemKey(key) }));
     const noun: Noun = targets.some((target) => target.category !== null) ? 'items' : 'threads';
-    // Read from the snapshot, which still holds a thread an earlier optimistic edit hid.
-    const shown = get().threads;
+    // Read without pending edits, so that a thread an earlier optimistic edit hid is still there.
+    const shown = lookupThreads(get().threads, new Map(), get().openedThread);
+    const unlisted = unlistedThread();
     const visibleByKey = new Map(
       get()
-        .visibleThreads()
+        .lookupThreads()
         .map((thread) => [thread.rowKey, thread])
     );
     const written = new Map<string, ThreadPatch | 'removed'>();
@@ -593,7 +627,7 @@ export const useInboxStore = create<InboxState>()((set, get) => ({
       return;
     }
     const applyOutcomes = (threads: Thread[]) => resolved.reduce((next, { outcome, sent }) => (sent === null ? applyOutcome(next, outcome, kind) : applyItemOutcome(next, kind, sent, outcome)), threads);
-    applyToSnapshots(applyOutcomes);
+    applyToSnapshots((current) => applyOutcomes(withRow(current, unlisted !== null && succeeded.some((target) => target.rowKey === unlisted.rowKey) ? unlisted : null)));
     settle(succeeded.map((target) => target.rowKey));
     if (announceResult) {
       announce(SUCCESS_MESSAGES[kind](succeeded.length === 1 ? shownRow(shown, succeeded[0].rowKey).title : `${succeeded.length} ${noun}`));
@@ -690,9 +724,10 @@ function deselectUnlisted(rowKey: string) {
 }
 
 async function changeReminder(rowKey: string, dueAt: string | null) {
-  const { threads, visibleThreads } = useInboxStore.getState();
-  const row = shownRow(threads, rowKey);
-  const settle = writePending(new Map([[rowKey, reminderChange(shownRow(visibleThreads(), rowKey), dueAt)]]));
+  const state = useInboxStore.getState();
+  const row = shownRow(lookupThreads(state.threads, new Map(), state.openedThread), rowKey);
+  const unlisted = unlistedThread();
+  const settle = writePending(new Map([[rowKey, reminderChange(shownRow(state.lookupThreads(), rowKey), dueAt)]]));
   if (dueAt === null) {
     deselectUnlisted(rowKey);
   }
@@ -704,7 +739,7 @@ async function changeReminder(rowKey: string, dueAt: string | null) {
     useViewStore.getState().setFailure({ message: describeReminderFailure(dueAt === null ? 'remove' : 'set') });
     return;
   }
-  applyToSnapshots((current) => applyOutcome(current, outcome, 'reminder'));
+  applyToSnapshots((current) => applyOutcome(withRow(current, unlisted?.rowKey === rowKey ? unlisted : null), outcome, 'reminder'));
   settle([rowKey]);
   announce(`${dueAt === null ? 'Reminder removed' : 'Reminder set'}: ${row.title}`);
 }
@@ -738,7 +773,10 @@ useViewStore.subscribe((state, previous) => {
   if (state.openId === previous.openId) {
     return;
   }
-  const { threads, incoming } = useInboxStore.getState();
+  const { threads, incoming, openedThread } = useInboxStore.getState();
+  if (openedThread !== null && (state.openId === null || parseItemKey(state.openId).rowKey !== openedThread.rowKey)) {
+    useInboxStore.setState({ openedThread: null });
+  }
   if (incoming === null) {
     return;
   }

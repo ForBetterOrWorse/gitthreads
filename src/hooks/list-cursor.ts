@@ -1,6 +1,7 @@
 import { selectionMessage, announce } from '../components/live-region/announce';
 import { currentItems } from '../inbox/run-triage-action';
 import { selectPosts } from '../news/select-posts';
+import { useInboxStore } from '../store/inbox-store';
 import { useNewsStore } from '../store/news-store';
 import { useViewStore } from '../store/view-store';
 import { focusPane } from './focus-pane';
@@ -45,6 +46,15 @@ export function targetIds(cursor: ListCursor, inPane: boolean): string[] {
   }
   const id = targetId(cursor, inPane);
   return id === null ? [] : [id];
+}
+
+/**
+ * The open thread's key when focus is in its pane and no list holds it, such as a Done thread from a search, else null. Its pane
+ * offers a reminder, a bookmark, and its GitHub link, so the keys for those act on it although `targetId` does not.
+ */
+export function unlistedPaneId(cursor: ListCursor, inPane: boolean): string | null {
+  const opened = useInboxStore.getState().openedThread;
+  return inPane && opened !== null && cursor.openId === opened.rowKey && !cursor.ids.includes(opened.rowKey) ? opened.rowKey : null;
 }
 
 /** Toggles the id, stores the set, and announces the count in view. */

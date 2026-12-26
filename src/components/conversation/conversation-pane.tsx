@@ -4,7 +4,7 @@ import { type SyntheticEvent, useCallback, useEffect, useId, useMemo, useRef, us
 import { isNotificationEvent, isThreadUnread, isWholeThread } from '../../inbox/home-of';
 import { runTriageAction } from '../../inbox/run-triage-action';
 import { itemKey, listNoun, resolveItem } from '../../inbox/select-items';
-import { applyPending, useInboxStore } from '../../store/inbox-store';
+import { lookupThreads, useInboxStore } from '../../store/inbox-store';
 import { useSessionStore } from '../../store/session-store';
 import { useSyncStore } from '../../store/sync-store';
 import { useViewStore } from '../../store/view-store';
@@ -52,8 +52,9 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   const noun = useViewStore((state) => listNoun(state.nav, state.scope, state.query));
   const threads = useInboxStore((state) => state.threads);
   const pending = useInboxStore((state) => state.pending);
+  const openedThread = useInboxStore((state) => state.openedThread);
   const authMethod = useSessionStore((state) => state.session?.authMethod ?? null);
-  const item = useMemo(() => (openId === null ? null : resolveItem(applyPending(threads, pending), openId)), [threads, pending, openId]);
+  const item = useMemo(() => (openId === null ? null : resolveItem(lookupThreads(threads, pending, openedThread), openId)), [threads, pending, openedThread, openId]);
   const thread = item?.thread ?? null;
   // Requests, and the errors and results they bring, go by the notification that stands for the row. What the reader opened goes by
   // the row's key, which stays the same when that notification changes.

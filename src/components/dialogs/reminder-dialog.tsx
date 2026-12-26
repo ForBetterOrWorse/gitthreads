@@ -6,7 +6,7 @@ import { focusAfterLastInput, focusPane } from '../../hooks/focus-pane';
 import { checkCustomTime, defaultCustomTime, presetTime, reminderPresets, type CustomTimeProblem, type PresetId } from '../../inbox/reminder-times';
 import type { Thread } from '../../ipc/bindings/Thread';
 import { upcomingReminder } from '../../inbox/reminder-state';
-import { applyPending, useInboxStore } from '../../store/inbox-store';
+import { lookupThreads, useInboxStore } from '../../store/inbox-store';
 import { useViewStore, type ReminderTarget } from '../../store/view-store';
 import { formatDateTime } from '../app-shell/format-time';
 import { SubjectIcon } from '../thread-list/subject-icon';
@@ -57,7 +57,8 @@ export function ReminderDialog() {
   const target = useViewStore((state) => state.reminderDialog);
   const threads = useInboxStore((state) => state.threads);
   const pending = useInboxStore((state) => state.pending);
-  const thread = useMemo(() => (target === null ? undefined : applyPending(threads, pending).find((candidate) => candidate.rowKey === target.rowKey)), [target, threads, pending]);
+  const openedThread = useInboxStore((state) => state.openedThread);
+  const thread = useMemo(() => (target === null ? undefined : lookupThreads(threads, pending, openedThread).find((candidate) => candidate.rowKey === target.rowKey)), [target, threads, pending, openedThread]);
   // A sync removed the thread.
   const gone = target !== null && thread === undefined;
 

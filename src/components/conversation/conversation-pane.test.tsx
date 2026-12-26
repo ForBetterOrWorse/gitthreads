@@ -46,7 +46,7 @@ function open(threads: Thread[], id: string | null = threads[0]?.id ?? null) {
 describe('ConversationPane', () => {
   beforeEach(() => {
     usePreferencesStore.setState({ singleKeyShortcuts: false });
-    useInboxStore.setState({ threads: [], incoming: null, pending: new Map() });
+    useInboxStore.setState({ threads: [], incoming: null, pending: new Map(), openedThread: null });
     useViewStore.setState({ nav: { kind: 'bookmarked' }, scope: 'view', query: '', openId: null, selection: new Set(), failure: null, dividerSince: null });
     useSyncStore.setState({ syncStatus: idle, rateLimitResumeAt: null });
     useSessionStore.setState({ session: null });
@@ -57,6 +57,18 @@ describe('ConversationPane', () => {
     render(<ConversationPane />);
 
     expect(screen.getByRole('heading', { name: 'Select an item to read it' })).toBeInTheDocument();
+  });
+
+  it('should show an opened thread that no list shows, without marking it read', async () => {
+    const markRead = vi.fn(() => ({ threads: [], removedRowKeys: [] }));
+    installTauriMocks({ get_cached_conversation: () => makeConversation(), fetch_conversation: () => makeConversation(), mark_read: markRead });
+    useInboxStore.setState({ openedThread: makeThread({ isDone: true, unread: true }) });
+    open([], makeThread().rowKey);
+    render(<ConversationPane />);
+
+    expect(await screen.findByRole('heading', { name: 'Fix the flaky test #42' })).toBeInTheDocument();
+    await act(async () => undefined);
+    expect(markRead).not.toHaveBeenCalled();
   });
 
   it('should show the header and a loading skeleton while no cache exists', () => {
