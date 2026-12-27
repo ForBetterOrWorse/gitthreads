@@ -10,12 +10,12 @@ import { BannerSlot } from './banner-slot';
 
 const SHOW_DETAILS = 'Show details';
 
-/** The dialog's top-banner copy for how the run ended. */
+/** The dialog's top-banner copy for how the run ended, or `null` when every branch was deleted, which the Your PRs toolbar says. */
 function describeEnd({ end }: EndNotice, run: Run, rateLimitResumeAt: string | null, offlineCause: OfflineCause): Message | null {
   const counts = runCounts(run);
   switch (end) {
     case 'allDeleted':
-      return describeDeleteMergedBranches({ kind: 'allDeleted', count: counts.deleted });
+      return null;
     case 'someNotDeleted':
       return describeDeleteMergedBranches({ kind: 'someNotDeleted', count: counts.refused.length });
     case 'stopped':
@@ -39,7 +39,7 @@ type DeleteMergedBranchesEndBannerProps = {
 };
 
 /**
- * Says how a Delete merged branches run ended when its dialog was closed, from any view. The dialog shows the same results, so a run that ends with the dialog open raises no banner.
+ * Says why a Delete merged branches run left branches behind when its dialog was closed, from any view. The dialog shows the same results, so a run that ends with the dialog open raises no banner.
  * When focus was on the toolbar button as the run ended, focus moves here and the move reads the banner. The button often hides once the list reloads, a moment after the run's answer, so focus moves at once instead of waiting to see whether it hides. Otherwise the banner is announced politely.
  */
 export function DeleteMergedBranchesEndBanner({ onDismissed }: DeleteMergedBranchesEndBannerProps) {
@@ -78,17 +78,7 @@ export function DeleteMergedBranchesEndBanner({ onDismissed }: DeleteMergedBranc
   return (
     <BannerSlot>
       {message !== null && text !== null ? (
-        <Banner
-          ref={bannerRef}
-          tabIndex={-1}
-          title={message.title}
-          aria-label={text}
-          hideTitle
-          variant={message.variant === 'success' ? 'success' : 'warning'}
-          flush
-          onDismiss={handleDismiss}
-          primaryAction={message.variant === 'success' ? undefined : <Banner.PrimaryAction onClick={showResults}>{SHOW_DETAILS}</Banner.PrimaryAction>}
-        >
+        <Banner ref={bannerRef} tabIndex={-1} title={message.title} aria-label={text} hideTitle variant="warning" flush onDismiss={handleDismiss} primaryAction={<Banner.PrimaryAction onClick={showResults}>{SHOW_DETAILS}</Banner.PrimaryAction>}>
           <Banner.Description>{text}</Banner.Description>
         </Banner>
       ) : null}

@@ -3,6 +3,32 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* The success banner's colors at the size of the button it replaces, so it reads as a message and the toolbar keeps its height. */
+.result {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: var(--base-size-8);
+  min-block-size: var(--control-small-size);
+  margin: 0;
+  padding-inline: var(--base-size-8);
+  border: var(--borderWidth-thin) solid var(--borderColor-success-muted);
+  background-color: var(--bgColor-success-muted);
+  border-radius: var(--borderRadius-medium);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.result:focus-visible {
+  outline: 2px solid var(--focus-outlineColor);
+  outline-offset: 2px;
+}
+
+.resultIcon {
+  display: flex;
+  color: var(--fgColor-success);
+}
+
 .divider {
   margin: 0;
   border: 0;

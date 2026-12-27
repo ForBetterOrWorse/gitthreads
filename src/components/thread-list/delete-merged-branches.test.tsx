@@ -239,24 +239,82 @@ describe('Delete merged branches', () => {
       expect(dialog()).toHaveTextContent('Not tried: 1');
     });
 
-    it('should move focus to the end banner, without announcing it, when focus was on the button as the run ended', async () => {
+    async function end(finish: (summary: DeleteBranchesSummary) => void, summary: Partial<DeleteBranchesSummary>) {
+      await act(async () => {
+        finish({ ...emptySummary, ...summary });
+      });
+      await waitFor(() => expect(useDeleteMergedBranchesStore.getState().running).toBe(false));
+    }
+
+    describe('focus and announcements', () => {
       const announce = vi.fn();
-      setAnnouncer(announce);
-      try {
+      beforeEach(() => {
+        announce.mockClear();
+        setAnnouncer(announce);
+        return () => setAnnouncer(null);
+      });
+
+      it('should move focus to the end banner, without announcing it, when focus was on the button as a run ended with a branch not deleted', async () => {
         const finish = await startRun([pr('a')]);
         screen.getByRole('button', { name: /% done\.$/ }).focus();
-        await act(async () => {
-          finish({ ...emptySummary, deleted: ['a'] });
-        });
+        await end(finish, { refused: [refusedAt('a', 'acme').refused] });
         // The list reloads after the run's answer, so the button is still there when the run ends.
-        await waitFor(() => expect(screen.getByRole('region', { name: 'Deleted 1 merged branch.' })).toHaveFocus());
+        await waitFor(() => expect(screen.getByRole('region', { name: "Couldn't delete 1 merged branch." })).toHaveFocus());
         act(() => useInboxStore.setState({ threads: [pr('a', { branchDeletable: false })] }));
-        expect(screen.getByRole('region', { name: 'Deleted 1 merged branch.' })).toHaveFocus();
+        expect(screen.getByRole('region', { name: "Couldn't delete 1 merged branch." })).toHaveFocus();
         expect(screen.queryByRole('button', { name: BUTTON_NAME })).toBeNull();
-        expect(announce).not.toHaveBeenCalledWith('Deleted 1 merged branch.');
-      } finally {
-        setAnnouncer(null);
-      }
+        expect(announce).not.toHaveBeenCalledWith("Couldn't delete 1 merged branch.");
+      });
+
+      it('should move focus to the result, without announcing it, when focus was on the button as every branch was deleted', async () => {
+        const finish = await startRun([pr('a')]);
+        screen.getByRole('button', { name: /% done\.$/ }).focus();
+        await end(finish, { deleted: ['a'] });
+        expect(screen.getByText('1 branch deleted')).toHaveFocus();
+        expect(announce).not.toHaveBeenCalledWith('1 branch deleted');
+      });
+
+      it('should leave focus in the search box when a search brings the result back', async () => {
+        const finish = await startRun([pr('a')]);
+        screen.getByRole('button', { name: /% done\.$/ }).focus();
+        await end(finish, { deleted: ['a'] });
+        act(() => useInboxStore.setState({ threads: [pr('a'), pr('b')] }));
+        const search = screen.getByRole('textbox');
+        await userEvent.type(search, 'PR a');
+        expect(await screen.findByText('1 branch deleted')).toBeVisible();
+        expect(search).toHaveFocus();
+      });
+
+      it('should announce a run that deleted every branch from another view, and keep the result until the user has been in Your PRs and left', async () => {
+        const finish = await startRun([pr('a'), pr('b')]);
+        act(() => useViewStore.getState().openList({ kind: 'inbox' }));
+        await end(finish, { deleted: ['a'], alreadyGone: ['b'] });
+        expect(announce.mock.calls.filter(([message]) => message === '2 branches deleted')).toHaveLength(1);
+        expect(screen.queryByText('2 branches deleted')).toBeNull();
+        act(() => useViewStore.getState().openList({ kind: 'authored', subject: 'pr' }));
+        expect(screen.getByText('2 branches deleted')).toBeVisible();
+        act(() => useViewStore.getState().openList({ kind: 'inbox' }));
+        act(() => useViewStore.getState().openList({ kind: 'authored', subject: 'pr' }));
+        expect(screen.queryByText('2 branches deleted')).toBeNull();
+      });
+    });
+
+    it('should show the result instead of the button until the list has another deletable branch', async () => {
+      const finish = await startRun([pr('a')]);
+      await end(finish, { deleted: ['a'] });
+      expect(screen.getByText('1 branch deleted')).toBeVisible();
+      expect(screen.queryByRole('button', { name: BUTTON_NAME })).toBeNull();
+      act(() => useInboxStore.setState({ threads: [pr('a'), pr('b')] }));
+      expect(screen.getByRole('button', { name: BUTTON_NAME })).toHaveTextContent('1');
+      expect(screen.queryByText('1 branch deleted')).toBeNull();
+    });
+
+    it('should keep the warning banner when the user leaves Your PRs', async () => {
+      const finish = await startRun([pr('a')]);
+      await end(finish, { refused: [refusedAt('a', 'acme').refused] });
+      act(() => useViewStore.getState().openList({ kind: 'inbox' }));
+      // A dismissed banner stays in the page until its exit animation ends, which jsdom never runs, so the notice itself is checked.
+      expect(useDeleteMergedBranchesStore.getState().endNotice?.end).toBe('someNotDeleted');
     });
   });
 

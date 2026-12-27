@@ -60,7 +60,7 @@ A run deletes many branches one at a time, so it runs in the background and leav
 
 - **What stops a run.** The first failure that every later request would meet too, such as offline, a rate limit, or a server error. The pull request that hit it and the rest are left untried, so the next press sends them all. A refusal for one pull request, such as branch protection, doesn't stop the run.
 - **Waiting after a stop.** After a server error, the button waits longer with each stop in a row. A bulk run has no press limit, because each press sends only the pull requests the run did not try.
-- **The end with the dialog closed.** An app banner gives the result in any view. Dismissing it clears a finished run's results but keeps a stopped run that the button can still continue.
+- **The end with the dialog closed.** When every branch was deleted, the result takes the button's place in the Your PRs toolbar, so the user has nothing to dismiss. It stays until they leave Your PRs, and a run that ends in another view keeps it for their return. When a branch wasn't deleted or the run stopped, an app banner says so in any view, because the user may need to act. Dismissing it clears a finished run's results but keeps a stopped run that the button can still continue.
 
 ## Sign-in
 
@@ -125,7 +125,7 @@ Mark as read, Mark as done, Unsubscribe, and Subscribe change the screen at once
 | Triage actions, read on open       | User       | The app. For a local save failure, the user             | App banner. The pane banner when new updates on the open thread block the press                                               |
 | Set, remove, or open a reminder    | User       | The user. Only a local save can fail                    | App banner                                                                                                                    |
 | Delete branch                      | User       | The user, for a limited number of presses               | Box in place of the prompt                                                                                                    |
-| Delete merged branches             | User       | The user                                                | Results in the dialog, or an app banner when it is closed                                                                     |
+| Delete merged branches             | User       | The user                                                | Results in the dialog. When it is closed, the Your PRs toolbar for a full success, or an app banner                           |
 | Replace token, backup, erase data  | User       | The user                                                | Beside the control                                                                                                            |
 | Sign-in screen                     | User       | The user                                                | Banner at the top of the screen, or beside the field for a token problem                                                      |
 | Sign-out                           | User       | The user                                                | Banner in the Sign out dialog                                                                                                 |

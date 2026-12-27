@@ -1,5 +1,6 @@
+import { CheckCircleIcon } from '@primer/octicons-react';
 import { Button, Dialog, Stack, Text, Tooltip, type DialogButtonProps } from '@primer/react';
-import { useId } from 'react';
+import { useEffect, useId, useRef } from 'react';
 import { DELETE_MERGED_BRANCHES_BUTTON_ID, runCounts, useDeleteMergedBranchesStore } from '../../store/delete-merged-branches-store';
 import { ProgressRing } from '../progress-ring/progress-ring';
 import { MessageBanner } from '../feedback/message-banner';
@@ -17,6 +18,7 @@ import {
   countLine,
   DELETE_MERGED_BRANCHES_LABEL,
   DELETED_LABEL,
+  deletedResult,
   DETAILS_HEADING,
   NOT_DELETED_LABEL,
   NOT_TRIED_LABEL,
@@ -29,9 +31,31 @@ import { NotDeletedTable } from './not-deleted-table';
 import type { DeleteMergedBranches } from './use-delete-merged-branches';
 import { useDeleteMergedBranchesDialogView } from './use-delete-merged-branches-dialog';
 
-/** Opens the dialog: the run while it goes or when it stopped with branches not tried, else the confirmation. While a run goes, a ring that fills replaces the count. */
+/** Stays until the user leaves Your PRs, so there is nothing to dismiss. */
+function DeletedResult({ deleted, takesFocus }: { deleted: number; takesFocus: boolean }) {
+  const resultRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    // A search can bring the result back while the user types in the search box, which keeps its focus.
+    if (takesFocus && document.activeElement === document.body) {
+      resultRef.current?.focus();
+    }
+  }, [takesFocus]);
+  return (
+    <p ref={resultRef} tabIndex={-1} className={styles.result}>
+      <span className={styles.resultIcon}>
+        <CheckCircleIcon />
+      </span>
+      {deletedResult(deleted)}
+    </p>
+  );
+}
+
+/** Opens the dialog: the run while it goes or when it stopped with branches not tried, else the confirmation. While a run goes, a ring that fills replaces the count. After a run that deleted every branch, the result takes its place. */
 export function DeleteMergedBranchesButton({ action }: { action: DeleteMergedBranches }) {
-  const { count, visible, progress, unavailableReason, open } = action;
+  const { count, visible, progress, unavailableReason, open, result } = action;
+  if (result !== null) {
+    return <DeletedResult {...result} />;
+  }
   if (!visible) {
     return null;
   }

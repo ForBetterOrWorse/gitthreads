@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { describeDeleteMergedBranchesEnd, DELETE_MERGED_BRANCHES_STARTED } from '../components/feedback/github-errors';
 import { announce } from '../components/live-region/announce';
+import { deletedResult } from '../components/thread-list/delete-merged-branches-copy';
 import { readOfflineCause } from '../hooks/use-offline-cause';
 import type { ConversationError } from '../ipc/bindings/ConversationError';
 import type { DeleteBranchesSummary } from '../ipc/bindings/DeleteBranchesSummary';
@@ -9,6 +10,7 @@ import type { RefusedBranch } from '../ipc/bindings/RefusedBranch';
 import type { Thread } from '../ipc/bindings/Thread';
 import { deleteMergedBranches } from '../ipc/commands';
 import { onDeleteBranchesProgress } from '../ipc/events';
+import { useViewStore } from './view-store';
 
 /** How long the button waits after each server-error stop in a row: the first, the second, then every later one. In memory, so an app restart starts over at the first. */
 export const SERVER_ERROR_WAITS_MS = [15_000, 30_000, 60_000];
@@ -46,10 +48,10 @@ export type RunCounts = {
 /** How the last run ended, for what the app shows after it. `null` while it goes or before any run. */
 export type RunEnd = 'allDeleted' | 'someNotDeleted' | 'stopped';
 
-/** An end the app banner reports because the dialog was closed when the run ended. */
+/** An end reported outside the dialog, which was closed when the run ended. `allDeleted` takes the toolbar button's place in Your PRs, and the app banner reports the others. */
 export type EndNotice = {
   end: RunEnd;
-  /** Focus was on the toolbar button when the run ended, so the banner takes it if the button is gone. */
+  /** Focus was on the toolbar button when the run ended, so the result takes it if the button is gone. */
   buttonFocused: boolean;
 };
 
@@ -66,7 +68,7 @@ type DeleteMergedBranchesState = {
   running: boolean;
   /** The current or last run. */
   run: Run | null;
-  /** The end of a run that finished while the dialog was closed, until the user dismisses it or opens the dialog. */
+  /** The end of a run that finished while the dialog was closed, until the user dismisses it, opens the dialog, or, for `allDeleted`, leaves Your PRs. */
   endNotice: EndNotice | null;
   /** How many server-error stops came in a row. A run that gets through resets it. */
   serverErrorStops: number;
@@ -75,7 +77,7 @@ type DeleteMergedBranchesState = {
   closeDialog: () => void;
   /** Opens the dialog on the last run's results, whatever the run's end. */
   showResults: () => void;
-  /** Hides the end banner. The run's results go with it unless the dialog can still continue the run. */
+  /** Hides the end notice. The run's results go with it unless the dialog can still continue the run. */
   dismissEndNotice: () => void;
   /** Starts a run over the confirmation's pull requests and closes the dialog. The run goes on in the background. */
   confirm: () => void;
@@ -169,13 +171,13 @@ function outcomesOfSummary(summary: DeleteBranchesSummary): Record<string, RunOu
   return outcomes;
 }
 
-/** An end the app banner reports. A sign-in the app can't read has its own banner, and an ended session shows the sign-in screen. */
+/** An end reported outside the dialog. A sign-in the app can't read has its own banner, and an ended session shows the sign-in screen. */
 function noticeEndOf(run: Run): RunEnd | null {
   const end = selectRunEnd({ run, running: false });
   return end === 'stopped' && (run.stopped?.kind === 'signInUnreadable' || run.stopped?.kind === 'sessionEnded') ? null : end;
 }
 
-/** Announces an end the dialog shows. With the dialog closed, the app banner or the sign-in banner says it. */
+/** Announces an end the dialog shows. */
 function announceEnd(run: Run): void {
   const counts = runCounts(run);
   const end = selectRunEnd({ run, running: false });
@@ -217,14 +219,18 @@ export const useDeleteMergedBranchesStore = create<DeleteMergedBranchesState>()(
     };
     const dialogOpen = get().dialogOpen;
     const end = dialogOpen ? null : noticeEndOf(ended);
+    const buttonFocused = document.activeElement?.id === DELETE_MERGED_BRANCHES_BUTTON_ID;
     set({
       run: ended,
       running: false,
       serverErrorStops: waitsAfterStop ? serverErrorStops + 1 : stopped === null ? 0 : serverErrorStops,
-      endNotice: end === null ? null : { end, buttonFocused: document.activeElement?.id === DELETE_MERGED_BRANCHES_BUTTON_ID },
+      endNotice: end === null ? null : { end, buttonFocused },
     });
     if (dialogOpen) {
       announceEnd(ended);
+    } else if (end === 'allDeleted' && !buttonFocused) {
+      // The run can end in any view, and the toolbar that shows this result is only in Your PRs. When the button had focus, focus moves to the result, which reads it.
+      announce(deletedResult(runCounts(ended).deleted));
     }
   }
 
@@ -286,4 +292,16 @@ export const useDeleteMergedBranchesStore = create<DeleteMergedBranchesState>()(
       start({ ...run, stopped: null, stoppedAt: null, retryAt: null, ended: false }, batch);
     },
   };
+});
+
+function showsYourPrs({ screen, nav }: ReturnType<typeof useViewStore.getState>): boolean {
+  return screen === 'inbox' && nav.kind === 'authored' && nav.subject === 'pr';
+}
+
+// The user has seen the result by the time they leave Your PRs. A warning stays until it is dismissed.
+useViewStore.subscribe((state, previous) => {
+  const { endNotice, dismissEndNotice } = useDeleteMergedBranchesStore.getState();
+  if (endNotice?.end === 'allDeleted' && showsYourPrs(previous) && !showsYourPrs(state)) {
+    dismissEndNotice();
+  }
 });

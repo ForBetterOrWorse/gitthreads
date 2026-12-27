@@ -10,6 +10,7 @@
 //   __stub.doneDelay             milliseconds before list_done_threads answers
 //   __stub.calls                 every command that changes something, with its arguments
 //   __stub.fail                  a Set of command names that reject
+//   __stub.protectedBranches     a Set of thread ids whose branch delete_merged_branches refuses to delete
 //   __stub.focused               what the window reports as its focus when the page loads
 // Single-key shortcuts are on. Use page.emulateMedia({ colorScheme }) for light and dark.
 (() => {
@@ -121,7 +122,7 @@
     post('cache', 'The old cache service shuts down', 'Retired', 12 * DAY, { read: true }),
   ];
   const idle = { state: 'idle', lastUpdatedAt: at(-60_000), firstSyncLeft: null };
-  const stub = { state, calls: [], fail: new Set(), focused: true, searchDelay: 0, doneDelay: 0 };
+  const stub = { state, calls: [], fail: new Set(), protectedBranches: new Set(), focused: true, searchDelay: 0, doneDelay: 0 };
   const change = (ids, patch) => {
     const stored = [...state.threads, ...state.hidden];
     const rows = stored.filter((row) => row.notificationIds.some((id) => ids.includes(id)));
@@ -184,6 +185,14 @@
     mark_done: ({ ids }) => change(ids, () => ({ isDone: true, canUnsubscribe: false })),
     subscribe: ({ ids }) => change(ids, () => ({ unsubscribed: false })),
     unsubscribe: ({ ids }) => change(ids, () => ({ unsubscribed: true })),
+    delete_merged_branches: ({ threadIds }) => {
+      const refused = state.threads
+        .filter((row) => threadIds.includes(row.id) && stub.protectedBranches.has(row.id))
+        .map((row) => ({ threadId: row.id, owner: row.orgLogin, repo: row.repoName, branch: `fix/${row.id}`, reason: { kind: 'protected' } }));
+      change(threadIds, () => ({ branchDeletable: false }));
+      stub.emit('inbox-changed', { source: 'userAction' });
+      return { deleted: threadIds.filter((id) => !stub.protectedBranches.has(id)), alreadyGone: [], refused, skipped: [], stopped: null, notTried: [] };
+    },
     set_bookmarked: ({ ids, bookmarked }) => change(ids, () => ({ bookmarked })),
     set_reminder: ({ ids, dueAt }) => change(ids, () => ({ reminder: { dueAt, isDue: false, leavesAt: null } })),
     remove_reminder: ({ ids }) => change(ids, () => ({ reminder: null })),

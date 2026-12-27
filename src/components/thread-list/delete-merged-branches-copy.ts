@@ -5,6 +5,11 @@ export function progressName(percent: number): string {
   return `${DELETE_MERGED_BRANCHES_LABEL}, ${percent}% done.`;
 }
 
+/** What takes the toolbar button's place after a run that deleted every branch, such as "3 branches deleted". */
+export function deletedResult(count: number): string {
+  return `${count} ${count === 1 ? 'branch' : 'branches'} deleted`;
+}
+
 export const CONFIRM_TITLE = 'Delete merged branches?';
 export const CONFIRM_SCOPE_BEFORE = 'GitThreads deletes the branches of the merged pull requests in this list. Protected branches are ';
 export const CONFIRM_SCOPE_EMPHASIS = 'excluded';
