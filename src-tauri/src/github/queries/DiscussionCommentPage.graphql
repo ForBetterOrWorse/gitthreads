@@ -10,6 +10,7 @@ fragment DiscussionCommentPage on DiscussionCommentConnection {
     url
     author {
       __typename
+      login
     }
     replies(last: 10) {
       nodes {
@@ -19,6 +20,7 @@ fragment DiscussionCommentPage on DiscussionCommentConnection {
         url
         author {
           __typename
+          login
         }
       }
     }

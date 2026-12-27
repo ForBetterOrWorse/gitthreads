@@ -97,6 +97,7 @@ fragment IssueActivityFields on IssueOrPullRequest {
             }
             author {
               __typename
+              login
             }
           }
         }

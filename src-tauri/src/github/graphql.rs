@@ -1245,11 +1245,18 @@ struct BaseRepository {
     viewer_permission: Option<String>,
 }
 
-/// The account that wrote a comment or review. Only its type is read.
+/// The account that wrote a comment or review.
 #[derive(Debug, Deserialize)]
 struct Commenter {
     #[serde(rename = "__typename")]
     typename: String,
+    login: String,
+}
+
+/// The account that caused a timeline event.
+#[derive(Debug, Deserialize)]
+struct EventActor {
+    login: String,
 }
 
 /// The bot that opened a thread, `None` for a person or a deleted account.
@@ -1445,6 +1452,7 @@ impl BodyNode {
             created_at: self.created_at,
             url: self.url,
             by_bot: by_bot(self.author.as_ref()),
+            actor: self.author.map(|author| author.login),
             in_review,
         }
     }
@@ -1472,6 +1480,8 @@ struct TimelineNode {
     comments: Option<Nodes<BodyNode>>,
     /// Only a review has it.
     state: Option<String>,
+    /// Who caused an event. A comment or review has an `author` instead.
+    actor: Option<EventActor>,
     #[serde(rename = "requestedReviewer")]
     requested_reviewer: Option<Actor>,
     assignee: Option<Actor>,
@@ -1482,6 +1492,7 @@ impl TimelineNode {
         ActivityEvent::StateChanged {
             id: self.id.clone(),
             created_at: self.created_at.clone(),
+            actor: self.actor.as_ref().map(|actor| actor.login.clone()),
             to,
         }
     }
@@ -1500,12 +1511,14 @@ impl TimelineNode {
                     user_login,
                     team,
                     created_at: self.created_at,
+                    actor: self.actor.map(|actor| actor.login),
                 }]
             }
             "AssignedEvent" => vec![ActivityEvent::Assigned {
                 id: self.id,
                 user_login: self.assignee.and_then(|actor| actor.login),
                 created_at: self.created_at,
+                actor: self.actor.map(|actor| actor.login),
             }],
             "MergedEvent" => vec![self.state_changed(StateChange::Merged)],
             "ClosedEvent" => vec![self.state_changed(StateChange::Closed)],
@@ -1516,6 +1529,7 @@ impl TimelineNode {
                     url: self.url,
                     created_at: self.created_at,
                     by_bot: by_bot(self.author.as_ref()),
+                    actor: self.author.map(|author| author.login),
                     state: review_state(self.state.as_deref()),
                     body: self.body.unwrap_or_default(),
                 };
@@ -1536,6 +1550,7 @@ impl TimelineNode {
                     created_at: self.created_at,
                     url: self.url,
                     by_bot: by_bot(self.author.as_ref()),
+                    actor: self.author.map(|author| author.login),
                     in_review: false,
                 })
                 .into_iter()
@@ -1768,6 +1783,7 @@ fn discussion_events(comments: Vec<DiscussionComment>) -> Vec<ActivityEvent> {
                 created_at: comment.created_at,
                 url: comment.url,
                 by_bot: by_bot(comment.author.as_ref()),
+                actor: comment.author.map(|author| author.login),
                 in_review: false,
             })
             .chain(replies.into_iter().map(|reply| reply.into_event(false)))
@@ -1868,6 +1884,7 @@ impl IssueOrPullRequest {
             created_at: subject.created_at,
             url: None,
             by_bot: bot.is_some(),
+            actor: author.as_ref().map(|author| author.login.clone()),
             in_review: false,
         };
         ReadFacts {
@@ -1940,6 +1957,7 @@ impl DiscussionNode {
             created_at: discussion.created_at,
             url: None,
             by_bot: bot.is_some(),
+            actor: author.as_ref().map(|author| author.login.clone()),
             in_review: false,
         };
         ReadFacts {
@@ -2670,12 +2688,14 @@ mod tests {
         );
         assert_eq!(urls_of(facts), expected_urls);
         assert!(facts.events.contains(&ActivityEvent::ReviewRequested {
+            actor: None,
             id: "RRE_2".to_owned(),
             user_login: None,
             team: Some("o/web".to_owned()),
             created_at: "2026-11-04T00:00:00Z".to_owned(),
         }));
         assert!(facts.events.contains(&ActivityEvent::Review {
+            actor: None,
             id: "PRR_1".to_owned(),
             url: Some("https://github.com/o/r/pull/1#pullrequestreview-2".to_owned()),
             created_at: "2026-11-03T00:00:00Z".to_owned(),
@@ -2685,7 +2705,13 @@ mod tests {
         }));
         let anchor = Some("2026-11-02T12:00:00Z");
         assert_eq!(
-            crate::classify::first_new_fragment(&facts.events, anchor, None).as_deref(),
+            crate::classify::first_new_fragment(
+                &facts.events,
+                &crate::classify::Mentions::new("", &[]),
+                anchor,
+                None
+            )
+            .as_deref(),
             Some("pullrequestreview-2")
         );
         assert_eq!(facts.latest_comment_body.as_deref(), Some("looks good"));
@@ -3313,8 +3339,8 @@ mod tests {
     #[test]
     fn should_mark_a_comment_or_review_by_its_author_type() {
         let cases = [
-            (json!({"__typename": "Bot"}), true),
-            (json!({"__typename": "User"}), false),
+            (json!({"__typename": "Bot", "login": "octo"}), true),
+            (json!({"__typename": "User", "login": "octo"}), false),
             (Value::Null, false),
         ];
         for (author, expected) in cases {
@@ -3427,10 +3453,12 @@ mod tests {
         for (typename, expected) in cases {
             let events = events_of(json!({
                 "__typename": typename, "id": "E_1", "createdAt": "2026-11-20T10:00:00Z",
+                "actor": {"login": "someone"},
             }));
             assert_eq!(
                 events,
                 [ActivityEvent::StateChanged {
+                    actor: Some("someone".to_owned()),
                     id: "E_1".to_owned(),
                     created_at: "2026-11-20T10:00:00Z".to_owned(),
                     to: expected,
@@ -3672,6 +3700,7 @@ mod tests {
     fn should_skip_a_newer_bare_review_for_the_latest_comment_body() {
         let events = [
             ActivityEvent::Comment {
+                actor: None,
                 id: "IC_1".to_owned(),
                 body: "Looks close".to_owned(),
                 created_at: "2026-11-20T10:00:00Z".to_owned(),
@@ -3680,6 +3709,7 @@ mod tests {
                 in_review: false,
             },
             ActivityEvent::Review {
+                actor: None,
                 id: "PRR_1".to_owned(),
                 url: Some("https://github.com/o/r/pull/1#pullrequestreview-2".to_owned()),
                 created_at: "2026-11-21T10:00:00Z".to_owned(),

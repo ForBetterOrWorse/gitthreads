@@ -12,11 +12,15 @@ fragment IssueTimelinePage on IssueTimelineItemsConnection {
       url
       author {
         __typename
+        login
       }
     }
     ... on AssignedEvent {
       id
       createdAt
+      actor {
+        login
+      }
       assignee {
         __typename
         ... on User {
@@ -27,10 +31,16 @@ fragment IssueTimelinePage on IssueTimelineItemsConnection {
     ... on ClosedEvent {
       id
       createdAt
+      actor {
+        login
+      }
     }
     ... on ReopenedEvent {
       id
       createdAt
+      actor {
+        login
+      }
     }
   }
 }

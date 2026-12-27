@@ -86,12 +86,13 @@ fn handle_regex(escaped_handle: &str) -> Regex {
 
 /// Something that happened in an issue, pull request, or discussion, as the activity check read it.
 /// `id` is the GitHub node id, or `post` for the opening post, which counts as a `Comment` created
-/// with the subject.
+/// with the subject. `actor` is the login of who did it, `None` for a deleted account.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ActivityEvent {
     /// `url` is the GitHub URL of the comment, or `None` for the opening post and when GitHub sent none.
     Comment {
         id: String,
+        actor: Option<String>,
         body: String,
         created_at: String,
         url: Option<String>,
@@ -105,6 +106,7 @@ pub enum ActivityEvent {
     /// link at the review. Its inline comments follow as `Comment` events.
     Review {
         id: String,
+        actor: Option<String>,
         url: Option<String>,
         created_at: String,
         by_bot: bool,
@@ -114,6 +116,7 @@ pub enum ActivityEvent {
     /// The subject was merged, closed, or reopened.
     StateChanged {
         id: String,
+        actor: Option<String>,
         created_at: String,
         to: StateChange,
     },
@@ -121,6 +124,7 @@ pub enum ActivityEvent {
     /// are `None` for a bot or other reviewer.
     ReviewRequested {
         id: String,
+        actor: Option<String>,
         user_login: Option<String>,
         team: Option<String>,
         created_at: String,
@@ -128,6 +132,7 @@ pub enum ActivityEvent {
     /// `user_login` is `None` when the assignee is not a user.
     Assigned {
         id: String,
+        actor: Option<String>,
         user_login: Option<String>,
         created_at: String,
     },
@@ -170,6 +175,16 @@ impl ActivityEvent {
             | ActivityEvent::ReviewRequested { created_at, .. }
             | ActivityEvent::Assigned { created_at, .. }
             | ActivityEvent::StateChanged { created_at, .. } => created_at,
+        }
+    }
+
+    fn actor(&self) -> Option<&str> {
+        match self {
+            ActivityEvent::Comment { actor, .. }
+            | ActivityEvent::Review { actor, .. }
+            | ActivityEvent::ReviewRequested { actor, .. }
+            | ActivityEvent::Assigned { actor, .. }
+            | ActivityEvent::StateChanged { actor, .. } => actor.as_deref(),
         }
     }
 
@@ -263,20 +278,32 @@ pub(crate) fn needs_events(updated_at: &str, anchor: Option<&str>) -> bool {
     anchor.is_none_or(|anchor| is_after(updated_at, anchor))
 }
 
-/// Keeps the events created after `anchor`. A `None` anchor (never read) keeps every event.
-pub fn keep_after<'a>(events: &'a [ActivityEvent], anchor: Option<&str>) -> Vec<&'a ActivityEvent> {
+/// Whether the user caused the event.
+pub fn is_own(event: &ActivityEvent, mentions: &Mentions) -> bool {
+    mentions.is_me(event.actor())
+}
+
+/// Keeps what is new to the user: the events by someone else created after `anchor`. A `None` anchor
+/// (never read) keeps every event by someone else.
+pub fn keep_new<'a>(
+    events: &'a [ActivityEvent],
+    mentions: &Mentions,
+    anchor: Option<&str>,
+) -> Vec<&'a ActivityEvent> {
     events
         .iter()
+        .filter(|event| !is_own(event, mentions))
         .filter(|event| anchor.is_none_or(|anchor| is_after(event.created_at(), anchor)))
         .collect()
 }
 
-/// The URL fragment of the earliest comment or review created after `anchor`, so GitHub can open at
+/// The URL fragment of the earliest comment or review by someone else created after `anchor`, so GitHub can open at
 /// the first new comment. `None` when `anchor` is `None` (never read, so the top of the page is right),
 /// when no new event has a recognized fragment, and when the fetched window may have cut off older new
 /// events: `window_start` is `Some` (see `ActivityFacts::window_start`) and is after the anchor.
 pub fn first_new_fragment(
     events: &[ActivityEvent],
+    mentions: &Mentions,
     anchor: Option<&str>,
     window_start: Option<&str>,
 ) -> Option<String> {
@@ -285,7 +312,7 @@ pub fn first_new_fragment(
         return None;
     }
     let mut earliest: Option<(&str, String)> = None;
-    for event in keep_after(events, Some(anchor)) {
+    for event in keep_new(events, mentions, Some(anchor)) {
         let Some(fragment) = event.url().and_then(event_fragment) else {
             continue;
         };
@@ -425,6 +452,7 @@ mod tests {
 
     fn comment_at(body: &str, created_at: &str) -> ActivityEvent {
         ActivityEvent::Comment {
+            actor: None,
             id: format!("c-{created_at}"),
             body: body.to_owned(),
             created_at: created_at.to_owned(),
@@ -436,6 +464,7 @@ mod tests {
 
     fn linked_comment(created_at: &str, fragment: &str) -> ActivityEvent {
         ActivityEvent::Comment {
+            actor: None,
             id: format!("c-{created_at}"),
             body: String::new(),
             created_at: created_at.to_owned(),
@@ -449,6 +478,7 @@ mod tests {
 
     fn bare_review(created_at: &str, fragment: &str) -> ActivityEvent {
         ActivityEvent::Review {
+            actor: None,
             id: format!("id-{fragment}"),
             url: Some(format!("https://github.com/o/r/pull/7#{fragment}")),
             created_at: created_at.to_owned(),
@@ -460,6 +490,7 @@ mod tests {
 
     fn review_requested(user_login: Option<&str>) -> ActivityEvent {
         ActivityEvent::ReviewRequested {
+            actor: None,
             id: "rr".to_owned(),
             user_login: user_login.map(str::to_owned),
             team: None,
@@ -469,6 +500,7 @@ mod tests {
 
     fn team_review_requested(team: Option<&str>) -> ActivityEvent {
         ActivityEvent::ReviewRequested {
+            actor: None,
             id: "rr".to_owned(),
             user_login: None,
             team: team.map(str::to_owned),
@@ -478,6 +510,7 @@ mod tests {
 
     fn assigned(user_login: Option<&str>) -> ActivityEvent {
         ActivityEvent::Assigned {
+            actor: None,
             id: "as".to_owned(),
             user_login: user_login.map(str::to_owned),
             created_at: AT.to_owned(),
@@ -691,10 +724,10 @@ mod tests {
             comment_at("old @mockuser", "2026-11-16T05:00:00Z"),
             comment_at("new", "2026-11-16T07:00:00Z"),
         ];
-        let kept = keep_after(&events, Some("2026-11-16T06:00:00Z"));
+        let kept = keep_new(&events, &mentions(), Some("2026-11-16T06:00:00Z"));
         assert_eq!(kept, vec![&events[1]]);
-        assert_eq!(keep_after(&events, None).len(), 2);
-        assert!(keep_after(&events, Some("2026-11-16T07:00:00+00:00")).is_empty());
+        assert_eq!(keep_new(&events, &mentions(), None).len(), 2);
+        assert!(keep_new(&events, &mentions(), Some("2026-11-16T07:00:00+00:00")).is_empty());
     }
 
     #[test]
@@ -706,7 +739,7 @@ mod tests {
             linked_comment("2026-11-16T08:00:00Z", "discussion_r4"),
         ];
         assert_eq!(
-            first_new_fragment(&events, Some(ANCHOR), None),
+            first_new_fragment(&events, &mentions(), Some(ANCHOR), None),
             Some("pullrequestreview-2".to_owned())
         );
     }
@@ -715,12 +748,14 @@ mod tests {
     fn should_skip_a_new_review_request_without_a_url_and_pick_the_next_comment() {
         let events = [
             ActivityEvent::ReviewRequested {
+                actor: None,
                 id: "rr".to_owned(),
                 user_login: Some("mockuser".to_owned()),
                 team: None,
                 created_at: "2026-11-16T06:10:00Z".to_owned(),
             },
             ActivityEvent::Assigned {
+                actor: None,
                 id: "as".to_owned(),
                 user_login: None,
                 created_at: "2026-11-16T06:30:00Z".to_owned(),
@@ -728,7 +763,7 @@ mod tests {
             linked_comment("2026-11-16T08:00:00Z", "issuecomment-5"),
         ];
         assert_eq!(
-            first_new_fragment(&events, Some(ANCHOR), None),
+            first_new_fragment(&events, &mentions(), Some(ANCHOR), None),
             Some("issuecomment-5".to_owned())
         );
     }
@@ -741,7 +776,7 @@ mod tests {
             bare_review("2026-11-16T05:00:00Z", "pullrequestreview-1"),
         ];
         assert_eq!(
-            first_new_fragment(&events, Some(ANCHOR), None),
+            first_new_fragment(&events, &mentions(), Some(ANCHOR), None),
             Some("pullrequestreview-9".to_owned())
         );
     }
@@ -755,7 +790,7 @@ mod tests {
     #[test]
     fn should_return_none_when_the_thread_was_never_read() {
         let events = [linked_comment("2026-11-16T07:00:00Z", "issuecomment-1")];
-        assert_eq!(first_new_fragment(&events, None, None), None);
+        assert_eq!(first_new_fragment(&events, &mentions(), None, None), None);
     }
 
     #[test]
@@ -764,6 +799,7 @@ mod tests {
             linked_comment("2026-11-16T05:00:00Z", "issuecomment-1"),
             comment_at("new, no url", "2026-11-16T07:00:00Z"),
             ActivityEvent::Comment {
+                actor: None,
                 id: "x".to_owned(),
                 body: String::new(),
                 created_at: "2026-11-16T08:00:00Z".to_owned(),
@@ -772,14 +808,22 @@ mod tests {
                 in_review: false,
             },
         ];
-        assert_eq!(first_new_fragment(&events, Some(ANCHOR), None), None);
+        assert_eq!(
+            first_new_fragment(&events, &mentions(), Some(ANCHOR), None),
+            None
+        );
     }
 
     #[test]
     fn should_return_none_when_the_window_may_have_cut_off_older_new_events() {
         let events = [linked_comment("2026-11-16T07:00:00Z", "issuecomment-1")];
         assert_eq!(
-            first_new_fragment(&events, Some(ANCHOR), Some("2026-11-16T07:00:00Z")),
+            first_new_fragment(
+                &events,
+                &mentions(),
+                Some(ANCHOR),
+                Some("2026-11-16T07:00:00Z")
+            ),
             None
         );
     }
@@ -789,7 +833,7 @@ mod tests {
         let events = [linked_comment("2026-11-16T07:00:00Z", "issuecomment-1")];
         for start in ["2026-11-16T05:00:00Z", ANCHOR] {
             assert_eq!(
-                first_new_fragment(&events, Some(ANCHOR), Some(start)),
+                first_new_fragment(&events, &mentions(), Some(ANCHOR), Some(start)),
                 Some("issuecomment-1".to_owned()),
                 "{start}"
             );
@@ -826,6 +870,7 @@ mod tests {
                 url,
                 ..
             } => ActivityEvent::Comment {
+                actor: None,
                 id,
                 body,
                 created_at,
@@ -841,6 +886,7 @@ mod tests {
                 body,
                 ..
             } => ActivityEvent::Review {
+                actor: None,
                 id,
                 url,
                 created_at,
@@ -885,6 +931,7 @@ mod tests {
     #[test]
     fn should_give_an_update_kind_only_to_real_updates() {
         let review = |state, body: &str| ActivityEvent::Review {
+            actor: None,
             id: "r".to_owned(),
             url: None,
             created_at: AT.to_owned(),
@@ -893,23 +940,27 @@ mod tests {
             body: body.to_owned(),
         };
         let state_changed = |to| ActivityEvent::StateChanged {
+            actor: None,
             id: "s".to_owned(),
             created_at: AT.to_owned(),
             to,
         };
         let requested =
             |user_login: Option<&str>, team: Option<&str>| ActivityEvent::ReviewRequested {
+                actor: None,
                 id: "rr".to_owned(),
                 user_login: user_login.map(str::to_owned),
                 team: team.map(str::to_owned),
                 created_at: AT.to_owned(),
             };
         let assigned = |user_login: Option<&str>| ActivityEvent::Assigned {
+            actor: None,
             id: "a".to_owned(),
             user_login: user_login.map(str::to_owned),
             created_at: AT.to_owned(),
         };
         let opening = ActivityEvent::Comment {
+            actor: None,
             id: "post".to_owned(),
             body: "opening".to_owned(),
             created_at: AT.to_owned(),
@@ -918,6 +969,7 @@ mod tests {
             in_review: false,
         };
         let comment_by = |by_bot, in_review| ActivityEvent::Comment {
+            actor: None,
             id: "c".to_owned(),
             body: "hi".to_owned(),
             created_at: AT.to_owned(),

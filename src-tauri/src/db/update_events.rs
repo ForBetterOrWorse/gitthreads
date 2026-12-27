@@ -42,6 +42,17 @@ pub fn insert_new(
     Ok(inserted)
 }
 
+/// Removes the events `event_ids` names and returns how many were stored.
+pub fn remove(conn: &Connection, thread_id: &str, event_ids: &[&str]) -> rusqlite::Result<usize> {
+    let mut stmt =
+        conn.prepare_cached("DELETE FROM update_event WHERE thread_id = ?1 AND event_id = ?2")?;
+    let mut removed = 0;
+    for event_id in event_ids {
+        removed += stmt.execute(params![thread_id, event_id])?;
+    }
+    Ok(removed)
+}
+
 /// The kinds of each unread thread's updates, every kind once with the Julian day of its newest, the
 /// kind with the newest first. They come from its update events after its attention anchor, and from
 /// `WorkflowFailed` at the thread's `activity_at` for a loud CI thread tied to a pull request. That

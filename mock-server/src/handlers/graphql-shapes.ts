@@ -81,9 +81,9 @@ function authored(value: MockAuthor, repo: string) {
   return { author: author(value), authorAssociation: authorAssociationOf(repo, value) };
 }
 
-/** The `author { __typename }` the activity check selects on a comment or review. */
-function commenterKind(value: MockAuthor): { __typename: 'Bot' | 'User' } {
-  return { __typename: value.isBot ? 'Bot' : 'User' };
+/** The `author { __typename login }` the activity check selects on a comment or review. */
+function commenter(value: MockAuthor): { __typename: 'Bot' | 'User'; login: string } {
+  return { __typename: value.isBot ? 'Bot' : 'User', login: value.login };
 }
 
 const eventTypenames: Record<MockStateEvent['event'], string> = {
@@ -738,7 +738,7 @@ function baseUrl(ref: ActivityRef, segment: string): string {
 }
 
 function bodyAndTime(item: { id: string; body: string; createdAt: string; author: MockAuthor }, repo: string) {
-  return { id: item.id, body: item.body, createdAt: item.createdAt, author: commenterKind(item.author), authorAssociation: authorAssociationOf(repo, item.author) };
+  return { id: item.id, body: item.body, createdAt: item.createdAt, author: commenter(item.author), authorAssociation: authorAssociationOf(repo, item.author) };
 }
 
 function activityReviewCommentNode(comment: MockReviewComment, position: number, index: number, pageUrl: string) {
@@ -765,11 +765,11 @@ function activityNode(item: Exclude<MockTimelineItem, MockConversationOnlyItem>,
         },
       };
     case 'review-requested':
-      return { __typename: 'ReviewRequestedEvent', id: item.id, createdAt: item.createdAt, requestedReviewer: activityReviewerNode(item.reviewer) };
+      return { __typename: 'ReviewRequestedEvent', id: item.id, createdAt: item.createdAt, actor: { login: item.actor }, requestedReviewer: activityReviewerNode(item.reviewer) };
     case 'assigned':
-      return { __typename: 'AssignedEvent', id: item.id, createdAt: item.createdAt, assignee: { __typename: 'User', login: item.assignee } };
+      return { __typename: 'AssignedEvent', id: item.id, createdAt: item.createdAt, actor: { login: item.actor }, assignee: { __typename: 'User', login: item.assignee } };
     case 'event':
-      return { __typename: eventTypenames[item.event], id: item.id, createdAt: item.createdAt };
+      return { __typename: eventTypenames[item.event], id: item.id, createdAt: item.createdAt, actor: item.actor === null ? null : { login: item.actor } };
   }
 }
 
