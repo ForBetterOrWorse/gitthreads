@@ -1,5 +1,5 @@
 import type { MouseEvent, ReactNode, Ref } from 'react';
-import { copyPageLink, openPage } from './page-link';
+import { openPage, showPageLinkMenu } from './page-link';
 
 type LinkDelegationProps = {
   children: ReactNode;
@@ -11,7 +11,7 @@ function linkAddress(event: MouseEvent<HTMLDivElement>): string | null {
   return link?.getAttribute('href') || null;
 }
 
-/** Wraps rendered HTML so a click on any of its links opens the system browser, and a right-click copies the link. The webview never navigates. */
+/** Wraps rendered HTML so a click on any of its links opens the system browser, and a right-click shows the link menu. The webview never navigates. */
 export function LinkDelegation({ children, ref }: LinkDelegationProps) {
   function handleClick(event: MouseEvent<HTMLDivElement>) {
     const url = linkAddress(event);
@@ -28,7 +28,7 @@ export function LinkDelegation({ children, ref }: LinkDelegationProps) {
       return;
     }
     event.preventDefault();
-    copyPageLink({ url });
+    void showPageLinkMenu({ url });
   }
 
   return (

@@ -3,7 +3,7 @@ import type { MouseEvent, ReactNode } from 'react';
 import { OPENS_BROWSER_ICON } from '../external-button';
 import { pageLinkHandlers, type PageLink } from '../page-link';
 
-/** Runs `onClick`, or opens `link` in the browser with the external-link icon after the label and copies it on right-click. */
+/** Runs `onClick`, or opens `link` in the browser with the external-link icon after the label and shows the link menu on right-click. */
 export type MessageAction = { label: string } & ({ onClick: (event: MouseEvent<HTMLButtonElement>) => void } | { link: PageLink });
 
 export type Message = {

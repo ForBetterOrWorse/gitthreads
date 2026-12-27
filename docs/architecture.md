@@ -27,6 +27,7 @@ Rust core, `src-tauri/src/`:
 | `alerts.rs`            | Desktop alert triggers, posting, clicks, the dock badge                                                                       |
 | `reminders.rs`         | The loop that makes reminders come due, raises their alerts, and removes opened ones                                          |
 | `links.rs`             | GitHub page URLs for threads and event fragments                                                                              |
+| `link_menu.rs`         | The right-click menu of a control that opens a page                                                                           |
 | `timestamp.rs`         | The text formats for times in the database and the types the UI sees                                                          |
 | `clipboard.rs`         | The system clipboard, held open while the app runs                                                                            |
 | `news/`                | GitHub's changelog and blog feeds: client, parsing, sanitizing, check loop                                                    |
@@ -235,7 +236,7 @@ Mark as read, Mark as done, Unsubscribe, and Subscribe change GitHub, so they go
 
 ## Links
 
-`links.rs` builds every GitHub URL the app opens or copies, from stored fields. A URL must have the host `github.com`, and only GitHub's known comment and review fragments are kept (`docs/adr/2026-11-26-open-at-event-anchors.md`). Rust also writes the clipboard, so the webview gets no clipboard permission.
+`links.rs` builds every GitHub URL the app opens or copies, from stored fields. A URL must have the host `github.com`, and only GitHub's known comment and review fragments are kept (`docs/adr/2026-11-26-open-at-event-anchors.md`). Rust also writes the clipboard and shows the right-click menu of a link (`link_menu.rs`), so the webview gets no clipboard or menu permission.
 
 ## Conversations
 

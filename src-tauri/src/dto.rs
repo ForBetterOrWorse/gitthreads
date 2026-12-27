@@ -1053,6 +1053,15 @@ pub enum LinkTarget {
     },
 }
 
+/// What the user picked in the menu of a control that opens a page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum LinkMenuChoice {
+    Open,
+    Copy,
+}
+
 /// The poller's state. A rate limit carries the time checking resumes, and Failing the time of
 /// the next sync.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]

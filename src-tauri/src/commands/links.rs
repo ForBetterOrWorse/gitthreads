@@ -1,10 +1,11 @@
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, Window};
 use tauri_plugin_opener::OpenerExt;
 
 use crate::clipboard::Clipboard;
 use crate::db::{account, attention_events, threads};
-use crate::dto::LinkTarget;
+use crate::dto::{LinkMenuChoice, LinkTarget};
 use crate::error::AppError;
+use crate::link_menu::LinkMenu;
 use crate::links::{thread_html_url, validate_external_url};
 use crate::state::{AppState, ClosableDb, lock_db};
 
@@ -79,6 +80,14 @@ pub async fn copy_github_link(
 ) -> Result<(), AppError> {
     let url = url_for_thread(&app.state::<AppState>().db, &thread_id, &target)?;
     app.state::<Clipboard>().write_text(url)
+}
+
+/// Shows the link menu at the pointer and waits for the choice. `None` means the user dismissed the
+/// menu, and is known only once another one opens.
+#[tauri::command]
+pub async fn show_link_menu(app: AppHandle, window: Window) -> Option<LinkMenuChoice> {
+    let choice = app.state::<LinkMenu>().show(window);
+    choice.await.ok()
 }
 
 #[cfg(test)]
