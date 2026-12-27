@@ -112,9 +112,20 @@ After a change to a Rust type that the UI receives, run `pnpm gen:types`. It reg
 
 ## Check the UI in a browser
 
-In a plain browser the UI shows no data, because its data comes from Rust. `scripts/browser-stub.txt` is a Playwright function that opens the UI with a stubbed Rust backend and sample threads. Its header says how to run it and how to change what the backend returns. When the UI calls a new Tauri command, add the command to the stub.
+In a plain browser the UI shows no data, because its data comes from Rust. `scripts/browser-stub.js` replaces the Rust backend with a stub that has sample threads. Its header says how to change what the backend returns. When the UI calls a new Tauri command, add the command to the stub.
 
 - **It needs a running dev server.** `pnpm dev`, `pnpm dev:mock`, and `pnpm dev:web` each start one, on the fixed port in `vite.config.ts`. A second one can't start while the first runs, so use the one that is already up.
+- **Load it by path.** Pass this to the Playwright `browser_run_code_unsafe` tool. The tool prints back the code it runs, so passing the path keeps the whole stub out of the output. A semicolon after the last brace breaks it:
+
+  ```text
+  async (page) => {
+    await page.addInitScript({ path: 'scripts/browser-stub.js' });
+    await page.setViewportSize({ width: 1400, height: 900 });
+    await page.goto('http://localhost:1420/');
+    await page.getByRole('grid').waitFor();
+  }
+  ```
+
 - **It doesn't cover the app's own webview.** Check what depends on it, such as a click on a desktop alert, in the app itself.
 - **Some settings start collapsed.** In Settings, expand the Sidebar and Desktop alerts groups to reach their pages.
 - **Screenshots.** Save them in `.playwright-mcp/`, which Git ignores. Take them after a dialog's opening animation ends.

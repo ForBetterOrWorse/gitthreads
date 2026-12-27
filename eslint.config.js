@@ -58,6 +58,16 @@ export default tseslint.config(
     },
   },
   {
+    files: ['scripts/browser-stub.js'],
+    languageOptions: {
+      sourceType: 'script',
+      globals: { localStorage: 'readonly', setTimeout: 'readonly', structuredClone: 'readonly', window: 'readonly' },
+    },
+    rules: {
+      curly: ['error', 'all'],
+    },
+  },
+  {
     files: ['public/**/*.js'],
     languageOptions: {
       sourceType: 'script',
