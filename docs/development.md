@@ -430,6 +430,7 @@ The titles start with the request that fails, such as "Conversation:", "Refresh:
 - **CI run.** Its title is "Conversation: CI run not found workflow run failed for error-case-ci branch", because the app asks for a CI run's details only when the title is in GitHub's format.
 - **Unreadable row.** "Conversation: cross-reference from a private repository" fails nothing. It sets one timeline node to `null` with a `FORBIDDEN` error, so the thread loads without that row.
 - **Labels.** "Conversation: more labels than the header fits" and "Conversation: discussion with labels" fail nothing. They show the header's labels, its "+N" button, and the panel with all of them.
+- **Code blocks.** "Conversation: code blocks in several languages" fails nothing. It shows the syntax colors, a block with no language, and inline code.
 - **A bulk run.** The "Delete branch: merged pull request" cases fail nothing, so a Delete merged branches run has work to do. For a run that stops partway, include a failing case such as "Delete branch: server error". `pnpm mock:tick reset` brings the branches back on the mock server, but the app keeps them as deleted, because its branch check asks only about branches it last saw. To run them again, also follow "Reset the mock database" and sign in again.
 
 ### Ticks

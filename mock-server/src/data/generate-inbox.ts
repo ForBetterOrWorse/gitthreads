@@ -1,5 +1,6 @@
 import type { components } from '@octokit/openapi-types';
 import { mockAvatarUrl } from './avatar';
+import { codeBlocks } from './code-blocks';
 import { escapeHtml, paragraph, paragraphHtml, type RenderedBody } from './markdown';
 import { discussionPost, distinct, issuePost, pullRequestPost, quoteExchange } from './posts';
 import { createRandom, type Random, type WeightedEntry } from './random';
@@ -3047,6 +3048,8 @@ interface ErrorCase {
   deletable?: true;
   /** The labels on an issue or a discussion that loads without trouble. */
   labels?: readonly string[];
+  /** An issue that loads without trouble and whose post holds code blocks. */
+  codeBlocks?: true;
 }
 
 /** The workflow run branch of the CI run case. The workflow runs request names it, which is how the mock finds the case. */
@@ -3108,6 +3111,7 @@ const errorCases: readonly ErrorCase[] = [
   })),
   { number: 46, title: 'Conversation: more labels than the header fits', type: 'Issue', labels: manyLabels },
   { number: 47, title: 'Conversation: discussion with labels', type: 'Discussion', labels: ['documentation', 'needs triage'] },
+  { number: 48, title: 'Conversation: code blocks in several languages', type: 'Issue', codeBlocks: true },
 ];
 
 /** Outside the range of drawn repository ids, so it never matches a generated one. */
@@ -3127,7 +3131,10 @@ const protectionDescriptions: Record<MockBranchProtection, string> = {
   ruleset: "A ruleset forbids deleting this merged pull request's branch, so the app offers no Delete branch.",
 };
 
-function errorCaseDescription({ failure, branchChange, protection, unreadableReference, deletable, labels }: ErrorCase): string {
+function errorCaseDescription({ failure, branchChange, protection, unreadableReference, deletable, labels, codeBlocks: hasCodeBlocks }: ErrorCase): string {
+  if (hasCodeBlocks) {
+    return 'The conversation loads, and this post has code blocks in several languages.';
+  }
   if (labels) {
     return `The conversation loads, and its header has ${labels.length} labels.`;
   }
@@ -3225,7 +3232,8 @@ function errorCaseSubject(errorCase: ErrorCase, context: ErrorCaseContext): { co
   const { number, title, type, labels = [] } = errorCase;
   const { repo, other, createdAt, updatedAt, description } = context;
   const api = apiUrl(repo);
-  const { body, bodyHtml } = paragraph(description);
+  const intro = paragraph(description);
+  const { body, bodyHtml } = errorCase.codeBlocks ? { body: `${intro.body}\n\n${codeBlocks.body}`, bodyHtml: `${intro.bodyHtml}\n${codeBlocks.bodyHtml}` } : intro;
   switch (type) {
     case 'Issue':
       return {
