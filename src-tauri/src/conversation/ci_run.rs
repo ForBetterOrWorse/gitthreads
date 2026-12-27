@@ -14,9 +14,9 @@ use crate::links::require_github;
 /// How long before the notification a run may have finished. GitHub delivers a notification some
 /// seconds after the run ends; the window is kept narrow so a second failed run of the same
 /// workflow a few minutes later does not match the first thread.
-const WINDOW_BEFORE: SignedDuration = SignedDuration::from_mins(2);
+pub const WINDOW_BEFORE: SignedDuration = SignedDuration::from_mins(2);
 /// How long after the notification a run may have finished, to absorb clock differences.
-const WINDOW_AFTER: SignedDuration = SignedDuration::from_mins(1);
+pub const WINDOW_AFTER: SignedDuration = SignedDuration::from_mins(1);
 
 const TITLE_BRANCH_SUFFIX: &str = " branch";
 const TITLE_BRANCH_SEPARATOR: &str = " for ";

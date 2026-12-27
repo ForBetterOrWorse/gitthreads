@@ -193,6 +193,8 @@ mod tests {
     /// The `thread` columns a backup leaves out, because the app rebuilds them.
     const REBUILT: &[&str] = &[
         "activity_at",
+        "advisory_checked_for",
+        "advisory_id",
         "author_association",
         "author_avatar_url",
         "author_login",
@@ -214,6 +216,10 @@ mod tests {
         "ci_run_match",
         "ci_run_number",
         "ci_run_started_at",
+        "deployment_checked_for",
+        "deployment_environment",
+        "deployment_run_number",
+        "deployment_workflow",
         "first_new_anchor",
         "first_new_fragment",
         "has_person_reply",

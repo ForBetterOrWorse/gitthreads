@@ -510,11 +510,11 @@ export function createGraphqlHandlers(state: MockState, { sleep = defaultSleep }
   }
 
   /**
-   * How an error case answers a request for its own operation: with a failure response, or null to answer normally. A refresh
+   * How a mock case answers a request for its own operation: with a failure response, or null to answer normally. A refresh
    * case answers its first request normally and moves its `updated_at` forward; once a notifications listing has shown that,
    * it fails. A branch change case changes its pull request once its first answer is past the grace period.
    */
-  function errorCaseAnswer(account: AccountName, operation: Operation & { failable: NonNullable<Operation['failable']> }, thread: MockThread, repo: string, extra: Record<string, unknown>): Response | null {
+  function mockCaseAnswer(account: AccountName, operation: Operation & { failable: NonNullable<Operation['failable']> }, thread: MockThread, repo: string, extra: Record<string, unknown>): Response | null {
     const data = state.accounts[account];
     const id = thread.notification.id;
     const first = data.firstAnswers.get(id);
@@ -553,7 +553,7 @@ export function createGraphqlHandlers(state: MockState, { sleep = defaultSleep }
       const forbidden = state.scenario === 'forbidden-repo' && repo !== null && repo === findForbiddenRepo(inbox);
       const { failable } = operation;
       const thread = forbidden || !failable ? null : failable.threadOf(inbox, variables);
-      const failed = thread !== null && failable && repo !== null ? errorCaseAnswer(account, { ...operation, failable }, thread, repo, extra) : null;
+      const failed = thread !== null && failable && repo !== null ? mockCaseAnswer(account, { ...operation, failable }, thread, repo, extra) : null;
       if (failed) {
         return failed;
       }

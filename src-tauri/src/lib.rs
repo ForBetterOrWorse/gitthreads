@@ -14,6 +14,7 @@ pub mod dto;
 pub mod error;
 pub mod github;
 pub mod github_status;
+mod link_menu;
 pub mod links;
 pub mod mcp;
 pub mod news;
@@ -207,6 +208,7 @@ pub fn run() {
             });
             diagnostics::install_panic_hook();
             app.manage(clipboard::Clipboard::open());
+            app.manage(link_menu::LinkMenu::build(app.handle())?);
             // The marker goes down before anything else can fail, so a crash later in launch is
             // reported by the next run.
             let data_dir = app.path().app_data_dir()?;
@@ -258,6 +260,7 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(window::on_window_event)
+        .on_menu_event(link_menu::on_menu_event)
         .invoke_handler(tauri::generate_handler![
             commands::session::get_launch_state,
             commands::session::get_session,
@@ -305,6 +308,7 @@ pub fn run() {
             commands::links::open_on_github,
             commands::links::copy_link,
             commands::links::copy_github_link,
+            commands::links::show_link_menu,
             commands::settings::get_alert_rules,
             commands::settings::set_alert_rules,
             commands::settings::get_read_project_changes,

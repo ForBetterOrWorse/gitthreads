@@ -22,6 +22,7 @@
   "threads": [
     {
       "activityAt": "2026-11-16T06:00:00Z",
+      "advisoryId": null,
       "attention": [],
       "authorAssociation": null,
       "authorAvatarUrl": null,
@@ -32,6 +33,7 @@
       "checkStatus": null,
       "ciOutcome": null,
       "closeReason": null,
+      "deploymentRun": null,
       "failedWorkflows": [],
       "id": "approval-cleared",
       "isAuthor": false,
@@ -63,6 +65,7 @@
     },
     {
       "activityAt": "2026-11-16T06:00:00Z",
+      "advisoryId": null,
       "attention": [
         {
           "category": "approval-requested",
@@ -86,6 +89,7 @@
       "checkStatus": null,
       "ciOutcome": null,
       "closeReason": null,
+      "deploymentRun": null,
       "failedWorkflows": [],
       "id": "approval-on-your-pr",
       "isAuthor": true,
@@ -117,6 +121,7 @@
     },
     {
       "activityAt": "2026-11-16T06:00:00Z",
+      "advisoryId": null,
       "attention": [],
       "authorAssociation": null,
       "authorAvatarUrl": null,
@@ -127,6 +132,7 @@
       "checkStatus": null,
       "ciOutcome": null,
       "closeReason": null,
+      "deploymentRun": null,
       "failedWorkflows": [],
       "id": "done-bookmarked",
       "isAuthor": false,
@@ -158,6 +164,7 @@
     },
     {
       "activityAt": "2026-11-16T06:00:00Z",
+      "advisoryId": null,
       "attention": [],
       "authorAssociation": null,
       "authorAvatarUrl": null,
@@ -168,6 +175,7 @@
       "checkStatus": null,
       "ciOutcome": null,
       "closeReason": null,
+      "deploymentRun": null,
       "failedWorkflows": [
         "Build"
       ],
@@ -204,6 +212,7 @@
     },
     {
       "activityAt": "2026-11-16T06:00:00Z",
+      "advisoryId": null,
       "attention": [
         {
           "category": "mention",
@@ -227,6 +236,7 @@
       "checkStatus": null,
       "ciOutcome": null,
       "closeReason": null,
+      "deploymentRun": null,
       "failedWorkflows": [],
       "id": "mention-on-read",
       "isAuthor": false,
@@ -258,6 +268,7 @@
     },
     {
       "activityAt": "2026-11-16T06:00:00Z",
+      "advisoryId": null,
       "attention": [
         {
           "category": "mention",
@@ -293,6 +304,7 @@
       "checkStatus": null,
       "ciOutcome": null,
       "closeReason": null,
+      "deploymentRun": null,
       "failedWorkflows": [],
       "id": "mention-on-your-pr",
       "isAuthor": true,
@@ -324,6 +336,7 @@
     },
     {
       "activityAt": "2026-11-16T06:00:00Z",
+      "advisoryId": null,
       "attention": [],
       "authorAssociation": null,
       "authorAvatarUrl": null,
@@ -334,6 +347,7 @@
       "checkStatus": null,
       "ciOutcome": null,
       "closeReason": null,
+      "deploymentRun": null,
       "failedWorkflows": [],
       "id": "repo-read",
       "isAuthor": false,
@@ -365,6 +379,7 @@
     },
     {
       "activityAt": "2026-11-16T06:00:00Z",
+      "advisoryId": null,
       "attention": [],
       "authorAssociation": null,
       "authorAvatarUrl": null,
@@ -375,6 +390,7 @@
       "checkStatus": null,
       "ciOutcome": null,
       "closeReason": null,
+      "deploymentRun": null,
       "failedWorkflows": [],
       "id": "repo-unread",
       "isAuthor": false,
@@ -406,6 +422,7 @@
     },
     {
       "activityAt": "2026-11-16T06:00:00Z",
+      "advisoryId": null,
       "attention": [],
       "authorAssociation": null,
       "authorAvatarUrl": null,
@@ -416,6 +433,7 @@
       "checkStatus": null,
       "ciOutcome": null,
       "closeReason": null,
+      "deploymentRun": null,
       "failedWorkflows": [
         "Build"
       ],
@@ -452,6 +470,7 @@
     },
     {
       "activityAt": "2026-11-16T06:00:00Z",
+      "advisoryId": null,
       "attention": [
         {
           "category": "security-alert",
@@ -475,6 +494,7 @@
       "checkStatus": null,
       "ciOutcome": null,
       "closeReason": null,
+      "deploymentRun": null,
       "failedWorkflows": [],
       "id": "security-alert-read",
       "isAuthor": false,
@@ -506,6 +526,7 @@
     },
     {
       "activityAt": "2026-11-16T06:00:00Z",
+      "advisoryId": null,
       "attention": [],
       "authorAssociation": null,
       "authorAvatarUrl": null,
@@ -516,6 +537,7 @@
       "checkStatus": null,
       "ciOutcome": null,
       "closeReason": null,
+      "deploymentRun": null,
       "failedWorkflows": [],
       "id": "success-on-unread",
       "isAuthor": false,
@@ -548,6 +570,7 @@
     },
     {
       "activityAt": "2026-11-16T06:00:00Z",
+      "advisoryId": null,
       "attention": [
         {
           "category": "team-review-requested",
@@ -571,6 +594,7 @@
       "checkStatus": null,
       "ciOutcome": null,
       "closeReason": null,
+      "deploymentRun": null,
       "failedWorkflows": [],
       "id": "team-review-on-read",
       "isAuthor": false,
@@ -602,6 +626,7 @@
     },
     {
       "activityAt": "2026-11-16T06:00:00Z",
+      "advisoryId": null,
       "attention": [],
       "authorAssociation": null,
       "authorAvatarUrl": null,
@@ -612,6 +637,7 @@
       "checkStatus": null,
       "ciOutcome": null,
       "closeReason": null,
+      "deploymentRun": null,
       "failedWorkflows": [],
       "id": "workflow-run",
       "isAuthor": false,
@@ -643,6 +669,7 @@
     },
     {
       "activityAt": "2026-11-16T06:00:00Z",
+      "advisoryId": null,
       "attention": [],
       "authorAssociation": null,
       "authorAvatarUrl": null,
@@ -653,6 +680,7 @@
       "checkStatus": null,
       "ciOutcome": null,
       "closeReason": null,
+      "deploymentRun": null,
       "failedWorkflows": [],
       "id": "workflow-run-of-your-pr",
       "isAuthor": false,
@@ -684,6 +712,7 @@
     },
     {
       "activityAt": "2026-11-16T06:00:00Z",
+      "advisoryId": null,
       "attention": [],
       "authorAssociation": null,
       "authorAvatarUrl": null,
@@ -694,6 +723,7 @@
       "checkStatus": null,
       "ciOutcome": null,
       "closeReason": null,
+      "deploymentRun": null,
       "failedWorkflows": [],
       "id": "your-discussion",
       "isAuthor": true,
@@ -725,6 +755,7 @@
     },
     {
       "activityAt": "2026-11-16T06:00:00Z",
+      "advisoryId": null,
       "attention": [],
       "authorAssociation": null,
       "authorAvatarUrl": null,
@@ -735,6 +766,7 @@
       "checkStatus": null,
       "ciOutcome": null,
       "closeReason": null,
+      "deploymentRun": null,
       "failedWorkflows": [],
       "id": "your-issue",
       "isAuthor": true,
@@ -766,6 +798,7 @@
     },
     {
       "activityAt": "2026-11-16T06:00:00Z",
+      "advisoryId": null,
       "attention": [],
       "authorAssociation": null,
       "authorAvatarUrl": null,
@@ -776,6 +809,7 @@
       "checkStatus": null,
       "ciOutcome": null,
       "closeReason": null,
+      "deploymentRun": null,
       "failedWorkflows": [],
       "id": "your-pr",
       "isAuthor": true,
@@ -807,6 +841,7 @@
     },
     {
       "activityAt": "2026-11-16T05:00:00Z",
+      "advisoryId": null,
       "attention": [],
       "authorAssociation": null,
       "authorAvatarUrl": null,
@@ -817,6 +852,7 @@
       "checkStatus": null,
       "ciOutcome": null,
       "closeReason": null,
+      "deploymentRun": null,
       "failedWorkflows": [],
       "id": "label-after-read",
       "isAuthor": false,

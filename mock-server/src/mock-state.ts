@@ -58,7 +58,7 @@ export interface OAuthTokens {
   tokenScopes: Map<string, string[]>;
 }
 
-/** The first answer to an error case that changes after it: a refresh case, or a pull request whose branch changes. */
+/** The first answer to a mock case that changes after it: a refresh case, or a pull request whose branch changes. */
 export interface FirstAnswer {
   /** When the first answer went out (ms since epoch, from `MockState.now`). */
   at: number;
@@ -72,11 +72,11 @@ export interface AccountData {
   /** Bumped by every mutation a notifications listing can show; REST handlers derive the ETag from it. */
   version: number;
   lastModified: Date;
-  /** The error cases answered once, by thread id. Kept apart from the inbox, which stays as generated; `reset()` clears it. */
+  /** The mock cases answered once, by thread id. Kept apart from the inbox, which stays as generated; `reset()` clears it. */
   firstAnswers: Map<string, FirstAnswer>;
 }
 
-export interface MockStateOptions extends Omit<GenerateInboxOptions, 'login' | 'userId' | 'errorCases'> {
+export interface MockStateOptions extends Omit<GenerateInboxOptions, 'login' | 'userId' | 'mockCases'> {
   pollInterval?: number;
   now?: () => Date;
 }
@@ -122,9 +122,9 @@ export function createMockState({ pollInterval = 60, now = () => new Date(), ...
   const buildAccounts = () =>
     Object.fromEntries(
       accountNames.map((name) => {
-        const { login, userId, seedOffset, startsEmpty, errorCases } = accountProfiles[name];
+        const { login, userId, seedOffset, startsEmpty, mockCases } = accountProfiles[name];
         const threadCount = startsEmpty ? 0 : inboxOptions.threadCount;
-        const inbox = generateInbox({ ...inboxOptions, seed: (inboxOptions.seed ?? 1) + seedOffset, threadCount, login, userId, errorCases });
+        const inbox = generateInbox({ ...inboxOptions, seed: (inboxOptions.seed ?? 1) + seedOffset, threadCount, login, userId, mockCases });
         return [name, { inbox, version: 0, lastModified: now(), firstAnswers: new Map() }];
       })
     ) as Record<AccountName, AccountData>;

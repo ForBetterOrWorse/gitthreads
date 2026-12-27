@@ -159,10 +159,11 @@ function matchesNumber(thread: Thread, term: string): boolean {
   return /^\d+$/.test(digits) && thread.number === Number(digits);
 }
 
-/** Each term must be part of the title or name the thread's number. */
+/** Each term must be part of the title or the advisory ID, or name the thread's number. */
 function matchesQuery(thread: Thread, terms: string[]): boolean {
   const title = thread.title.toLowerCase();
-  return terms.every((term) => title.includes(term) || matchesNumber(thread, term));
+  const advisoryId = thread.advisoryId?.toLowerCase() ?? '';
+  return terms.every((term) => title.includes(term) || advisoryId.includes(term) || matchesNumber(thread, term));
 }
 
 function byNewest(a: string, b: string): number {

@@ -362,7 +362,8 @@ fn found_push(
     anchor: Option<&str>,
 ) -> Option<NewUpdateEvent> {
     let head = facts.head_oid.as_deref()?;
-    if stored_head? == head {
+    let stored_head = stored_head?;
+    if stored_head == head {
         return None;
     }
     let commit = facts.head_commit.as_ref();
@@ -377,6 +378,7 @@ fn found_push(
         event_id: format!("push:{head}"),
         kind: UpdateKind::Pushed,
         created_at: created_at.to_owned(),
+        before_oid: Some(stored_head.to_owned()),
     })
 }
 
@@ -401,6 +403,7 @@ fn store_facts(
                 event_id: event.id().to_owned(),
                 kind: classify::update_kind(event, &ctx.mentions)?,
                 created_at: event.created_at().to_owned(),
+                before_oid: None,
             })
         })
         .collect();
@@ -4102,6 +4105,18 @@ mod tests {
                 .into_iter()
                 .collect();
             assert_eq!(update_rows(&conn), expected, "{name}");
+            let before = conn
+                .prepare("SELECT before_oid FROM update_event")
+                .unwrap()
+                .query_map([], |row| row.get::<_, Option<String>>(0))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap();
+            let expected: Vec<_> = pushed_at
+                .map(|_| stored_head.map(str::to_owned))
+                .into_iter()
+                .collect();
+            assert_eq!(before, expected, "{name}");
             let activity_at = if pushed_at.is_some() {
                 CHECKED_AT
             } else {
@@ -4240,6 +4255,7 @@ mod tests {
                     event_id: stored.id().to_owned(),
                     kind: UpdateKind::Commented,
                     created_at: stored.created_at().to_owned(),
+                    before_oid: None,
                 }],
             )
             .unwrap();

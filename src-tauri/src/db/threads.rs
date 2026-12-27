@@ -10,8 +10,8 @@ use crate::conversation::ci_run::{CiMatch, CiTitle, parse_title};
 use crate::db::rows::{self, Listing, Member, Part, ROW_KEY_SQL, Standing};
 use crate::db::{action_queue, attention_events, update_events};
 use crate::dto::{
-    AuthorAssociation, CiRunOutcome, CloseReason, OwnerType, ParseEnumError, SubjectState,
-    SubjectType, Thread, ThreadCheckStatus, ThreadReminder,
+    AuthorAssociation, CiRunOutcome, CloseReason, NewSince, OwnerType, ParseEnumError,
+    SubjectState, SubjectType, Thread, ThreadCheckStatus, ThreadReminder, UpdateKind,
 };
 use crate::github::graphql::{BotAuthor, LinkedPullRequest, PullRequestStatus, ThreadAuthor};
 use crate::github::notification::Notification;
@@ -31,6 +31,7 @@ struct Existing {
 }
 
 /// How long a reminder stays after the user has seen it.
+/// The Reminders info message (`REMINDERS_INFO` in `thread-list.tsx`) states this number of days.
 pub(crate) const SEEN_REMINDER_LIFETIME: SignedDuration = SignedDuration::from_hours(7 * 24);
 
 pub(crate) fn is_newer(incoming: &str, stored: &str) -> bool {
@@ -313,11 +314,36 @@ pub(crate) const THREAD_CHECKED_SQL: &str =
     "(t.activity_at IS NOT NULL AND (t.subject_type <> 'CheckSuite'
     OR t.is_done = 1 OR t.ci_pr_checked_for IS NOT NULL))";
 
+/// The end of the title GitHub gives a deployment review request. It never names the environment.
+macro_rules! deployment_title_suffix {
+    () => {
+        " to deploy to an environment"
+    };
+}
+pub const DEPLOYMENT_TITLE_SUFFIX: &str = deployment_title_suffix!();
+
+/// Whether the environment of the deployment review request aliased `t` is known for its current
+/// update, as SQL. One found for an earlier update could be the wrong one to approve.
+macro_rules! deployment_known_sql {
+    () => {
+        "(t.deployment_environment IS NOT NULL AND t.deployment_checked_for = t.updated_at)"
+    };
+}
+
 /// The type, title, and number the row aliased `t` shows, as SQL. A CI thread tied to a pull request
-/// shows as that pull request.
+/// shows as that pull request. A deployment review request leads with its environment, because a
+/// narrow list cuts the end of a title.
 pub(crate) const SHOWN_TYPE_SQL: &str =
     "CASE WHEN t.ci_pr_number IS NULL THEN t.subject_type ELSE 'PullRequest' END";
-pub(crate) const SHOWN_TITLE_SQL: &str = "COALESCE(t.ci_pr_title, t.subject_title)";
+pub(crate) const SHOWN_TITLE_SQL: &str = concat!(
+    "CASE WHEN ",
+    deployment_known_sql!(),
+    " THEN 'Deploy to ' || t.deployment_environment || ': '
+        || replace(t.subject_title, '",
+    deployment_title_suffix!(),
+    "', '')
+      ELSE COALESCE(t.ci_pr_title, t.subject_title) END"
+);
 pub(crate) const SHOWN_NUMBER_SQL: &str = "COALESCE(t.ci_pr_number, t.subject_number)";
 
 /// Whether the user opened the pull request of the thread aliased `t` or can write to its repository,
@@ -675,6 +701,133 @@ pub fn ci_link_queue(conn: &Connection) -> rusqlite::Result<CiLinkQueue> {
         });
     }
     Ok(queue)
+}
+
+/// A security advisory thread that waits for its advisory lookup.
+pub struct AdvisoryThread {
+    pub id: String,
+    pub repo_owner: String,
+    pub repo_name: String,
+    pub title: String,
+    pub updated_at: String,
+}
+
+/// The advisory a thread is about.
+pub struct AdvisoryLink {
+    /// `GHSA-...`.
+    pub id: String,
+    pub html_url: String,
+}
+
+/// The live security advisory threads with no advisory that were not looked up at their current
+/// `updated_at`, with those of one repository side by side.
+pub fn advisory_queue(conn: &Connection) -> rusqlite::Result<Vec<AdvisoryThread>> {
+    conn.prepare(
+        "SELECT id, repo_owner, repo_name, subject_title, updated_at
+         FROM thread
+         WHERE is_done = 0 AND subject_type = ?1 AND advisory_id IS NULL
+           AND advisory_checked_for IS NOT updated_at
+         ORDER BY repo_owner, repo_name, id",
+    )?
+    .query_map(params![SubjectType::RepositoryAdvisory.as_str()], |row| {
+        Ok(AdvisoryThread {
+            id: row.get(0)?,
+            repo_owner: row.get(1)?,
+            repo_name: row.get(2)?,
+            title: row.get(3)?,
+            updated_at: row.get(4)?,
+        })
+    })?
+    .collect()
+}
+
+/// Stores that `thread` was looked up, and what was found. The caller checks the link first.
+pub fn store_advisory(
+    conn: &Connection,
+    thread: &AdvisoryThread,
+    found: Option<&AdvisoryLink>,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE thread SET advisory_checked_for = ?2, advisory_id = ?3,
+            subject_html_url = COALESCE(?4, subject_html_url)
+         WHERE id = ?1",
+        params![
+            thread.id,
+            thread.updated_at,
+            found.map(|found| &found.id),
+            found.map(|found| &found.html_url),
+        ],
+    )?;
+    Ok(())
+}
+
+/// The most deployment review requests looked up in one sync, since each costs several requests.
+const DEPLOYMENT_BATCH: i64 = 10;
+
+/// A deployment review request that waits for its lookup.
+pub struct DeploymentThread {
+    pub id: String,
+    pub repo_owner: String,
+    pub repo_name: String,
+    pub title: String,
+    pub updated_at: String,
+}
+
+/// What a deployment review request is about.
+pub struct Deployment {
+    pub environment: String,
+    pub workflow: String,
+    pub run_number: i64,
+    /// The workflow run's page.
+    pub html_url: String,
+}
+
+/// The newest live deployment review requests that were not looked up at their current
+/// `updated_at`.
+pub fn deployment_queue(conn: &Connection) -> rusqlite::Result<Vec<DeploymentThread>> {
+    conn.prepare(
+        "SELECT id, repo_owner, repo_name, subject_title, updated_at
+         FROM thread
+         WHERE is_done = 0 AND subject_type = ?1 AND deployment_checked_for IS NOT updated_at
+         ORDER BY updated_at DESC, id
+         LIMIT ?2",
+    )?
+    .query_map(
+        params![SubjectType::WorkflowRun.as_str(), DEPLOYMENT_BATCH],
+        |row| {
+            Ok(DeploymentThread {
+                id: row.get(0)?,
+                repo_owner: row.get(1)?,
+                repo_name: row.get(2)?,
+                title: row.get(3)?,
+                updated_at: row.get(4)?,
+            })
+        },
+    )?
+    .collect()
+}
+
+/// Stores that `thread` was looked up, and replaces what an earlier lookup found. The caller checks
+/// the link first.
+pub fn store_deployment(
+    conn: &Connection,
+    thread: &DeploymentThread,
+    found: Option<&Deployment>,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE thread SET deployment_checked_for = ?2, deployment_environment = ?3,
+            deployment_workflow = ?4, deployment_run_number = ?5, subject_html_url = ?6
+         WHERE id = ?1",
+        params![
+            thread.id,
+            thread.updated_at,
+            found.map(|found| &found.environment),
+            found.map(|found| &found.workflow),
+            found.map(|found| found.run_number),
+            found.map(|found| &found.html_url),
+        ],
+    )?;
+    Ok(())
 }
 
 /// The numbers of the pull requests that stored CI threads name for a run of commit `head_sha` on
@@ -1043,11 +1196,24 @@ fn list_threads(
                 {ROW_KEY_SQL}, {THREAD_CHECKED_SQL} AS checked, t.subject_type = 'CheckSuite',
                 {QUIET_RUN_SQL} AS quiet_run, {settled}, COALESCE(t.unread_since, t.last_read_at),
                 t.reminder_at IS NOT NULL AS has_reminder, t.reminder_at, t.reminder_is_due,
-                t.reminder_seen_at
+                t.reminder_seen_at, t.advisory_id,
+                CASE WHEN {deployment_known}
+                    THEN t.deployment_workflow || ' #' || t.deployment_run_number
+                END AS deployment_run,
+                -- By insertion, because a push can carry its commit's date, which may be older than an
+                -- earlier push.
+                CASE WHEN {unread} THEN (
+                    SELECT u.before_oid FROM update_event u
+                    WHERE u.thread_id = t.id AND u.kind = '{pushed}'
+                      AND julianday(u.created_at) > julianday({ANCHOR_SQL})
+                    ORDER BY u.rowid LIMIT 1
+                ) END AS seen_head_oid
          FROM json_each(?1) j
          CROSS JOIN thread t ON t.id = j.value
          LEFT JOIN action_queue q ON q.thread_id = t.id",
         settled = settled_run_sql!(),
+        deployment_known = deployment_known_sql!(),
+        pushed = UpdateKind::Pushed.as_str(),
     ))?;
     // The full list reads every uncleared event and update, which is cheaper than naming the ids.
     let filter = ids.map(|_| member_ids.as_slice());
@@ -1089,6 +1255,8 @@ fn list_threads(
                 subject_type: parse_subject_type(row, 5)?,
                 title: row.get(6)?,
                 number: row.get(7)?,
+                advisory_id: row.get("advisory_id")?,
+                deployment_run: row.get("deployment_run")?,
                 reason: row.get(8)?,
                 owner_type,
                 is_author: row.get(10)?,
@@ -1106,7 +1274,15 @@ fn list_threads(
                 reminder: reminder(row)?,
                 unsubscribed: row.get(20)?,
                 is_done: standing.done,
-                new_since: row.get(15)?,
+                new_since: row
+                    .get::<_, Option<String>>(15)?
+                    .map(|time| {
+                        Ok::<_, rusqlite::Error>(NewSince {
+                            time,
+                            head_oid: row.get("seen_head_oid")?,
+                        })
+                    })
+                    .transpose()?,
                 branch_deletable: row.get(23)?,
                 opened_by_bot: row.get(24)?,
                 author_login: row.get(26)?,
@@ -1167,7 +1343,7 @@ pub struct LinkFields {
     pub subject_type: SubjectType,
     pub subject_url: Option<String>,
     pub subject_number: Option<i64>,
-    /// The release page stored by the release fetch.
+    /// The page of a release, a security advisory, or a deployment's workflow run, stored when the app read it from GitHub.
     pub subject_html_url: Option<String>,
     /// The URL fragment of the earliest new comment, and the attention anchor it was found for.
     pub first_new_fragment: Option<String>,
@@ -2383,6 +2559,7 @@ mod tests {
             event_id: id.to_owned(),
             kind,
             created_at: created_at.to_owned(),
+            before_oid: None,
         };
         update_events::insert_new(
             &conn,
@@ -2430,6 +2607,7 @@ mod tests {
                 event_id: id.to_owned(),
                 kind,
                 created_at: created_at.to_owned(),
+                before_oid: None,
             };
             update_events::insert_new(conn, "1", &[update]).unwrap();
         };
@@ -2452,7 +2630,10 @@ mod tests {
         mark_checked(&conn, "1", "2026-11-16T13:00:00Z").unwrap();
         let listed = &list_for_ui(&conn).unwrap()[0];
         assert_eq!(listed.updates, [UpdateKind::Pushed]);
-        assert_eq!(listed.new_since.as_deref(), Some("2026-11-16T12:00:00Z"));
+        assert_eq!(
+            listed.new_since.as_ref().map(|since| since.time.as_str()),
+            Some("2026-11-16T12:00:00Z")
+        );
     }
 
     #[test]
@@ -2586,16 +2767,61 @@ mod tests {
 
         set_local_unread(&conn, &ids(&["1"]), true).unwrap();
         assert_eq!(
-            list_for_ui(&conn).unwrap()[0].new_since.as_deref(),
+            list_for_ui(&conn).unwrap()[0]
+                .new_since
+                .as_ref()
+                .map(|since| since.time.as_str()),
             Some("2026-11-10T00:00:00Z")
         );
 
         mark_read_local(&conn, &ids(&["1"]), "2026-11-21T09:00:00Z").unwrap();
         set_local_unread(&conn, &ids(&["1"]), true).unwrap();
         assert_eq!(
-            list_for_ui(&conn).unwrap()[0].new_since.as_deref(),
+            list_for_ui(&conn).unwrap()[0]
+                .new_since
+                .as_ref()
+                .map(|since| since.time.as_str()),
             Some("2026-11-10T00:00:00Z")
         );
+    }
+
+    #[test]
+    fn should_report_the_head_commit_before_the_first_push_after_the_anchor_while_unread() {
+        use crate::db::update_events::{self, NewUpdateEvent};
+        let (_dir, mut conn) = temp_db();
+        let mut n = notification("1", "2026-11-16T09:00:00Z", true);
+        n.last_read_at = Some("2026-11-16T06:00:00Z".to_owned());
+        upsert(&mut conn, &n, None);
+        let push = |head: &str, before: &str, created_at: &str| NewUpdateEvent {
+            event_id: format!("push:{head}"),
+            kind: UpdateKind::Pushed,
+            created_at: created_at.to_owned(),
+            before_oid: Some(before.to_owned()),
+        };
+        update_events::insert_new(
+            &conn,
+            "1",
+            &[
+                push("bbb", "aaa", "2026-11-16T05:00:00Z"),
+                push("ccc", "bbb", "2026-11-16T08:00:00Z"),
+                // Pushed later, with an older commit date.
+                push("ddd", "ccc", "2026-11-16T07:00:00Z"),
+            ],
+        )
+        .unwrap();
+        let head = |conn: &Connection| {
+            list_for_ui(conn).unwrap()[0]
+                .new_since
+                .clone()
+                .map(|since| since.head_oid)
+        };
+        assert_eq!(head(&conn), Some(Some("bbb".to_owned())));
+
+        mark_read_local(&conn, &ids(&["1"]), "2026-11-16T10:00:00Z").unwrap();
+        assert_eq!(head(&conn), None);
+
+        set_local_unread(&conn, &ids(&["1"]), true).unwrap();
+        assert_eq!(head(&conn), Some(Some("bbb".to_owned())));
     }
 
     #[test]
@@ -2612,7 +2838,10 @@ mod tests {
             later.last_read_at = Some("2026-11-20T09:00:00Z".to_string());
             upsert(&mut conn, &later, None);
             assert_eq!(
-                list_for_ui(&conn).unwrap()[0].new_since.as_deref(),
+                list_for_ui(&conn).unwrap()[0]
+                    .new_since
+                    .as_ref()
+                    .map(|since| since.time.as_str()),
                 Some("2026-11-10T00:00:00Z"),
                 "{updated_at}"
             );
@@ -2636,7 +2865,10 @@ mod tests {
         upsert(&mut conn, &later, None);
         mark_checked(&conn, "1", "2026-11-22T06:00:00Z").unwrap();
         assert_eq!(
-            list_for_ui(&conn).unwrap()[0].new_since.as_deref(),
+            list_for_ui(&conn).unwrap()[0]
+                .new_since
+                .as_ref()
+                .map(|since| since.time.as_str()),
             Some("2026-11-20T09:00:00Z")
         );
     }
@@ -3628,6 +3860,7 @@ mod tests {
             event_id: id.to_owned(),
             kind,
             created_at: created_at.to_owned(),
+            before_oid: None,
         };
         update_events::insert_new(
             &conn,

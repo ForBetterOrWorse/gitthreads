@@ -683,6 +683,7 @@ mod tests {
             state: Some(ConversationState::Merged),
             close_reason: None,
             html_url: PR_URL.to_owned(),
+            labels: Vec::new(),
             items: Vec::new(),
             branch: Some(ConversationBranch {
                 name: "feature".to_owned(),

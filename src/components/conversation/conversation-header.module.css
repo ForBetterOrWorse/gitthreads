@@ -16,31 +16,85 @@
   font-weight: var(--base-text-weight-normal);
 }
 
-/* The repository name gives way before the state label or the remaining metadata. */
+/* The state and repository name always show in full. The labels and buttons share the room left beside them, or the line below. */
 .meta {
-  display: flex;
-  flex: 1 1 20rem;
-  align-items: center;
-  gap: var(--stack-gap-condensed);
-  min-inline-size: 0;
-  overflow: hidden;
+  container-type: inline-size;
   color: var(--fgColor-muted);
   font: var(--text-body-shorthand-medium);
 }
 
-.meta > * {
+.source {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.source > * {
   flex-shrink: 0;
 }
 
-.meta > .repo {
+/* The margin makes one line as tall as the state label, so the first line of a wrapped name stays level with it. */
+.source > .repo {
   flex-shrink: 1;
   min-inline-size: 0;
+  margin-block: calc((var(--control-medium-size) - 1lh) / 2);
+  overflow-wrap: anywhere;
+}
+
+/* A box of its own, so a long name wraps after the slash before it wraps at a hyphen. */
+.repoName {
+  display: inline-block;
+}
+
+/* Moves to the next line whole when it doesn't fit beside the repository name. */
+.reference {
+  display: inline-block;
+}
+
+/* The labels and buttons. At the end, so the buttons sit beside the last line of a wrapped name. */
+.end {
+  flex: 1 1 auto;
+  align-self: end;
+  max-inline-size: 100%;
+}
+
+/*
+ * Stays beside the repository name while this much room is left, or more when the first label needs it, and otherwise moves below.
+ * The panel of all labels opens over them, so less room would make it too narrow to read. Beside the name, the buttons wrap below
+ * the labels when both don't fit.
+ */
+.withLabels {
+  flex-basis: 14rem;
+  min-inline-size: min-content;
+}
+
+/*
+ * The padding makes the labels as tall as the state label, so the buttons center on either as the last line. The maximum leaves
+ * room for the buttons and the gap before them in the header's full width. Below the name, a long label then gives way to "+N"
+ * instead of pushing the buttons to a fourth line.
+ */
+.labels {
+  flex: 1 1 auto;
+  padding-block: var(--base-size-2);
+  min-inline-size: 0;
+  max-inline-size: calc(100cqi - 11.75rem);
+}
+
+.firstLabelWidth {
+  display: block;
+  block-size: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
+  visibility: hidden;
   white-space: nowrap;
 }
 
+/* The room for the "+N" button, which a single label never needs. */
+.withMoreButton {
+  padding-inline-end: 3rem;
+}
+
+/* The buttons sit on the last line. The margin centers them on it, because each line is as tall as the state label. The extra 1px makes up for the negative margin of Primer's ActionBar. */
 .actions {
   flex-shrink: 0;
+  margin-block-end: calc(var(--base-size-2) + 1px);
   margin-inline-start: auto;
 }

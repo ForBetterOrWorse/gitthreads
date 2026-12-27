@@ -2,6 +2,7 @@
 import type { AuthorAssociation } from "./AuthorAssociation";
 import type { CiRunOutcome } from "./CiRunOutcome";
 import type { CloseReason } from "./CloseReason";
+import type { NewSince } from "./NewSince";
 import type { OwnerType } from "./OwnerType";
 import type { SubjectState } from "./SubjectState";
 import type { SubjectType } from "./SubjectType";
@@ -38,7 +39,17 @@ failedWorkflows: Array<string>, repoFullName: string, orgLogin: string,
 /**
  * Empty when no sync has seen the thread since the avatar column was added.
  */
-orgAvatarUrl: string, repoName: string, isPrivate: boolean, subjectType: SubjectType, title: string, number: number | null, reason: string, ownerType: OwnerType, 
+orgAvatarUrl: string, repoName: string, isPrivate: boolean, subjectType: SubjectType, title: string, number: number | null, 
+/**
+ * The `GHSA-...` id of a security advisory. `None` until the sync finds it, and for everything
+ * else.
+ */
+advisoryId: string | null, 
+/**
+ * The workflow run a deployment review request is about, such as `Deploy #12`. `None` until the
+ * sync finds it, and for everything else.
+ */
+deploymentRun: string | null, reason: string, ownerType: OwnerType, 
 /**
  * Uncleared attention items, in category order.
  */
@@ -91,9 +102,9 @@ reminder: ThreadReminder | null,
  */
 unsubscribed: boolean, isDone: boolean, 
 /**
- * Where the "New since you last read" divider belongs: items created after this time are new. Empty when the thread is read or was never read before.
+ * Where the "New since you last read" divider belongs. `None` when the thread is read or was never read before.
  */
-newSince: string | null, 
+newSince: NewSince | null, 
 /**
  * A merged pull request whose head branch the app may offer to delete.
  */

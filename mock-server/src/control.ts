@@ -1,11 +1,12 @@
 import { http, HttpResponse, type RequestHandler } from 'msw';
 import {
-  addPullRequestRun,
+  addWorkflowRun,
   buildCiThread,
   CI_ONLY_BRANCH,
   CI_PULL_REQUEST_BRANCH,
-  ERROR_CASES_REPO,
+  MOCK_CASES_REPO,
   nextNumberIn,
+  openingLabels,
   pullRequestsOf,
   setCheckStatus,
   showsCheckStatus,
@@ -89,9 +90,9 @@ function nextThreadId(data: AccountData): string {
   return String(highest + 1);
 }
 
-/** A repository for a new thread. The error-cases repository holds only its failing threads, so a tick never lands there. */
+/** A repository for a new thread. The mock-cases repository holds only its fixed cases, so a tick never lands there. */
 function pickRepository(data: AccountData): Repository {
-  const repos = data.inbox.repos.filter((repo) => repo.full_name !== ERROR_CASES_REPO);
+  const repos = data.inbox.repos.filter((repo) => repo.full_name !== MOCK_CASES_REPO);
   const open = repos.filter((repo) => !repo.private);
   const pool = open.length > 0 ? open : repos;
   return pool[data.version % pool.length];
@@ -139,6 +140,14 @@ function buildNotification(id: string, repo: Repository, reason: string, subject
   return { id, repository: repo, subject, reason, unread: true, updated_at: updatedAt, last_read_at: null, url, subscription_url: `${url}/subscription` };
 }
 
+/** Offsets the seed of the labels a tick's new thread is opened with, so they don't follow the draws of its post. */
+const TICK_LABELS_SEED_OFFSET = 1_000_003;
+
+/** `labeled` events for the labels a tick's new issue or pull request is opened with. */
+function tickLabels(data: AccountData, threadId: string, createdAt: string) {
+  return openingLabels(createRandom(data.version + TICK_LABELS_SEED_OFFSET), `LE_tick_open_${threadId}`, TICK_AUTHOR.login, createdAt);
+}
+
 /** An issue opened at `updatedAt`. With a comment, the comment arrives at the same time and the notification points at it. */
 function addIssueThread(data: AccountData, reason: string, comment: string | null, updatedAt: string): MockThread {
   const id = nextThreadId(data);
@@ -160,7 +169,7 @@ function addIssueThread(data: AccountData, reason: string, comment: string | nul
       ...issuePost(createRandom(data.version)),
       author: TICK_AUTHOR,
       createdAt: updatedAt,
-      timeline: comment === null ? [] : [{ type: 'comment', ...buildComment(data, id, comment, updatedAt) }],
+      timeline: [...tickLabels(data, id, updatedAt), ...(comment === null ? [] : [{ type: 'comment' as const, ...buildComment(data, id, comment, updatedAt) }])],
     },
     latestCommentBody: comment,
   };
@@ -194,7 +203,7 @@ function addPullRequestThread(data: AccountData, updatedAt: string): MockThread 
       headRefOid,
       headRef: { id: `REF_tick_${id}`, name: headRefName, target: { oid: headRefOid }, refUpdateRule: null, rules: [] },
       headRepository: { nameWithOwner: repo.full_name, viewerPermission: 'WRITE', defaultBranchRef: { name: 'main' } },
-      timeline: [],
+      timeline: tickLabels(data, id, updatedAt),
     },
     latestCommentBody: null,
   };
@@ -253,10 +262,10 @@ function commentWithoutMentionTick(data: AccountData, updatedAt: string): MockTh
   return target;
 }
 
-/** The newest issue, pull request, or discussion outside the error-cases repository: the top one in the app's list after a `new` or `new-pr` tick. */
+/** The newest issue, pull request, or discussion outside the mock-cases repository: the top one in the app's list after a `new` or `new-pr` tick. */
 function commentOnNewestTick(data: AccountData, updatedAt: string): MockThread {
   const target = data.inbox.threads
-    .filter((thread): thread is CommentThread => isCommentThread(thread) && thread.notification.repository.full_name !== ERROR_CASES_REPO)
+    .filter((thread): thread is CommentThread => isCommentThread(thread) && thread.notification.repository.full_name !== MOCK_CASES_REPO)
     .sort(oldestFirst)
     .at(-1);
   if (!target) {
@@ -274,7 +283,7 @@ function closeIssueTick(data: AccountData, updatedAt: string): MockThread {
     .filter((thread): thread is MockThread & { conversation: MockIssueConversation } => {
       const { conversation, notification } = thread;
       return (
-        conversation.kind === 'issue' && conversation.state === 'OPEN' && conversation.author.login !== login && notification.repository.full_name !== ERROR_CASES_REPO && notification.reason !== 'mention' && notification.reason !== 'team_mention'
+        conversation.kind === 'issue' && conversation.state === 'OPEN' && conversation.author.login !== login && notification.repository.full_name !== MOCK_CASES_REPO && notification.reason !== 'mention' && notification.reason !== 'team_mention'
       );
     })
     .sort(oldestFirst)
@@ -294,12 +303,12 @@ function closeIssueTick(data: AccountData, updatedAt: string): MockThread {
 
 type PullRequestThread = MockThread & { conversation: MockPullRequestConversation };
 
-/** The newest issue or pull request outside the error-cases repository, the one a tick on the top row changes. */
+/** The newest issue or pull request outside the mock-cases repository, the one a tick on the top row changes. */
 function newestWithTimeline(data: AccountData): MockThread & { conversation: MockIssueConversation | MockPullRequestConversation } {
   const target = data.inbox.threads
     .filter(
       (thread): thread is MockThread & { conversation: MockIssueConversation | MockPullRequestConversation } =>
-        (thread.conversation.kind === 'issue' || thread.conversation.kind === 'pullRequest') && thread.notification.repository.full_name !== ERROR_CASES_REPO
+        (thread.conversation.kind === 'issue' || thread.conversation.kind === 'pullRequest') && thread.notification.repository.full_name !== MOCK_CASES_REPO
     )
     .sort(oldestFirst)
     .at(-1);
@@ -311,7 +320,7 @@ function newestWithTimeline(data: AccountData): MockThread & { conversation: Moc
 
 function newestPullRequest(data: AccountData): PullRequestThread {
   const target = data.inbox.threads
-    .filter((thread): thread is PullRequestThread => thread.conversation.kind === 'pullRequest' && thread.notification.repository.full_name !== ERROR_CASES_REPO)
+    .filter((thread): thread is PullRequestThread => thread.conversation.kind === 'pullRequest' && thread.notification.repository.full_name !== MOCK_CASES_REPO)
     .sort(oldestFirst)
     .at(-1);
   if (!target) {
@@ -385,9 +394,7 @@ function checkStatusOf({ checks }: MockPullRequestConversation): MockCheckStatus
 function newestWithCheckStatus(data: AccountData): PullRequestThread {
   const { login } = data.inbox.user;
   const target = data.inbox.threads
-    .filter(
-      (thread): thread is PullRequestThread => thread.conversation.kind === 'pullRequest' && thread.notification.repository.full_name !== ERROR_CASES_REPO && showsCheckStatus(thread.conversation, thread.notification.repository.full_name, login)
-    )
+    .filter((thread): thread is PullRequestThread => thread.conversation.kind === 'pullRequest' && thread.notification.repository.full_name !== MOCK_CASES_REPO && showsCheckStatus(thread.conversation, thread.notification.repository.full_name, login))
     .sort(oldestFirst)
     .at(-1);
   if (!target) {
@@ -434,10 +441,11 @@ function ciPullRequest(data: AccountData, branch: string) {
 /** Adds a run of the first CI pull request's newest commit and the CI notification it sends. */
 function ciRunTick(data: AccountData, outcome: 'succeeded' | 'failed', updatedAt: string): MockThread {
   const { repository, conversation } = ciPullRequest(data, CI_PULL_REQUEST_BRANCH);
-  addPullRequestRun(data.inbox, createRandom(data.version), {
+  addWorkflowRun(data.inbox, createRandom(data.version), {
     repository,
     workflow: TICK_WORKFLOW,
     branch: CI_PULL_REQUEST_BRANCH,
+    event: 'pull_request',
     headSha: conversation.headRefOid,
     conclusion: outcome === 'failed' ? 'failure' : 'success',
     actor: data.inbox.user.login,

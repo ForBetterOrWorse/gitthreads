@@ -64,7 +64,7 @@ Need attention, Bookmarked, Reminders, and Done also list threads that live else
 
 A badge counts unread list items, where a list item is an attention item in Need attention and a row everywhere else, so a pull request counts once. A thread is unread, in every list, while the thread or one of its attention items is. Inbox counts each unread thread once, and its count is the dock badge's number. Reminders is the exception: its badge counts due reminders, whether or not their threads are unread. Done has no badge, because a Done thread asks nothing of the user.
 
-Search filters the open list by title and by pull request or issue number. A number matches only when it is complete, because a short prefix would match hundreds of threads in a busy repository. Repository names don't match, because a short word such as "ui" would bring up every thread of a repository with it in its name. Search does not cover conversation text (`docs/adr/2026-11-30-conversation-content-search.md`).
+Search filters the open list by title, by pull request or issue number, and by any part of a security advisory's ID. List rows don't show that ID, because it is long enough to cut most of the title in a narrow list. The header and the command palette do. A number matches only when it is complete, because a short prefix would match hundreds of threads in a busy repository. Repository names don't match, because a short word such as "ui" would bring up every thread of a repository with it in its name. Search does not cover conversation text (`docs/adr/2026-11-30-conversation-content-search.md`).
 
 ### Filters
 
@@ -90,6 +90,7 @@ The Done list shows where a thread went after the user or an Auto-done rule mark
 - **A thread can't be moved back to Inbox.** GitHub's documented API marks a thread Done and can't undo it (checked 2026-12-26). New activity still brings the thread back. A Done thread therefore offers only Open on GitHub, the reminder, Bookmark, and Copy link, and the keys for Done, Read, and Subscribe do nothing on it.
 - **Searching all repositories from Done leaves out Done threads,** as it does from any other list.
 - **The app reads it only while it is open,** apart from the other lists, so months of Done threads don't slow every update and can't enter another list or count.
+- **An info button above the list says what it holds and how long threads stay.** Threads leave on their own (see "Data"), and nothing on a row says so or that a bookmark keeps one. The message says "up to 3 months" because GitHub sets the limit. Reminders has the same button for its own cleanup. The message opens on click, so it takes no room from the list and can be read without a mouse.
 
 ### Focus
 
@@ -103,7 +104,7 @@ The user can close a thread without marking it done, which leaves the conversati
 
 - **Each pane key lands on its pane's main content,** so the arrow keys work at once: the current sidebar item, the current row, or the open conversation.
 - **When the focused row leaves the list, focus moves to the next row.** It shows a focus ring only if a key removed the row, because a mouse user didn't ask to see where focus went.
-- **The conversation header and the sidebar footer are each one toolbar with one Tab stop,** so Tab doesn't stop at every button on the way to the content.
+- **The conversation header's actions and the sidebar footer are each one toolbar with one Tab stop,** so Tab doesn't stop at every button on the way to the content.
 
 ### Collapsed sidebar
 
@@ -148,6 +149,25 @@ A row for an issue, pull request, or discussion shows who opened it, so the user
 - **Known gap: right after a hidden window shows, check icons and failure labels can be out of date** until the next good poll, normally within about a minute. Asking at once would cost a request each time the window shows.
 - **Known gap: a draft icon can be out of date** on an issue, and on a pull request without a check status, such as one the user can only read. It updates with the thread, so if GitHub doesn't move the thread's update time on a draft change, the row and the conversation header keep the old icon until the next update.
 
+### Labels in the conversation header
+
+The header of an issue, pull request, or discussion shows its labels after the repository name, in the colors the repository chose, so the user recognizes them from GitHub. The state and repository name stay where GitHub shows them.
+
+The title has the first row to itself. Below it come the state, the repository name, the labels, and the action buttons, placed by the first of these that fits:
+
+1. **All of them fit:** they share one row.
+2. **All but the buttons fit:** the buttons move to a new row.
+3. **Only the state and repository name fit:** the labels and buttons move to a new row together.
+
+A thread without labels follows the same steps, so its buttons sit beside the repository name or on a new row.
+
+- **"The labels fit" means the first label and the "+N" button fit,** not all of them. The labels take one row at most, and the rest are behind "+N". They also need enough width for the panel that opens over them (`.withLabels` in `conversation-header.module.css`), or it would be too narrow to read.
+- **The title and repository name are never cut, and labels give way.** "+N" opens a panel with every label, but cut text has no such way back that also works from the keyboard. A long repository name uses the full width of the pane, and wraps only when it is wider than that.
+- **There are never more than three rows,** because the header takes its height from the conversation. A title or name that wraps still counts as one row. In a narrow pane, a long first label can leave only "+N" beside the buttons.
+- **The panel unfolds over the labels.** Its first label sits where the header has it, so no label shows twice, and it covers the buttons rather than the repository name or the thread list.
+- **Labels are information, not links.** They can't be clicked, in the header or in the panel.
+- **Known gap: labels can be out of date.** They load with the conversation, and a label change alone notifies no one, so the header keeps the old ones until the conversation loads again.
+
 ## Need attention
 
 Need attention collects the events that pull the user into a thread. An item is one thread's events of one category, so a thread with a mention and a review request has two items.
@@ -179,13 +199,14 @@ These lists hold every non-Done pull request and issue the user opened, in any s
 
 ## Conversations
 
-The conversation pane mirrors GitHub's timeline: comments, reviews and their diffs, commits, and the state and metadata events GitHub shows, worded and grouped as GitHub does (`docs/adr/2026-12-03-conversation-timeline-items.md`, `docs/adr/2026-12-03-every-timeline-type.md`). `docs/api-notes.md` lists the types the app leaves out. A long thread hides its middle behind Load more, as GitHub does, but nothing after the "New since you last read" divider hides. What already shows stays shown while the thread is open, so new activity never folds away something the reader is in the middle of reading.
+The conversation pane mirrors GitHub's timeline: comments, reviews and their diffs, commits, and the state and metadata events GitHub shows, worded and grouped as GitHub does (`docs/adr/2026-12-03-conversation-timeline-items.md`, `docs/adr/2026-12-03-every-timeline-type.md`). `docs/api-notes.md` lists the types the app leaves out. A long thread hides its middle behind Load more, as GitHub does, but nothing after the "New since you last read" divider hides. A commit counts as new when it was pushed after the user last read, even if it was made before, because GitHub gives only the time a commit was made. The app tells by the commit's place in the timeline, after the last one the user had seen. When a force push removed that one, only the commit times decide. What already shows stays shown while the thread is open, so new activity never folds away something the reader is in the middle of reading.
 
 An uploaded video opens on GitHub in the browser, from a link. The address GitHub gives for it expires within minutes of the fetch, so a player in the app could stop working while the thread is open, and some recordings are in formats that don't play on every system. An uploaded image does show in the app. Its address expires the same way, so the app asks for a fresh one when the image fails, and shows a short message in its place if that doesn't help.
 
 Known gaps:
 
-- A security advisory shows no details, only a way to open GitHub. Its notification doesn't say which advisory it is about, so the app would have to list the repository's advisories and match one by title (`docs/api-notes.md`, "Security advisories").
+- A security advisory shows its `GHSA-...` ID in the header but no other details, only a way to open its page on GitHub. The app finds the ID by title, because the notification doesn't name it. When no advisory the user can see has that title, or several do, no ID shows and Open on GitHub opens the repository's list of advisories (`docs/adr/2026-12-27-advisory-id-by-title.md`).
+- A deployment review request leads with its environment, as in "Deploy to production: octo-dev requested your review", because a narrow list cuts the end of a title and the environment decides how careful the user must be. The header also shows the workflow and run number, and Open on GitHub opens the run. GitHub's notification names none of these, so the app finds the run by who asked and when. When it isn't sure of one environment, the request keeps GitHub's title, because a wrong name could lead the user to approve the wrong deployment (`docs/adr/2026-12-28-deployment-by-time.md`).
 - A row the user's token cannot read, such as a cross-reference from a private repository, is hidden, as on GitHub. The saved conversation keeps it hidden until the thread next updates, even after the user gains access (`docs/adr/2026-12-07-hide-unreadable-rows.md`).
 - When the user loses access to an issue or discussion, its saved conversation shows no error until the thread updates, because opening a current copy sends no request. A pull request shows it on open, through its checks request.
 
@@ -283,7 +304,7 @@ A reminder is upcoming until its time comes. It is then due until the user opens
 
 The palette, opened with `Cmd+K`, or `Ctrl+K` on Windows and Linux, finds and opens any thread the app holds. Its main use is a thread that no list shows, such as a pull request an Auto-done rule marked Done, so the user can read it again or set a reminder on it. It is for finding threads, not for getting around the app, which the sidebar does, so it lists no pages and runs no commands. How its field works is modeled on [GitHub's own palette](https://docs.github.com/en/get-started/accessibility/github-command-palette) (checked 2026-12-26).
 
-- **It searches every stored thread, in every state.** List search answers "which threads in this list", and leaves out Done threads outside Bookmarked, Reminders, and Done. Both match text by the same rule: each word is part of the title or is the complete number. Threads that are not Done come first. A Done result is labeled, so one without the label is known to be in Inbox.
+- **It searches every stored thread, in every state.** List search answers "which threads in this list", and leaves out Done threads outside Bookmarked, Reminders, and Done. Both match text by the same rule: each word is part of the title or of a security advisory's ID, or is the complete number. Threads that are not Done come first. A Done result is labeled, so one without the label is known to be in Inbox.
 - **A pasted GitHub link or `owner/repo#123` names one item.** A link to a comment counts as its item.
 - **The last row always leads to GitHub,** to its issue search or to the item the user named, so a thread the app doesn't hold is one key away. The app sends no request itself and doesn't check that the page exists.
 - **Enter acts on what the user typed.** Pressed before the results arrive, it waits for them, because pasting a link and pressing Enter at once is common.
@@ -307,7 +328,7 @@ The palette, opened with `Cmd+K`, or `Ctrl+K` on Windows and Linux, finds and op
 - **Mark as unread keeps the thread's anchor,** so the "New since you last read" divider and the update types come back as they were. A thread the user had never read before gets all its update types back, and has no divider.
 - **Opening a thread marks it read only once GitHub has returned its conversation.** A load that failed, or a saved copy GitHub hasn't confirmed, may not show the activity that made it unread.
 - **The app knows a thread's subscription state only for changes made in the app** (`docs/adr/2026-11-26-local-subscription-state.md`).
-- **Open on GitHub** opens the thread at its first new comment or review when the app knows one, and at the top otherwise (`docs/adr/2026-11-26-open-at-event-anchors.md`). Copy link copies the same address, and a right-click on any control that opens a page copies that page's link, as a right-click on a link does in a browser.
+- **Open on GitHub** opens the thread at its first new comment or review when the app knows one, and at the top otherwise (`docs/adr/2026-11-26-open-at-event-anchors.md`). Copy link copies the same address, and a right-click on any control that opens a page shows a menu with Open in browser and Copy link for that page.
 
 Actions change the screen at once and reach GitHub through a saved queue, one request at a time. A short wait before sending lets a toggle cancel out (`docs/adr/2026-11-28-action-queue.md`). Offline and during a rate limit, the actions that reach GitHub are unavailable, because one sent later could hide activity the app can't see yet. Bookmarks, reminders, and Mark as unread stay local and keep working. `docs/error-handling.md`, "Queued actions", covers what happens when a change can't be sent.
 

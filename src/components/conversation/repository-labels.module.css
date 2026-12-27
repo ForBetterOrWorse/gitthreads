@@ -1,0 +1,51 @@
+/* The row's own width is that of all its labels together. Leaving it out lets the first label alone decide whether the row wraps below the repository name. */
+.row {
+  display: flex;
+  gap: var(--base-size-4);
+  margin: 0;
+  padding: 0;
+  inline-size: 0;
+  min-inline-size: 100%;
+  overflow: hidden;
+  line-height: 1;
+  list-style: none;
+}
+
+.item {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  min-block-size: var(--control-small-size);
+}
+
+/* Still laid out, so its width can be measured, but after the "+N" button. */
+.hidden {
+  order: 1;
+  visibility: hidden;
+}
+
+.panel {
+  display: flex;
+  align-items: flex-start;
+  box-sizing: border-box;
+  inline-size: var(--panel-width);
+  padding: var(--base-size-8);
+}
+
+.panelLabels {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: var(--base-size-4);
+  margin: 0;
+  padding: 0;
+  min-inline-size: 0;
+  line-height: 1;
+  list-style: none;
+}
+
+/* A label longer than the panel wraps. Primer keeps it on one line. */
+.panelLabels > li > * {
+  block-size: auto;
+  white-space: normal;
+}

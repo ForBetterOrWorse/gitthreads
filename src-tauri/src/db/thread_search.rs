@@ -101,13 +101,20 @@ fn terms(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// Whether every term is part of the title or is the number, as `123` or `#123`. The UI filters its
-/// lists by the same rule.
-fn matches_terms(title: &str, number: Option<i64>, terms: &[String]) -> bool {
+/// Whether every term is part of the title or the advisory id, or is the number, as `123` or `#123`.
+/// The UI filters its lists by the same rule.
+fn matches_terms(
+    title: &str,
+    number: Option<i64>,
+    advisory_id: Option<&str>,
+    terms: &[String],
+) -> bool {
     let title = title.to_lowercase();
+    let advisory_id = advisory_id.unwrap_or_default().to_lowercase();
     terms.iter().all(|term| {
         let digits = term.strip_prefix('#').unwrap_or(term);
         title.contains(term.as_str())
+            || advisory_id.contains(term.as_str())
             || links::parse_number(digits).is_some_and(|wanted| number == Some(wanted))
     })
 }
@@ -120,6 +127,7 @@ struct Candidate {
     repo_name: String,
     title: String,
     number: Option<i64>,
+    advisory_id: Option<String>,
     activity_at: String,
     is_run: bool,
     standing: Standing,
@@ -148,7 +156,8 @@ fn candidates(conn: &Connection) -> rusqlite::Result<Vec<Candidate>> {
         "SELECT t.id, {ROW_KEY_SQL}, t.repo_owner, t.repo_name, {SHOWN_TITLE_SQL}, {SHOWN_NUMBER_SQL},
                 t.activity_at, t.subject_type = 'CheckSuite', {done} AS done,
                 {THREAD_CHECKED_SQL} AS checked, t.bookmarked,
-                t.reminder_at IS NOT NULL AS has_reminder, {QUIET_RUN_SQL} AS quiet_run
+                t.reminder_at IS NOT NULL AS has_reminder, {QUIET_RUN_SQL} AS quiet_run,
+                t.advisory_id
          FROM thread t
          LEFT JOIN action_queue q ON q.thread_id = t.id",
         done = done_sql(),
@@ -161,6 +170,7 @@ fn candidates(conn: &Connection) -> rusqlite::Result<Vec<Candidate>> {
             repo_name: row.get(3)?,
             title: row.get(4)?,
             number: row.get(5)?,
+            advisory_id: row.get("advisory_id")?,
             // NULL only before the first check, and no row lists or dates from such a thread.
             activity_at: row.get::<_, Option<String>>(6)?.unwrap_or_default(),
             is_run: row.get(7)?,
@@ -273,7 +283,12 @@ pub fn search(conn: &Connection, query: &Query) -> rusqlite::Result<Found> {
                     && level
                         .as_ref()
                         .is_none_or(|level| is_inside(source, &level.owner, level.repo.as_deref()))
-                    && matches_terms(&source.title, source.number, &terms)
+                    && matches_terms(
+                        &source.title,
+                        source.number,
+                        source.advisory_id.as_deref(),
+                        &terms,
+                    )
             });
         }
     }
@@ -465,6 +480,7 @@ mod tests {
             let matched = matches_terms(
                 case["title"].as_str().unwrap(),
                 case["number"].as_i64(),
+                case["advisoryId"].as_str(),
                 &terms(case["query"].as_str().unwrap()),
             );
             assert_eq!(matched, case["matches"].as_bool().unwrap(), "{case}");

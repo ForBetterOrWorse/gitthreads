@@ -10,33 +10,34 @@ The Rust core owns everything that touches GitHub or the disk: the token, all HT
 
 Rust core, `src-tauri/src/`:
 
-| Path                   | Owns                                                                                                                          |
-| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `main.rs`, `lib.rs`    | Entry point (`--mcp` branches off before any Tauri code), builder, plugins, `setup`                                           |
-| `config.rs`            | URLs, mock mode, the credential service, and file names                                                                       |
-| `storage.rs`           | Per-account paths, the active-account pointer, webview data store ids                                                         |
-| `dto.rs`               | The types the UI sees                                                                                                         |
-| `github/`              | `GitHubClient`, REST and GraphQL calls, rate limits, the head branch rule, GraphQL query text                                 |
-| `auth/`                | Token validation and scope check, credential stores, session and launch, OAuth refresh, device sign-in                        |
-| `db/`                  | SQLite connection, schema and migrations, one file of queries per table, and `rows.rs`, which makes inbox rows out of threads |
-| `sync/`                | The poll loop, merging listing pages, activity, branch, and check status checks, CI links, Auto-done                          |
-| `classify/`            | Attention categories for events and notifications                                                                             |
-| `conversation/`        | Conversation fetch and cache, GraphQL to DTO, CI run matching, PR checks, HTML sanitizing, branch delete                      |
-| `backup/`              | Backup file format, export, validation and merge                                                                              |
-| `actions.rs`           | Action queue worker and local triage writes                                                                                   |
-| `alerts.rs`            | Desktop alert triggers, posting, clicks, the dock badge                                                                       |
-| `reminders.rs`         | The loop that makes reminders come due, raises their alerts, and removes opened ones                                          |
-| `links.rs`             | GitHub page URLs for threads and event fragments                                                                              |
-| `timestamp.rs`         | The text formats for times in the database and the types the UI sees                                                          |
-| `clipboard.rs`         | The system clipboard, held open while the app runs                                                                            |
-| `news/`                | GitHub's changelog and blog feeds: client, parsing, sanitizing, check loop                                                    |
-| `github_status/`       | GitHub's status page: client, parsing, check loop                                                                             |
-| `diagnostics/`         | The diagnostic log (see "Diagnostic log")                                                                                     |
-| `app_update.rs`        | New versions: check loop, state, package folder, install at quit                                                              |
-| `window.rs`, `tray.rs` | The main window and its content webviews; the tray icon on Windows and Linux                                                  |
-| `screen_lock.rs`       | Whether the screen is locked, one file per system                                                                             |
-| `commands/`            | `#[tauri::command]` wrappers                                                                                                  |
-| `mcp/`                 | Read-only MCP server (see "Agent access")                                                                                     |
+| Path                   | Owns                                                                                                                                  |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `main.rs`, `lib.rs`    | Entry point (`--mcp` branches off before any Tauri code), builder, plugins, `setup`                                                   |
+| `config.rs`            | URLs, mock mode, the credential service, and file names                                                                               |
+| `storage.rs`           | Per-account paths, the active-account pointer, webview data store ids                                                                 |
+| `dto.rs`               | The types the UI sees                                                                                                                 |
+| `github/`              | `GitHubClient`, REST and GraphQL calls, rate limits, the head branch rule, GraphQL query text                                         |
+| `auth/`                | Token validation and scope check, credential stores, session and launch, OAuth refresh, device sign-in                                |
+| `db/`                  | SQLite connection, schema and migrations, one file of queries per table, and `rows.rs`, which makes inbox rows out of threads         |
+| `sync/`                | The poll loop, merging listing pages, activity, branch, and check status checks, CI links, advisory and deployment lookups, Auto-done |
+| `classify/`            | Attention categories for events and notifications                                                                                     |
+| `conversation/`        | Conversation fetch and cache, GraphQL to DTO, CI run matching, PR checks, HTML sanitizing, branch delete                              |
+| `backup/`              | Backup file format, export, validation and merge                                                                                      |
+| `actions.rs`           | Action queue worker and local triage writes                                                                                           |
+| `alerts.rs`            | Desktop alert triggers, posting, clicks, the dock badge                                                                               |
+| `reminders.rs`         | The loop that makes reminders come due, raises their alerts, and removes opened ones                                                  |
+| `links.rs`             | GitHub page URLs for threads and event fragments                                                                                      |
+| `link_menu.rs`         | The right-click menu of a control that opens a page                                                                                   |
+| `timestamp.rs`         | The text formats for times in the database and the types the UI sees                                                                  |
+| `clipboard.rs`         | The system clipboard, held open while the app runs                                                                                    |
+| `news/`                | GitHub's changelog and blog feeds: client, parsing, sanitizing, check loop                                                            |
+| `github_status/`       | GitHub's status page: client, parsing, check loop                                                                                     |
+| `diagnostics/`         | The diagnostic log (see "Diagnostic log")                                                                                             |
+| `app_update.rs`        | New versions: check loop, state, package folder, install at quit                                                                      |
+| `window.rs`, `tray.rs` | The main window and its content webviews; the tray icon on Windows and Linux                                                          |
+| `screen_lock.rs`       | Whether the screen is locked, one file per system                                                                                     |
+| `commands/`            | `#[tauri::command]` wrappers                                                                                                          |
+| `mcp/`                 | Read-only MCP server (see "Agent access")                                                                                             |
 
 UI, `src/`:
 
@@ -86,17 +87,17 @@ The session is signed in only when the pointer, the `account` row, and the crede
 
 The database is SQLite through `rusqlite`, and the code is in `src-tauri/src/db/`. `schema_snapshot.sql` holds the full schema. What the schema doesn't say:
 
-| Table              | Role                                                                                                                          |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
-| `account`          | The one row of per-account state, including the polling state                                                                 |
-| `thread`           | Mixes GitHub's fields, the user's local state, and activity-check results. Each has its own rule on upsert                    |
-| `attention_event`  | One event aimed at the user, with its own read and cleared flags                                                              |
-| `update_event`     | One real update, found by an activity check. A check counts one as new only when no row holds it                              |
-| `action_queue`     | A change GitHub has not received. No foreign key, because a sync can delete and recreate the thread row                       |
-| `alert_rule`       | Only the switches the user changed. Defaults live in code                                                                     |
-| `auto_done_filter` | The user's Auto-done rules, On and Off, each with the time it counts activity from. A rule's conditions are one JSON document |
-| `conversation`     | A cache, keyed to the row's `updated_at` and the format it was written in                                                     |
-| `news_post`        | Public posts with the user's flags. Backups hold only the bookmarked ones                                                     |
+| Table              | Role                                                                                                                                                                    |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `account`          | The one row of per-account state, including the polling state                                                                                                           |
+| `thread`           | Mixes GitHub's fields, the user's local state, and activity-check results. Each has its own rule on upsert                                                              |
+| `attention_event`  | One event aimed at the user, with its own read and cleared flags                                                                                                        |
+| `update_event`     | One real update, found by an activity check. A check counts one as new only when no row holds it. A push also keeps the head commit before it, which places the divider |
+| `action_queue`     | A change GitHub has not received. No foreign key, because a sync can delete and recreate the thread row                                                                 |
+| `alert_rule`       | Only the switches the user changed. Defaults live in code                                                                                                               |
+| `auto_done_filter` | The user's Auto-done rules, On and Off, each with the time it counts activity from. A rule's conditions are one JSON document                                           |
+| `conversation`     | A cache, keyed to the row's `updated_at` and the format it was written in                                                                                               |
+| `news_post`        | Public posts with the user's flags. Backups hold only the bookmarked ones                                                                                               |
 
 ### Migrations
 
@@ -235,7 +236,7 @@ Mark as read, Mark as done, Unsubscribe, and Subscribe change GitHub, so they go
 
 ## Links
 
-`links.rs` builds every GitHub URL the app opens or copies, from stored fields. A URL must have the host `github.com`, and only GitHub's known comment and review fragments are kept (`docs/adr/2026-11-26-open-at-event-anchors.md`). Rust also writes the clipboard, so the webview gets no clipboard permission.
+`links.rs` builds every GitHub URL the app opens or copies, from stored fields. A URL must have the host `github.com`, and only GitHub's known comment and review fragments are kept (`docs/adr/2026-11-26-open-at-event-anchors.md`). Rust also writes the clipboard and shows the right-click menu of a link (`link_menu.rs`), so the webview gets no clipboard or menu permission.
 
 ## Conversations
 

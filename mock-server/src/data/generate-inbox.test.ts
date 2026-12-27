@@ -1,4 +1,4 @@
-import { ERROR_CASE_CI_BRANCH, ERROR_CASES_REPO, generateInbox, nextNumberIn, subjectTypes, type GenerateInboxOptions, type MockPullRequestConversation, type MockInbox, type MockThread, showsCheckStatus } from './generate-inbox';
+import { MOCK_CASE_CI_BRANCH, MOCK_CASES_REPO, generateInbox, nextNumberIn, pullRequestsOf, subjectTypes, type GenerateInboxOptions, type MockPullRequestConversation, type MockInbox, type MockThread, showsCheckStatus } from './generate-inbox';
 import { authorAssociationOf } from './repo-roles';
 
 const classifyReasons = ['assign', 'review_requested', 'author', 'mention', 'team_mention', 'approval_requested', 'security_alert'];
@@ -21,9 +21,9 @@ describe('generateInbox', () => {
     const tags = new Set<string>();
     const statuses = new Set<string>();
     let openWithoutStatus = 0;
-    for (const { notification, conversation } of inboxFor({ seed: 1, threadCount: 200, errorCases: true }).threads) {
+    for (const { notification, conversation } of inboxFor({ seed: 1, threadCount: 200, mockCases: true }).threads) {
       const repo = notification.repository.full_name;
-      if (repo === ERROR_CASES_REPO || (conversation.kind !== 'issue' && conversation.kind !== 'pullRequest' && conversation.kind !== 'discussion')) {
+      if (repo === MOCK_CASES_REPO || (conversation.kind !== 'issue' && conversation.kind !== 'pullRequest' && conversation.kind !== 'discussion')) {
         continue;
       }
       tags.add(authorAssociationOf(repo, conversation.author));
@@ -51,9 +51,9 @@ describe('generateInbox', () => {
     }
   });
 
-  describe('error cases', () => {
+  describe('mock cases', () => {
     const THREAD_COUNT = 200;
-    const withCases = inboxFor({ seed: 1, threadCount: THREAD_COUNT, errorCases: true });
+    const withCases = inboxFor({ seed: 1, threadCount: THREAD_COUNT, mockCases: true });
     const errorThreads = withCases.threads.filter((thread) => thread.failure !== undefined || thread.branchChange !== undefined);
 
     it('should leave every generated thread, repository, and workflow run as the inbox without them', () => {
@@ -71,7 +71,7 @@ describe('generateInbox', () => {
       expect(errorThreads).toHaveLength(34);
       expect(new Set(withCases.threads.map(({ notification }) => notification.id)).size).toBe(withCases.threads.length);
       for (const { notification } of errorThreads) {
-        expect(notification.repository).toMatchObject({ full_name: ERROR_CASES_REPO, private: false });
+        expect(notification.repository).toMatchObject({ full_name: MOCK_CASES_REPO, private: false });
         expect(notification.unread).toBe(false);
         expect(Date.parse(notification.updated_at)).toBeLessThan(oldestGenerated);
       }
@@ -83,7 +83,7 @@ describe('generateInbox', () => {
       const parsed = /^(.+) workflow run(?:, Attempt #\d+)? (?:succeeded|failed at startup|failed|cancelled|skipped) for (\S+) branch$/.exec(ci?.notification.subject.title ?? '');
 
       expect(parsed?.[1]).toBe('Conversation: CI run not found');
-      expect(parsed?.[2]).toBe(ERROR_CASE_CI_BRANCH);
+      expect(parsed?.[2]).toBe(MOCK_CASE_CI_BRANCH);
     });
 
     it('should hold enough deletable merged pull requests by the user to watch a bulk run', () => {
@@ -122,8 +122,8 @@ describe('generateInbox', () => {
   });
 
   it('should return the requested number of threads', () => {
-    // The 1000 generated threads, plus the 5 bot threads and the CI-only notification appended to a non-empty inbox.
-    expect(inboxFor({ threadCount: 1000 }).threads).toHaveLength(1006);
+    // The 1000 generated threads, plus the 5 bot threads, the CI-only notification, and the manual run appended to a non-empty inbox.
+    expect(inboxFor({ threadCount: 1000 }).threads).toHaveLength(1007);
   });
 
   it('should give every thread a unique id used by exactly one notification', () => {
@@ -146,6 +146,19 @@ describe('generateInbox', () => {
     const hasCommentedReview = pullRequests(inbox.threads).some((pullRequest) => pullRequest.timeline.some((item) => item.type === 'review' && item.state === 'COMMENTED'));
 
     expect(hasCommentedReview).toBe(true);
+  });
+
+  it.each([
+    ['mainuser', { login: 'mainuser', userId: 1001, seed: 1 }],
+    ['otheruser', { login: 'otheruser', userId: 1002, seed: 1001 }],
+  ])('should give most pull requests a review, with every review state common, for %s', (_name, options) => {
+    const reviewStates = pullRequests(inboxFor(options).threads).map(({ timeline }) => timeline.flatMap((item) => (item.type === 'review' ? [item.state] : [])));
+    const shareWith = (matches: (states: string[]) => boolean) => reviewStates.filter(matches).length / reviewStates.length;
+
+    expect(shareWith((states) => states.length > 0)).toBeGreaterThanOrEqual(0.7);
+    for (const state of ['APPROVED', 'CHANGES_REQUESTED', 'COMMENTED']) {
+      expect(shareWith((states) => states.includes(state))).toBeGreaterThan(0.15);
+    }
   });
 
   it.each(classifyReasons)('should include the %s reason at the default size', (reason) => {
@@ -591,6 +604,18 @@ describe('CI threads', () => {
     for (const skip of ['name', 'branch', 'conclusion', 'actor'] as const) {
       expect(matchingRuns(inbox, found as MockThread, skip).length).toBeGreaterThan(1);
     }
+  });
+
+  it('should seed an unread failure of a run started by hand, on a commit no pull request run shares', () => {
+    const inbox = inboxFor({ seed: 1 });
+    const manual = checkSuites(inbox).flatMap((thread) => matchingRuns(inbox, thread).flatMap((run) => (run.event === 'workflow_dispatch' ? [{ thread, run }] : [])));
+
+    expect(manual).toHaveLength(1);
+    const [{ thread, run }] = manual;
+    expect(thread.notification.unread).toBe(true);
+    expect(run.conclusion).toBe('failure');
+    expect(pullRequestsOf(inbox).some(({ repository, conversation }) => repository.full_name === run.repository.full_name && conversation.headRefName === run.head_branch)).toBe(false);
+    expect(inbox.workflowRuns.filter((other) => other.head_sha === run.head_sha)).toEqual([run]);
   });
 
   it('should name the signed-in user as the triggering actor of every matching run', () => {

@@ -236,6 +236,23 @@
       },
       {
         "verb": "get",
+        "path": "/repos/{owner}/{repo}/security-advisories",
+        "category": "security-advisories",
+        "parameters": [
+          "owner",
+          "repo",
+          "sort",
+          "direction",
+          "per_page"
+        ],
+        "fields": [
+          "ghsa_id",
+          "summary",
+          "html_url"
+        ]
+      },
+      {
+        "verb": "get",
         "path": "/repos/{owner}/{repo}/actions/runs",
         "category": "actions",
         "parameters": [
@@ -243,6 +260,8 @@
           "repo",
           "branch",
           "status",
+          "actor",
+          "created",
           "per_page"
         ],
         "fields": [
@@ -276,11 +295,40 @@
           "total_count",
           "jobs.name",
           "jobs.conclusion",
+          "jobs.created_at",
           "jobs.started_at",
           "jobs.completed_at",
           "jobs.html_url",
           "jobs.steps.name",
           "jobs.steps.conclusion"
+        ]
+      },
+      {
+        "verb": "get",
+        "path": "/repos/{owner}/{repo}/actions/runs/{run_id}/pending_deployments",
+        "category": "actions",
+        "parameters": [
+          "owner",
+          "repo",
+          "run_id"
+        ],
+        "fields": [
+          "environment.name",
+          "current_user_can_approve"
+        ]
+      },
+      {
+        "verb": "get",
+        "path": "/repos/{owner}/{repo}/actions/runs/{run_id}/approvals",
+        "category": "actions",
+        "parameters": [
+          "owner",
+          "repo",
+          "run_id"
+        ],
+        "fields": [
+          "environments.name",
+          "user.type"
         ]
       }
     ],
@@ -608,6 +656,70 @@
           ]
         }
       },
+      "get /repos/{owner}/{repo}/security-advisories": {
+        "exists": true,
+        "parameters": {
+          "owner": {
+            "in": "path",
+            "required": true,
+            "type": [
+              "string"
+            ]
+          },
+          "repo": {
+            "in": "path",
+            "required": true,
+            "type": [
+              "string"
+            ]
+          },
+          "sort": {
+            "in": "query",
+            "required": false,
+            "type": [
+              "string"
+            ]
+          },
+          "direction": {
+            "in": "query",
+            "required": false,
+            "type": [
+              "string"
+            ]
+          },
+          "per_page": {
+            "in": "query",
+            "required": false,
+            "type": [
+              "integer"
+            ]
+          }
+        },
+        "statusCodes": [
+          "200",
+          "400",
+          "404"
+        ],
+        "progAccess": {
+          "userToServerRest": true,
+          "serverToServer": true,
+          "fineGrainedPat": true,
+          "permissions": [
+            "\"Repository security advisories\" repository permissions: read"
+          ]
+        },
+        "fields": {
+          "ghsa_id": [
+            "string"
+          ],
+          "summary": [
+            "string"
+          ],
+          "html_url": [
+            "string"
+          ]
+        }
+      },
       "get /repos/{owner}/{repo}/actions/runs": {
         "exists": true,
         "parameters": {
@@ -633,6 +745,20 @@
             ]
           },
           "status": {
+            "in": "query",
+            "required": false,
+            "type": [
+              "string"
+            ]
+          },
+          "actor": {
+            "in": "query",
+            "required": false,
+            "type": [
+              "string"
+            ]
+          },
+          "created": {
             "in": "query",
             "required": false,
             "type": [
@@ -766,6 +892,9 @@
             "null",
             "string"
           ],
+          "jobs.created_at": [
+            "string"
+          ],
           "jobs.started_at": [
             "string"
           ],
@@ -782,6 +911,96 @@
           ],
           "jobs.steps.conclusion": [
             "null",
+            "string"
+          ]
+        }
+      },
+      "get /repos/{owner}/{repo}/actions/runs/{run_id}/pending_deployments": {
+        "exists": true,
+        "parameters": {
+          "owner": {
+            "in": "path",
+            "required": true,
+            "type": [
+              "string"
+            ]
+          },
+          "repo": {
+            "in": "path",
+            "required": true,
+            "type": [
+              "string"
+            ]
+          },
+          "run_id": {
+            "in": "path",
+            "required": true,
+            "type": [
+              "integer"
+            ]
+          }
+        },
+        "statusCodes": [
+          "200"
+        ],
+        "progAccess": {
+          "userToServerRest": true,
+          "serverToServer": true,
+          "fineGrainedPat": true,
+          "permissions": [
+            "\"Actions\" repository permissions: read"
+          ]
+        },
+        "fields": {
+          "environment.name": [
+            "string"
+          ],
+          "current_user_can_approve": [
+            "boolean"
+          ]
+        }
+      },
+      "get /repos/{owner}/{repo}/actions/runs/{run_id}/approvals": {
+        "exists": true,
+        "parameters": {
+          "owner": {
+            "in": "path",
+            "required": true,
+            "type": [
+              "string"
+            ]
+          },
+          "repo": {
+            "in": "path",
+            "required": true,
+            "type": [
+              "string"
+            ]
+          },
+          "run_id": {
+            "in": "path",
+            "required": true,
+            "type": [
+              "integer"
+            ]
+          }
+        },
+        "statusCodes": [
+          "200"
+        ],
+        "progAccess": {
+          "userToServerRest": true,
+          "serverToServer": true,
+          "fineGrainedPat": true,
+          "permissions": [
+            "\"Actions\" repository permissions: read"
+          ]
+        },
+        "fields": {
+          "environments.name": [
+            "string"
+          ],
+          "user.type": [
             "string"
           ]
         }

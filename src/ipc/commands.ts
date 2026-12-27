@@ -25,6 +25,7 @@ import type { ExportResult } from './bindings/ExportResult';
 import type { ImportOutcome } from './bindings/ImportOutcome';
 import type { Inbox } from './bindings/Inbox';
 import type { LaunchState } from './bindings/LaunchState';
+import type { LinkMenuChoice } from './bindings/LinkMenuChoice';
 import type { LinkTarget } from './bindings/LinkTarget';
 import type { PullRequestChecks } from './bindings/PullRequestChecks';
 import type { ReadProjectChangesSettings } from './bindings/ReadProjectChangesSettings';
@@ -85,6 +86,7 @@ export type CommandTable = {
   open_on_github: { args: { threadId: string; target: LinkTarget }; result: void };
   copy_link: { args: { url: string }; result: void };
   copy_github_link: { args: { threadId: string; target: LinkTarget }; result: void };
+  show_link_menu: { args: undefined; result: LinkMenuChoice | null };
   get_alert_rules: { args: undefined; result: AlertRule[] };
   set_alert_rules: { args: { rules: AlertRule[] }; result: void };
   get_auto_done_rules: { args: undefined; result: AutoDoneFilter[] };
@@ -416,6 +418,11 @@ export function openOnGithub(threadId: string, target: LinkTarget): Promise<void
 /** Puts the link `openOnGithub` opens on the clipboard. Rejects with the error message string. */
 export function copyGithubLink(threadId: string, target: LinkTarget): Promise<void> {
   return call('copy_github_link', { threadId, target });
+}
+
+/** Shows the system menu for a link at the pointer. Resolves with the choice, or with `null` for a dismissed menu, which is known only once another one opens. */
+export function showLinkMenu(): Promise<LinkMenuChoice | null> {
+  return call('show_link_menu');
 }
 
 /** Reads SQLite only. Resolves `null` when nothing is stored. Rejects with the error message string. */

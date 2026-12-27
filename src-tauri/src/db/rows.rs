@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use crate::dto::{Thread, UpdateKind};
+use crate::dto::{NewSince, Thread, UpdateKind};
 
 /// The key of the row the thread aliased `t` belongs to, as SQL: `owner/repo#number` for a pull
 /// request's own notification and the CI notifications of its runs, the thread id for every other.
@@ -300,7 +300,10 @@ fn row(mut members: Vec<Member>, listing: Listing) -> Option<Thread> {
     let new_since = match live_own {
         _ if !unread => None,
         Some(own) if own.thread.unread => own.thread.new_since.clone(),
-        _ => last_read,
+        _ => last_read.map(|time| NewSince {
+            time,
+            head_oid: None,
+        }),
     };
     let mut failed_workflows: Vec<String> = Vec::new();
     for member in live.iter().rev() {
@@ -879,7 +882,7 @@ mod tests {
             assert_eq!(row.updated_at, at(expected.activity), "{name}: updated");
             assert_eq!(row.failed_workflows, expected.failed, "{name}: failed");
             assert_eq!(
-                row.new_since,
+                row.new_since.as_ref().map(|since| since.time.clone()),
                 expected.new_since.map(at),
                 "{name}: new since"
             );
@@ -1106,6 +1109,7 @@ mod tests {
             event_id: id.to_owned(),
             kind,
             created_at: at(time),
+            before_oid: None,
         };
         update_events::insert_new(
             &conn,

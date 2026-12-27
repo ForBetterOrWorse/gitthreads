@@ -25,6 +25,8 @@ function makeThread(overrides: Partial<Thread> = {}): Thread {
     ownerType: 'organization',
     attention: [],
     isAuthor: false,
+    advisoryId: null,
+    deploymentRun: null,
     isFromViewerPr: false,
     ciOutcome: null,
     rowKey: overrides.id ?? `t${nextId}`,
@@ -62,8 +64,8 @@ function select(threads: Thread[], options: Partial<Parameters<typeof selectItem
 }
 
 describe('selectItems', () => {
-  it.each(searchFixture)('should agree with the thread search on whether "$query" matches "$title" #$number', ({ title, number, query, matches }) => {
-    expect(select([makeThread({ title, number })], { query })).toHaveLength(matches ? 1 : 0);
+  it.each(searchFixture)('should agree with the thread search on whether "$query" matches "$title" #$number', ({ title, number, advisoryId = null, query, matches }) => {
+    expect(select([makeThread({ title, number, advisoryId })], { query })).toHaveLength(matches ? 1 : 0);
   });
 
   describe('Inbox', () => {

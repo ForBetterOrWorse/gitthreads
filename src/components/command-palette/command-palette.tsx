@@ -306,7 +306,8 @@ function Palette() {
 
   function renderThread(from: Answer, thread: Thread, index: number) {
     const { state } = subjectVisual(thread);
-    const name = thread.number === null ? thread.title : `${thread.title} #${thread.number}`;
+    const reference = thread.number === null ? thread.advisoryId : `#${thread.number}`;
+    const name = reference === null ? thread.title : `${thread.title} ${reference}`;
     return (
       <ActionList.Item
         key={thread.rowKey}
@@ -321,7 +322,7 @@ function Palette() {
           <SubjectIcon thread={thread} />
         </ActionList.LeadingVisual>
         <span className={styles.title}>{thread.title}</span>
-        {thread.number === null ? null : <span className={styles.number}> #{thread.number}</span>}
+        {reference === null ? null : <span className={styles.number}> {reference}</span>}
         <ActionList.Description variant="block">
           {thread.repoFullName}
           {thread.isDone ? (

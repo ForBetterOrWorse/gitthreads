@@ -7,13 +7,13 @@ import { useInboxStore } from '../../store/inbox-store';
 import { reportLinkCopy } from '../copy-notice/copy-notice';
 import { useViewStore } from '../../store/view-store';
 
-/** The anchor that places the page at the first new event: the open thread's captured divider anchor, else the thread's own `newSince` while it is unread, else `null`. */
+/** The anchor that places the page at the first new event: the open thread's captured divider anchor, else the thread's own `newSince` time while it is unread, else `null`. */
 function newSinceFor(thread: Thread): string | null {
   const { dividerSince } = useViewStore.getState();
   if (dividerSince?.rowKey === thread.rowKey) {
-    return dividerSince.since;
+    return dividerSince.since?.time ?? null;
   }
-  return thread.unread ? thread.newSince : null;
+  return thread.unread ? (thread.newSince?.time ?? null) : null;
 }
 
 /** The thread the link is for, and what it opens: an event item's first event, else the thread at its first new comment. */

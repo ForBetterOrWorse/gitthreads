@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { delay, http, HttpResponse, type RequestHandler } from 'msw';
 import type { AccountName } from '../accounts';
 import { mockAvatarUrl } from '../data/avatar';
+import { deploymentRunsOf } from '../data/deployment-runs';
 import type { MockNotification, MockThread } from '../data/generate-inbox';
 import type { MockState } from '../mock-state';
 import { authenticate, tokenKind, tokenScopes } from './accepted-token';
@@ -86,6 +87,13 @@ function matchesEtag(header: string | null, etag: string): boolean {
   return header !== null && header.split(',').some((candidate) => candidate.trim() === etag);
 }
 
+/** A made-up ID in GitHub's format, always the same for one notification. */
+function mockAdvisoryId(notificationId: string): string {
+  const letters = '23456789cfghjmpqrvwx';
+  const characters = [...createHash('sha256').update(notificationId).digest()].slice(0, 12).map((byte) => letters[byte % letters.length]);
+  return `GHSA-${characters.join('').replace(/(.{4})(?=.)/g, '$1-')}`;
+}
+
 function teamObject(entry: string, index: number) {
   const [org, slug] = entry.split('/');
   return {
@@ -136,7 +144,7 @@ export function createRestHandlers(state: MockState): RequestHandler[] {
 
   const notFound = () => HttpResponse.json({ message: 'Not Found' }, { status: 404 });
 
-  /** The answer of an error case whose conversation request fails, or null to answer normally. The REST cases fail only as not found. */
+  /** The answer of a mock case whose conversation request fails, or null to answer normally. The REST cases fail only as not found. */
   const conversationFailure = ({ failure, notification }: MockThread): Response | null => {
     if (failure?.operation !== 'conversation') {
       return null;
@@ -230,7 +238,7 @@ export function createRestHandlers(state: MockState): RequestHandler[] {
           headers.link = link;
         }
         const listed = visible.slice((page - 1) * perPage, page * perPage);
-        // A refresh error case fails once the app has seen its moved `updated_at`, which this listing shows.
+        // A refresh mock case fails once the app has seen its moved `updated_at`, which this listing shows.
         for (const notification of listed) {
           const first = firstAnswers.get(notification.id);
           if (first) {
@@ -341,6 +349,25 @@ export function createRestHandlers(state: MockState): RequestHandler[] {
     ),
 
     http.get(
+      '/repos/:owner/:repo/security-advisories',
+      guarded(({ params }, { account }) => {
+        const { inbox, lastModified } = state.accounts[account];
+        const fullName = `${String(params.owner)}/${String(params.repo)}`;
+        if (!inbox.repos.some((repo) => repo.full_name === fullName)) {
+          return notFound();
+        }
+        const advisories = inbox.threads
+          .map((thread) => thread.notification)
+          .filter(({ repository, subject }) => repository.full_name === fullName && subject.type === 'RepositoryAdvisory')
+          .map(({ id, repository, subject, updated_at }) => {
+            const ghsaId = mockAdvisoryId(id);
+            return { ghsa_id: ghsaId, summary: subject.title, html_url: `${repository.html_url}/security/advisories/${ghsaId}`, state: 'triage', updated_at };
+          });
+        return HttpResponse.json(advisories, { headers: rateLimitHeaders(lastModified) });
+      })
+    ),
+
+    http.get(
       '/repos/:owner/:repo/actions/runs',
       guarded(({ request, params }, { account }) => {
         const { inbox, lastModified } = state.accounts[account];
@@ -352,6 +379,15 @@ export function createRestHandlers(state: MockState): RequestHandler[] {
           return HttpResponse.json({ message: 'Server Error' }, { status: 500 });
         }
         const url = new URL(request.url);
+        const actor = url.searchParams.get('actor');
+        // Only the lookup of a deployment review request filters by actor, and only it gets those runs.
+        if (actor !== null) {
+          const [from, to] = (url.searchParams.get('created') ?? '..').split('..');
+          const deployments = deploymentRunsOf(inbox.threads, fullName)
+            .filter(({ actor: login, run }) => login === actor && run.created_at >= from && run.created_at <= to)
+            .map(({ run }) => run);
+          return HttpResponse.json({ total_count: deployments.length, workflow_runs: deployments }, { headers: rateLimitHeaders(lastModified) });
+        }
         const branch = url.searchParams.get('branch');
         // A CI notification names its branch in the title, and the app asks for that branch's runs.
         const ciThread =
@@ -375,6 +411,10 @@ export function createRestHandlers(state: MockState): RequestHandler[] {
         const { inbox, lastModified } = state.accounts[account];
         const fullName = `${String(params.owner)}/${String(params.repo)}`;
         const runId = Number(params.run_id);
+        const deployment = deploymentRunsOf(inbox.threads, fullName).find(({ run }) => run.id === runId);
+        if (deployment) {
+          return HttpResponse.json({ total_count: deployment.jobs.length, jobs: deployment.jobs }, { headers: rateLimitHeaders(lastModified) });
+        }
         // The mock keeps only the latest attempt of a run.
         if (!inbox.workflowRuns.some((run) => run.id === runId && run.repository.full_name === fullName && run.run_attempt === Number(params.attempt_number))) {
           return notFound();
@@ -383,6 +423,20 @@ export function createRestHandlers(state: MockState): RequestHandler[] {
         const jobs = inbox.workflowJobs.filter((job) => job.run_id === runId);
         return HttpResponse.json({ total_count: jobs.length, jobs: jobs.slice(0, perPage) }, { headers: rateLimitHeaders(lastModified) });
       })
+    ),
+
+    ...(['pending_deployments', 'approvals'] as const).map((list) =>
+      http.get(
+        `/repos/:owner/:repo/actions/runs/:run_id/${list}`,
+        guarded(({ params }, { account }) => {
+          const { inbox, lastModified } = state.accounts[account];
+          const deployment = deploymentRunsOf(inbox.threads, `${String(params.owner)}/${String(params.repo)}`).find(({ run }) => run.id === Number(params.run_id));
+          if (!deployment) {
+            return notFound();
+          }
+          return HttpResponse.json(list === 'approvals' ? deployment.approvals : deployment.pendingDeployments, { headers: rateLimitHeaders(lastModified) });
+        })
+      )
     ),
   ];
 }

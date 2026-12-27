@@ -6,11 +6,19 @@
 
 .body {
   flex: 1;
+  container-type: inline-size;
   min-block-size: 0;
   overflow-y: auto;
   /* Contains absolutely positioned descendants, such as hidden screen reader text, so they cannot stretch the page. */
   position: relative;
   padding: var(--base-size-16);
+}
+
+/* From this width the timeline puts avatars outside the comment boxes. The checks box starts where those boxes do. */
+@container (min-width: 768px) {
+  .checksSection {
+    margin-inline-start: calc(var(--base-size-40) + var(--base-size-16) - 3 * var(--borderWidth-thin));
+  }
 }
 
 /*

@@ -57,6 +57,7 @@ import type { ConversationItem } from '../../ipc/bindings/ConversationItem';
 import type { DuplicateSide } from '../../ipc/bindings/DuplicateSide';
 import type { EventKind } from '../../ipc/bindings/EventKind';
 import type { LockReason } from '../../ipc/bindings/LockReason';
+import type { NewSince } from '../../ipc/bindings/NewSince';
 import type { ConversationAuthor } from '../../ipc/bindings/ConversationAuthor';
 import type { LinkedCommit } from '../../ipc/bindings/LinkedCommit';
 import type { LinkedDiscussion } from '../../ipc/bindings/LinkedDiscussion';
@@ -715,15 +716,22 @@ const PREVIOUS_REVIEW_STATES: Record<string, string> = {
 
 const NEW_DIVIDER_TEXT = 'New since you last read';
 
-/** Returns the id of the first item, in reading order, created after `newSince`. Replies and review comments count. */
-export function firstNewItemId(items: ConversationItem[], newSince: string | null): string | null {
+/**
+ * Returns the id of the first new item, in reading order: one created after the read time, or a commit that follows the head commit the
+ * reader had seen, whatever its date. Replies and review comments count. After a force push that commit may be gone, and only dates decide.
+ */
+export function firstNewItemId(items: ConversationItem[], newSince: NewSince | null): string | null {
   if (newSince === null) {
     return null;
   }
-  const since = Date.parse(newSince);
+  const since = Date.parse(newSince.time);
+  let pastSeenHead = false;
   for (const item of items) {
-    if (Date.parse(item.createdAt) > since) {
+    if (Date.parse(item.createdAt) > since || (pastSeenHead && item.type === 'commit')) {
       return item.id;
+    }
+    if (item.type === 'commit' && newSince.headOid?.startsWith(item.abbreviatedOid)) {
+      pastSeenHead = true;
     }
     const nested = isEntry(item) ? firstNewItemId(item.children, newSince) : null;
     if (nested !== null) {
@@ -1110,6 +1118,7 @@ function EventLine({ event }: { event: ConversationEvent }) {
   }
   return (
     <span className={styles.eventText}>
+      <EventAvatar url={event.actorAvatarUrl} />
       <span className={styles.identity}>{event.actor ?? GHOST.login}</span> {eventVerb(event)} <RelativeTime date={new Date(event.createdAt)} />
       {(event.event === 'connected' || event.event === 'disconnected') && <LinkedReference linked={event.linked} />}
       {event.event === 'crossReferenced' && <LinkedReference linked={event.source} />}
@@ -1121,6 +1130,11 @@ function EventLine({ event }: { event: ConversationEvent }) {
       )}
     </span>
   );
+}
+
+/** The avatar before a login in a line of text. The login names the person, so the image has no text of its own. */
+function EventAvatar({ url }: { url: string | null }) {
+  return url === null ? null : <Avatar loading="lazy" className={styles.eventAvatar} src={sizedAvatarUrl(url)} size={20} alt="" />;
 }
 
 /** One line for several label changes by one actor, worded as GitHub words it: the added labels, then the removed ones, then "labels". */
@@ -1137,6 +1151,7 @@ function LabelsLine({ changes }: { changes: LabelSegment[] }) {
     ));
   return (
     <span className={styles.eventText}>
+      <EventAvatar url={first.actorAvatarUrl} />
       <span className={styles.identity}>{first.actor ?? GHOST.login}</span>
       {added.length > 0 && <> added{pills(added)}</>}
       {added.length > 0 && removed.length > 0 && ' and'}
@@ -1146,7 +1161,7 @@ function LabelsLine({ changes }: { changes: LabelSegment[] }) {
 }
 
 /** GitHub's "added N commits" heading over a run of commits. A single commit has none. */
-function CommitsHeading({ author, count }: { author: string | null; count: number }) {
+function CommitsHeading({ author, avatarUrl, count }: { author: string | null; avatarUrl: string | null; count: number }) {
   return (
     <Timeline.Item className={styles.eventItem}>
       <Timeline.Badge>
@@ -1154,6 +1169,7 @@ function CommitsHeading({ author, count }: { author: string | null; count: numbe
       </Timeline.Badge>
       <Timeline.Body>
         <span className={styles.eventText}>
+          <EventAvatar url={avatarUrl} />
           <span className={styles.identity}>{author ?? GHOST.login}</span> added {count} commits
         </span>
       </Timeline.Body>
@@ -1182,8 +1198,8 @@ export type HeadCommit = { oid: string; state: CheckRollupState | null };
 
 type ConversationTimelineProps = {
   conversation: Conversation;
-  /** The thread's read time when it was opened. A divider sits before the first item created after it. */
-  newSince?: string | null;
+  /** What the reader had seen when the thread was opened. A divider sits before the first new item. */
+  newSince?: NewSince | null;
   /** GitHub confirmed this copy. A saved copy may be much shorter than the thread, so it doesn't count as what the reader has seen. */
   confirmed?: boolean;
   /** The live result for the head commit, shown in place of its saved one. `null` until the checks answer, and after they fail. */
@@ -1248,7 +1264,7 @@ export const ConversationTimeline = memo(function ConversationTimeline({ convers
             return (
               <Fragment key={`commits:${first.item.id}`}>
                 {index > 0 && first.item.id === firstNewId && <NewDivider />}
-                {unit.commits.length > 1 && <CommitsHeading author={unit.author} count={unit.commits.length} />}
+                {unit.commits.length > 1 && <CommitsHeading author={unit.author} avatarUrl={first.item.author?.avatarUrl ?? null} count={unit.commits.length} />}
                 {unit.commits.map(({ item }, position) => (
                   <CommitRow key={item.id} commit={item} headCommit={headCommit} focusId={focusId} condensed={position > 0} />
                 ))}

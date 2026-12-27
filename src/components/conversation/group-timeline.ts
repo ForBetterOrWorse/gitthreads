@@ -28,7 +28,7 @@ function authorOf(commit: ConversationCommit): string | null {
  * Groups consecutive shown commits into runs, and consecutive label changes by one actor into one line.
  * A run ends at any other segment, at the first new item, and where the author changes.
  * A label line also ends at the first item of an expanded run (a line has one id, and focus after Load more looks it up by that id) and when a change comes over a minute after the line's first.
- * Segments are in timeline order and `firstNewId` is the first item created after the user last read.
+ * Segments are in timeline order and `firstNewId` is the first item that is new since the user last read.
  */
 export function groupTimeline(segments: Segment[], firstNewId: string | null, expandedRunIds: Set<string> = new Set()): TimelineUnit[] {
   const units: TimelineUnit[] = [];

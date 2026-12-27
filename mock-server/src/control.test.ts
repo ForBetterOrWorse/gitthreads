@@ -117,7 +117,7 @@ describe('POST /__mock/tick', () => {
   it.each([
     ['new', 'issue'],
     ['new-pr', 'pullRequest'],
-  ])('should make a %s tick open a %s whose post is its only entry', async (kind, conversationKind) => {
+  ])('should make a %s tick open a %s with nothing but labels after its post', async (kind, conversationKind) => {
     const instance = await start();
 
     const response = await post(instance.url, '/__mock/tick', { kind, account: 'mainuser' });
@@ -125,7 +125,7 @@ describe('POST /__mock/tick', () => {
     const { notification, conversation, latestCommentBody } = findThread(instance, threadId);
 
     expect(conversation.kind).toBe(conversationKind);
-    expect('timeline' in conversation && conversation.timeline).toEqual([]);
+    expect('timeline' in conversation && conversation.timeline.every(({ type }) => type === 'labeled')).toBe(true);
     expect('createdAt' in conversation && conversation.createdAt).toBe(notification.updated_at);
     expect(notification.subject.latest_comment_url).toBe(notification.subject.url);
     expect(latestCommentBody).toBeNull();
@@ -245,7 +245,7 @@ describe('POST /__mock/tick', () => {
           conversation.kind === 'issue' &&
           conversation.state === 'OPEN' &&
           conversation.author.login !== user.login &&
-          notification.repository.full_name !== 'mock-org/error-cases' &&
+          notification.repository.full_name !== 'mock-org/mock-cases' &&
           notification.reason !== 'mention' &&
           notification.reason !== 'team_mention'
       )

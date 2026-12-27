@@ -108,6 +108,10 @@ DROP TABLE auto_done_bot_rule;
 DROP TABLE auto_done_bot;
 DROP TABLE auto_done_rule;
 
+-- The pull request's head commit id before a push, which tells the commits the user has seen from new
+-- ones. NULL for every other kind of update.
+ALTER TABLE update_event ADD COLUMN before_oid TEXT;
+
 -- When the user asked to be reminded, RFC 3339 in UTC. NULL without a reminder.
 ALTER TABLE thread ADD COLUMN reminder_at TEXT;
 -- Set once, when the time passes and the app raises the alert.
@@ -119,6 +123,20 @@ CREATE INDEX thread_reminder ON thread (reminder_at) WHERE reminder_at IS NOT NU
 -- 1 keeps the post after the user marks it Done. The feed can't bring an old post back.
 ALTER TABLE news_post ADD COLUMN bookmarked INTEGER NOT NULL DEFAULT 0;
 
+-- The `GHSA-...` id of the advisory a security advisory thread is about, whose page is
+-- `subject_html_url`. NULL until the sync finds it, and for every other thread. Derived from GitHub.
+ALTER TABLE thread ADD COLUMN advisory_id TEXT;
+-- The `updated_at` the last lookup of that advisory was for.
+ALTER TABLE thread ADD COLUMN advisory_checked_for TEXT;
+
 -- 1 when a thread had never been read before this app marked it read. `unread_since` has no read time
 -- to keep then, so this is what lets Mark as unread bring back every update.
 ALTER TABLE thread ADD COLUMN never_read_before INTEGER NOT NULL DEFAULT 0;
+
+-- The environment and workflow run a deployment review request is about. NULL when the sync found none,
+-- and for every other thread. The run's page is `subject_html_url`. Derived from GitHub.
+ALTER TABLE thread ADD COLUMN deployment_environment TEXT;
+ALTER TABLE thread ADD COLUMN deployment_workflow TEXT;
+ALTER TABLE thread ADD COLUMN deployment_run_number INTEGER;
+-- The `updated_at` the last lookup of that deployment was for. What it found counts only while the two are equal.
+ALTER TABLE thread ADD COLUMN deployment_checked_for TEXT;

@@ -93,7 +93,7 @@ export function foldEnd(items: ConversationItem[], firstNewId: string | null, sh
 /**
  * A whole thread, condensed as GitHub's issue page condenses a long one: the first and last `SHOWN_AT_EACH_END` top-level items show
  * and the items between them collapse into one hidden run. Nothing from the first new item on hides, because the reader opened the
- * thread to read it, so the run ends before that item's top-level item. `firstNewId` is the first item created after the user last read.
+ * thread to read it, so the run ends before that item's top-level item. `firstNewId` is the first item that is new since the user last read.
  * `shownId` is the first item already on screen after the run: nothing from it on hides, so what the reader sees stays.
  */
 export function condenseLongThread(items: ConversationItem[], firstNewId: string | null, shownId: string | null = null): Segment[] {

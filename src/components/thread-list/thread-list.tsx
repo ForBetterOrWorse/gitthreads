@@ -20,6 +20,7 @@ import { ThreadListToolbar } from './thread-list-toolbar';
 import { DeleteMergedBranchesButton } from './delete-merged-branches';
 import { deletableYourPrs, useDeleteMergedBranches } from './use-delete-merged-branches';
 import { EmptyList } from './empty-list';
+import { ListInfoButton } from './list-info-button';
 import { rowHeight } from './list-metrics';
 import { ThreadRow } from './thread-row';
 import { useAnnounceResults } from './use-announce-results';
@@ -29,6 +30,9 @@ import { useSectionedVirtualizer } from './use-sectioned-virtualizer';
 import { useStartOfToday } from './use-start-of-today';
 
 const SKELETON_ROWS = 6;
+
+const DONE_INFO = ['This list shows threads that are marked as done. GitThreads keeps them for up to 3 months.', 'To keep a thread longer, bookmark it.'];
+const REMINDERS_INFO = ['This list shows threads you set a reminder for. After a reminder is due and you open its thread, the thread stays in this list for 7 days.'];
 
 function viewName(nav: NavKey): string {
   switch (nav.kind) {
@@ -265,7 +269,13 @@ export function ThreadList() {
         allSelected={allSelected}
         onToggleAll={handleToggleAll}
         noun={noun}
-        viewActions={<DeleteMergedBranchesButton action={mergedBranches} />}
+        viewActions={
+          <>
+            <DeleteMergedBranchesButton action={mergedBranches} />
+            {inDone ? <ListInfoButton key="done" name={viewName(nav)} paragraphs={DONE_INFO} /> : null}
+            {inReminders ? <ListInfoButton key="reminders" name={viewName(nav)} paragraphs={REMINDERS_INFO} /> : null}
+          </>
+        }
         bulkActions={
           <BulkActionBar
             onAction={handleBulkAction}

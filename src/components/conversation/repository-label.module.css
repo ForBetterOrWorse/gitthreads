@@ -1,0 +1,30 @@
+/*
+ * GitHub's formula for turning a label's one color into a fill, text, and border, taken from Primer's older
+ * IssueLabelToken. IssueLabel's own fillColor keeps the full color in dark themes, unlike github.com.
+ *
+ * Light: the color itself, with black or white text, and a border only on a color that is almost white.
+ */
+.label {
+  background-color: var(--repo-label-color);
+  box-shadow: inset 0 0 0 var(--borderWidth-thin) hsl(from var(--repo-label-color) h s calc(l - 25) / clamp(0, (var(--repo-label-lightness) - 0.96) * 100, 1));
+  color: hsl(0deg 0% calc(clamp(0, (0.453 - var(--repo-label-lightness)) * 1000, 1) * 100%));
+}
+
+/* Dark: a faint tint of the color, with text and border of the same color, brightened until it reads on dark. */
+:global([data-color-mode='dark']) .label {
+  --repo-label-text: hsl(from var(--repo-label-color) h s calc(l + max(0, (0.6 - var(--repo-label-lightness)) * 100)));
+
+  background-color: color-mix(in srgb, var(--repo-label-color) 18%, transparent);
+  box-shadow: inset 0 0 0 var(--borderWidth-thin) color-mix(in srgb, var(--repo-label-text) 30%, transparent);
+  color: var(--repo-label-text);
+}
+
+@media (prefers-color-scheme: dark) {
+  :global([data-color-mode='auto']) .label {
+    --repo-label-text: hsl(from var(--repo-label-color) h s calc(l + max(0, (0.6 - var(--repo-label-lightness)) * 100)));
+
+    background-color: color-mix(in srgb, var(--repo-label-color) 18%, transparent);
+    box-shadow: inset 0 0 0 var(--borderWidth-thin) color-mix(in srgb, var(--repo-label-text) 30%, transparent);
+    color: var(--repo-label-text);
+  }
+}

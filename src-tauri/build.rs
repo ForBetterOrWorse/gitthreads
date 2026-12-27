@@ -45,6 +45,7 @@ const APP_COMMANDS: &[&str] = &[
     "open_on_github",
     "copy_link",
     "copy_github_link",
+    "show_link_menu",
     "get_alert_rules",
     "set_alert_rules",
     "get_read_project_changes",

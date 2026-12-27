@@ -420,6 +420,7 @@ fn none_conversation(
         state: None,
         close_reason: None,
         html_url: html_url(thread)?,
+        labels: Vec::new(),
         items: Vec::new(),
         branch: None,
         ci_run: None,
@@ -991,6 +992,7 @@ async fn fetch_ci_run(
         state: None,
         close_reason: None,
         html_url,
+        labels: Vec::new(),
         items: Vec::new(),
         branch: None,
         ci_run: Some(CiRun {

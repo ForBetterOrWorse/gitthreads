@@ -53,9 +53,9 @@ pub fn subject_id(subject_url: &str, kind: &str) -> Option<String> {
     (found == kind).then_some(id)
 }
 
-/// The github.com page for a thread, from stored fields only. A release links to
-/// `subject_html_url` (stored by the release fetch) when `is_github_url` accepts it, else
-/// to the repo's releases page. A result that is not on `https://github.com/` is refused.
+/// The github.com page for a thread, from stored fields only. A release, a security advisory,
+/// or a deployment review request links to `subject_html_url` (stored when the app reads it from GitHub) when `is_github_url` accepts it,
+/// else to the repo's list of them. A result that is not on `https://github.com/` is refused.
 pub fn thread_html_url(
     repo_html_url: &str,
     subject_type: SubjectType,
@@ -64,6 +64,9 @@ pub fn thread_html_url(
     subject_html_url: Option<&str>,
 ) -> Result<String, AppError> {
     let repo = repo_html_url.trim_end_matches('/');
+    let own_page = subject_html_url
+        .filter(|stored| is_github_url(stored))
+        .map(str::to_owned);
     let from_subject = || {
         let (owner, name, kind, id) = parse_subject_path(subject_url?)?;
         let page = match (subject_type, kind.as_str()) {
@@ -85,19 +88,22 @@ pub fn thread_html_url(
                 .or(numbered)
                 .unwrap_or_else(|| repo.to_owned())
         }
-        SubjectType::Release => subject_html_url
-            .filter(|stored| is_github_url(stored))
-            .map_or_else(|| format!("{repo}/releases"), str::to_owned),
+        SubjectType::Release => own_page.unwrap_or_else(|| format!("{repo}/releases")),
         SubjectType::Discussion => match subject_number {
             Some(n) => format!("{repo}/discussions/{n}"),
             None => format!("{repo}/discussions"),
         },
         SubjectType::CheckSuite => format!("{repo}/actions"),
-        // GitHub sends a WorkflowRun notification for a deployment waiting on review. It names no run.
-        SubjectType::WorkflowRun => format!("{repo}/actions?query=is%3Awaiting"),
+        // GitHub sends a WorkflowRun notification for a deployment waiting on review. It names no
+        // run, so the page is the one the sync found, else the repo's waiting runs.
+        SubjectType::WorkflowRun => {
+            own_page.unwrap_or_else(|| format!("{repo}/actions?query=is%3Awaiting"))
+        }
         SubjectType::RepositoryVulnerabilityAlert
         | SubjectType::RepositoryDependabotAlertsThread => format!("{repo}/security/dependabot"),
-        SubjectType::RepositoryAdvisory => format!("{repo}/security/advisories"),
+        SubjectType::RepositoryAdvisory => {
+            own_page.unwrap_or_else(|| format!("{repo}/security/advisories"))
+        }
         SubjectType::RepositoryInvitation | SubjectType::Other => repo.to_owned(),
     };
     require_github(url)
@@ -477,6 +483,26 @@ mod tests {
             )
             .unwrap();
             assert_eq!(url, expected, "{stored:?}");
+        }
+    }
+
+    #[test]
+    fn should_link_a_notification_that_names_no_page_to_its_stored_one() {
+        let cases = [
+            (
+                SubjectType::RepositoryAdvisory,
+                "https://github.com/o/r/security/advisories/GHSA-xc3f-9p2m-q7wr",
+            ),
+            (
+                SubjectType::WorkflowRun,
+                "https://github.com/o/r/actions/runs/7",
+            ),
+        ];
+        for (kind, page) in cases {
+            assert_eq!(
+                thread_html_url(REPO, kind, None, None, Some(page)).unwrap(),
+                page
+            );
         }
     }
 

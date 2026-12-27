@@ -43,7 +43,6 @@
 }
 
 .link:hover {
-  color: var(--fgColor-accent);
   text-decoration: underline;
 }
 

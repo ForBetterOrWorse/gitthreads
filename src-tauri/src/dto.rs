@@ -855,6 +855,19 @@ impl SubjectType {
     }
 }
 
+/// What the user had seen of a thread when they last read it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct NewSince {
+    /// Items created after this time are new.
+    pub time: String,
+    /// The pull request's head commit id before the first push after `time`. Every commit after it in
+    /// the timeline is new, because a commit made before `time` can be pushed later. `None` without
+    /// such a push.
+    pub head_oid: Option<String>,
+}
+
 /// A time the user asked to have a thread brought up again.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -895,6 +908,12 @@ pub struct Thread {
     pub title: String,
     #[ts(type = "number | null")]
     pub number: Option<i64>,
+    /// The `GHSA-...` id of a security advisory. `None` until the sync finds it, and for everything
+    /// else.
+    pub advisory_id: Option<String>,
+    /// The workflow run a deployment review request is about, such as `Deploy #12`. `None` until the
+    /// sync finds it, and for everything else.
+    pub deployment_run: Option<String>,
     pub reason: String,
     pub owner_type: OwnerType,
     /// Uncleared attention items, in category order.
@@ -928,8 +947,8 @@ pub struct Thread {
     /// GitHub's `ignored` for the thread, stored from the last subscription response.
     pub unsubscribed: bool,
     pub is_done: bool,
-    /// Where the "New since you last read" divider belongs: items created after this time are new. Empty when the thread is read or was never read before.
-    pub new_since: Option<String>,
+    /// Where the "New since you last read" divider belongs. `None` when the thread is read or was never read before.
+    pub new_since: Option<NewSince>,
     /// A merged pull request whose head branch the app may offer to delete.
     pub branch_deletable: bool,
     /// Who opened it. `None` for a deleted account, a subject without an author, and until an
@@ -1048,6 +1067,15 @@ pub enum LinkTarget {
     Item {
         category: AttentionCategory,
     },
+}
+
+/// What the user picked in the menu of a control that opens a page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum LinkMenuChoice {
+    Open,
+    Copy,
 }
 
 /// The poller's state. A rate limit carries the time checking resumes, and Failing the time of
@@ -2038,6 +2066,7 @@ pub struct ConversationEvent {
     pub kind: EventKind,
     /// The login of who caused the event. `None` when GitHub no longer returns that account, or, for an auto-merge event, when neither the user who turned it on or off nor the actor is returned (GitHub turned auto-merge off itself).
     pub actor: Option<String>,
+    pub actor_avatar_url: Option<String>,
     pub created_at: String,
 }
 
@@ -2092,6 +2121,15 @@ impl ConversationItem {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct ConversationLabel {
+    pub name: String,
+    /// The color the repository chose: six hex digits without `#`.
+    pub color: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
 pub struct Conversation {
     pub thread_id: String,
     pub kind: ConversationKind,
@@ -2102,6 +2140,8 @@ pub struct Conversation {
     /// Set only for a closed issue.
     pub close_reason: Option<CloseReason>,
     pub html_url: String,
+    /// Empty for a kind that has no labels on GitHub, such as a release.
+    pub labels: Vec<ConversationLabel>,
     pub items: Vec<ConversationItem>,
     pub branch: Option<ConversationBranch>,
     /// Set only when `kind` is `ciRun`.

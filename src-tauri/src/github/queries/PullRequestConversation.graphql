@@ -21,6 +21,12 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
         login
         avatarUrl
       }
+      labels(first: 100) {
+        nodes {
+          name
+          color
+        }
+      }
       projectEvents: timelineItems(
         itemTypes: [
           ADDED_TO_PROJECT_V2_EVENT
@@ -193,6 +199,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             createdAt
             actor {
               login
+              avatarUrl
             }
             ref {
               name
@@ -209,6 +216,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             createdAt
             actor {
               login
+              avatarUrl
             }
           }
           ... on ConvertToDraftEvent {
@@ -216,6 +224,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             createdAt
             actor {
               login
+              avatarUrl
             }
           }
           ... on ConnectedEvent {
@@ -223,6 +232,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             createdAt
             actor {
               login
+              avatarUrl
             }
             isCrossRepository
             source {
@@ -273,6 +283,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             createdAt
             actor {
               login
+              avatarUrl
             }
             isCrossRepository
             source {
@@ -323,6 +334,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             createdAt
             actor {
               login
+              avatarUrl
             }
             mergeCommit: commit {
               abbreviatedOid
@@ -336,6 +348,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             createdAt
             actor {
               login
+              avatarUrl
             }
             closer {
               __typename
@@ -362,6 +375,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             createdAt
             actor {
               login
+              avatarUrl
             }
           }
           ... on ReviewRequestedEvent {
@@ -369,6 +383,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             createdAt
             actor {
               login
+              avatarUrl
             }
             requestedReviewer {
               __typename
@@ -391,6 +406,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             createdAt
             actor {
               login
+              avatarUrl
             }
             label {
               name
@@ -401,6 +417,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             createdAt
             actor {
               login
+              avatarUrl
             }
             label {
               name
@@ -411,6 +428,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             createdAt
             actor {
               login
+              avatarUrl
             }
             milestoneTitle
           }
@@ -419,6 +437,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             createdAt
             actor {
               login
+              avatarUrl
             }
             milestoneTitle
           }
@@ -427,6 +446,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             createdAt
             actor {
               login
+              avatarUrl
             }
             previousTitle
             currentTitle
@@ -436,6 +456,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             createdAt
             actor {
               login
+              avatarUrl
             }
             assignee {
               __typename
@@ -458,6 +479,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             createdAt
             actor {
               login
+              avatarUrl
             }
             previousRefName
             currentRefName
@@ -467,6 +489,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             createdAt
             actor {
               login
+              avatarUrl
             }
             requestedReviewer {
               __typename
@@ -489,6 +512,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             createdAt
             actor {
               login
+              avatarUrl
             }
             dismissalMessage
             previousReviewState
@@ -512,6 +536,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             createdAt
             actor {
               login
+              avatarUrl
             }
             isCrossRepository
             willCloseTarget
@@ -542,6 +567,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             createdAt
             actor {
               login
+              avatarUrl
             }
             isCrossRepository
             commitRepository {
@@ -565,6 +591,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             createdAt
             actor {
               login
+              avatarUrl
             }
             lockReason
           }
@@ -573,6 +600,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             createdAt
             actor {
               login
+              avatarUrl
             }
           }
           ... on HeadRefDeletedEvent {
@@ -580,6 +608,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             createdAt
             actor {
               login
+              avatarUrl
             }
             headRefName
           }
@@ -588,6 +617,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             createdAt
             actor {
               login
+              avatarUrl
             }
             pullRequest {
               headRefName
@@ -598,9 +628,11 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             createdAt
             actor {
               login
+              avatarUrl
             }
             enabler {
               login
+              avatarUrl
             }
           }
           ... on AutoSquashEnabledEvent {
@@ -608,9 +640,11 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             createdAt
             actor {
               login
+              avatarUrl
             }
             enabler {
               login
+              avatarUrl
             }
           }
           ... on AutoRebaseEnabledEvent {
@@ -618,9 +652,11 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             createdAt
             actor {
               login
+              avatarUrl
             }
             enabler {
               login
+              avatarUrl
             }
           }
           ... on AutoMergeDisabledEvent {
@@ -628,9 +664,11 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             createdAt
             actor {
               login
+              avatarUrl
             }
             disabler {
               login
+              avatarUrl
             }
             reason
           }
@@ -639,6 +677,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             createdAt
             actor {
               login
+              avatarUrl
             }
             isCrossRepository
             canonical {
@@ -689,6 +728,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             createdAt
             actor {
               login
+              avatarUrl
             }
             isCrossRepository
             canonical {
@@ -739,9 +779,11 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             createdAt
             actor {
               login
+              avatarUrl
             }
             enqueuer {
               login
+              avatarUrl
             }
           }
           ... on RemovedFromMergeQueueEvent {
@@ -749,6 +791,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             createdAt
             actor {
               login
+              avatarUrl
             }
             reason
           }
@@ -757,6 +800,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             createdAt
             actor {
               login
+              avatarUrl
             }
             stackNumber
           }
@@ -765,6 +809,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             createdAt
             actor {
               login
+              avatarUrl
             }
             stackNumber
           }
@@ -773,6 +818,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             createdAt
             actor {
               login
+              avatarUrl
             }
             baseRefName
           }
@@ -781,6 +827,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             createdAt
             actor {
               login
+              avatarUrl
             }
             ref {
               name
@@ -797,6 +844,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             createdAt
             actor {
               login
+              avatarUrl
             }
             oldBase
             newBase
@@ -806,6 +854,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             createdAt
             actor {
               login
+              avatarUrl
             }
             oldBase
             newBase
@@ -815,6 +864,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             createdAt
             actor {
               login
+              avatarUrl
             }
             deletedCommentAuthor {
               login
@@ -825,6 +875,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             createdAt
             actor {
               login
+              avatarUrl
             }
             blockDuration
             blockedUser: subject {
@@ -836,6 +887,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             createdAt
             actor {
               login
+              avatarUrl
             }
             deployment {
               environment
@@ -846,6 +898,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             createdAt
             actor {
               login
+              avatarUrl
             }
             deploymentStatus {
               environment
@@ -856,6 +909,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             createdAt
             actor {
               login
+              avatarUrl
             }
             issueComment {
               url
@@ -866,6 +920,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             createdAt
             actor {
               login
+              avatarUrl
             }
             issueComment {
               url
@@ -876,6 +931,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             createdAt
             actor {
               login
+              avatarUrl
             }
             assignee {
               __typename

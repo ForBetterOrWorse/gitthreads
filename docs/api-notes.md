@@ -137,7 +137,22 @@ GraphQL answers which pull request a commit belongs to. `Commit.associatedPullRe
 
 ### Security advisories (`RepositoryAdvisory`)
 
-A repository security advisory, such as a privately reported vulnerability, has its own subject type. GitHub's inbox filters list it as `is:repository-advisory` (checked 2026-12-24). `subject.url` is `null`, and the reason is that of an ordinary thread, such as `comment` or `state_change`, not `security_alert`. The app opens the repository's advisory list, because the notification doesn't name the advisory's id.
+A repository security advisory, such as a privately reported vulnerability, has its own subject type. GitHub's inbox filters list it as `is:repository-advisory` (checked 2026-12-24). `subject.url` is `null`, and the reason is that of an ordinary thread, such as `comment` or `state_change`, not `security_alert`. The title doesn't hold the advisory's `GHSA-...` id, though GitHub's own inbox shows it (seen in the app and on github.com, 2026-12-27).
+
+The app finds the id with `GET /repos/{owner}/{repo}/security-advisories?sort=updated&direction=desc&per_page=100`, by comparing each `summary` with the notification's title. From [GitHub's docs](https://docs.github.com/en/rest/security-advisories/repository-advisories) (checked 2026-12-27): `ghsa_id`, `summary`, and `html_url` are always present. An unpublished advisory is listed only for the repository's administrators and security managers and for the advisory's collaborators. A classic token needs `repo` or `repository_advisories:read` for one. Not yet checked against live GitHub: that a notification's title equals the `summary`.
+
+### Deployment review requests (`WorkflowRun`)
+
+A deployment that waits for the user's review has subject type `WorkflowRun` and reason `approval_requested`. `subject.url` is `null`. The title reads `<login> requested your review to deploy to an environment`, and names neither the environment nor the run. GitHub's own inbox adds the workflow name and run number, but not the environment (seen in the app and on github.com, 2026-12-28).
+
+Checked on public repositories without a token (2026-12-28):
+
+- **Timing.** Three notifications each came 23 to 26 seconds after the `created_at` of the run's deployment job. GitHub creates a job when the jobs it needs are done, so for a protected environment that is when it starts to wait. The job's `status` is `waiting` until it starts.
+- **While it waits,** `GET .../actions/runs/{id}/pending_deployments` names the environment. `current_user_can_approve` says whether the review is the user's. `reviewers` can be empty, as when an app guards the environment.
+- **After the review,** `pending_deployments` is empty and `GET .../actions/runs/{id}/approvals` names the environment. An environment with a wait timer adds an entry by `github-actions[bot]` for each job, so an entry by a bot is not a review. A run that only had a timer sent no notification.
+- **The `actor` filter of `GET .../actions/runs`** matches `actor`, who started the run first, not `triggering_actor`.
+
+Not yet checked against live GitHub: a `pending_deployments` answer with `current_user_can_approve: true`, and who the title names after a re-run.
 
 ## 4. Release notes over REST
 
@@ -431,6 +446,8 @@ The "Basis" column says where a price comes from:
 | `GET /users/{login}[bot]`                                                     | 1 request                                                                                                                                                                                                                       | Formula  |
 | `GET /repos/{owner}/{repo}/actions/runs?branch=&status=completed&per_page=30` | 1 request per branch that a pull request uses in a CI link lookup, and per open of a CI thread with no stored match                                                                                                             | Formula  |
 | `GET /repos/{owner}/{repo}/actions/runs/{id}/attempts/{n}/jobs?per_page=100`  | 1 request per open of a CI thread with one matching run                                                                                                                                                                         | Formula  |
+| `GET /repos/{owner}/{repo}/security-advisories?per_page=100`                  | 1 request per repository in an advisory lookup                                                                                                                                                                                  | Formula  |
+| `GET /repos/{owner}/{repo}/actions/runs?actor=&created=&per_page=100`         | 1 request per deployment lookup, plus the jobs, `pending_deployments`, and `approvals` of the runs that fit                                                                                                                     | Formula  |
 | Release `GET`                                                                 | 1 request                                                                                                                                                                                                                       | Formula  |
 | `PullRequestConversation`, one page                                           | 1 point                                                                                                                                                                                                                         | Measured |
 | `PullRequestReviewThreads`, one page                                          | 1 point                                                                                                                                                                                                                         | Formula  |
@@ -456,10 +473,10 @@ GitHub prices a query by the number of requests needed to fill its connections, 
 
 | Query                      | Connections                                                                                                                                                             | Requests          | Points |
 | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- | ------ |
-| `PullRequestConversation`  | Timeline page (1), `onBehalfOf` and `comments` on each of 30 items (60), `rules` (1)                                                                                    | 62                | 1      |
+| `PullRequestConversation`  | Timeline page (1), `onBehalfOf` and `comments` on each of 30 items (60), `rules` (1), `labels` (1)                                                                      | 63                | 1      |
 | `PullRequestReviewThreads` | Thread page (1), `comments` on each of 30 threads (30)                                                                                                                  | 31                | 1      |
-| `IssueConversation`        | Timeline page                                                                                                                                                           | 1                 | 1      |
-| `DiscussionConversation`   | Comment page (1), `replies` on each of 30 comments (30)                                                                                                                 | 31                | 1      |
+| `IssueConversation`        | Timeline page (1), `labels` (1)                                                                                                                                         | 2                 | 1      |
+| `DiscussionConversation`   | Comment page (1), `replies` on each of 30 comments (30), `labels` (1)                                                                                                   | 32                | 1      |
 | `ActivityBatch`            | Per issue or pull request: `timelineItems` (1), `comments` on each of 25 items (25), `reviews` (1), `comments` on each of 15 reviews (15), `commits`, `labels`, `rules` | 45, so 450 for 10 | 4 or 5 |
 | `ActivityBatch`            | Per discussion: `comments` (1), `replies` on each of 10 comments (10)                                                                                                   | 11, so 110 for 10 | 1      |
 | `ActivityPages`            | Per thread: one page of 50 top-level items (1), and a comment or reply list on each (50)                                                                                | 51, so 510 for 10 | 5      |

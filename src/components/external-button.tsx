@@ -12,7 +12,7 @@ type ExternalButtonProps = Omit<ComponentProps<typeof Button>, 'leadingVisual' |
 
 /**
  * A button that opens a page in the browser, such as Open on GitHub. Gray unless opening the page is what the view is for, as on the sign-in screen.
- * Every control that opens a page copies its link on right-click.
+ * Every control that opens a page shows the link menu on right-click.
  */
 export function ExternalButton({ link, ...props }: ExternalButtonProps) {
   return <Button {...props} {...pageLinkHandlers(link)} trailingVisual={OPENS_BROWSER_ICON} />;

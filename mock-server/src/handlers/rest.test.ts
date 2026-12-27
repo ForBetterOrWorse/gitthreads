@@ -1,5 +1,5 @@
 import { getResponse } from 'msw';
-import { ERROR_CASE_CI_BRANCH, ERROR_CASES_REPO } from '../data/generate-inbox';
+import { MOCK_CASE_CI_BRANCH, MOCK_CASES_REPO } from '../data/generate-inbox';
 import { createMockState, type MockState, type Scenario } from '../mock-state';
 import { createRestHandlers } from './rest';
 
@@ -71,6 +71,8 @@ describe('authentication', () => {
       ['GET', `/repos/${release.fullName}/releases/${release.conversation.id}`],
       ['GET', `/repos/${release.fullName}/actions/runs`],
       ['GET', `/repos/${release.fullName}/actions/runs/1/attempts/1/jobs`],
+      ['GET', `/repos/${release.fullName}/actions/runs/1/pending_deployments`],
+      ['GET', `/repos/${release.fullName}/actions/runs/1/approvals`],
     ];
 
     for (const [method, path] of paths) {
@@ -452,7 +454,7 @@ describe('GET /repos/:owner/:repo/actions/runs', () => {
   });
 });
 
-describe('error-case threads', () => {
+describe('mock-case threads', () => {
   it('should answer 404 for the release of "Conversation: release not found"', async () => {
     const { state, call } = setup();
     const thread = state.accounts.mainuser.inbox.threads.find(({ notification }) => notification.subject.title === 'Conversation: release not found');
@@ -464,9 +466,9 @@ describe('error-case threads', () => {
 
   it('should answer 404 for the runs of the CI run case branch, and list runs for any other branch of that repository', async () => {
     const { call } = setup();
-    const runs = (branch: string) => call(`/repos/${ERROR_CASES_REPO}/actions/runs?branch=${encodeURIComponent(branch)}&status=completed&per_page=100`);
+    const runs = (branch: string) => call(`/repos/${MOCK_CASES_REPO}/actions/runs?branch=${encodeURIComponent(branch)}&status=completed&per_page=100`);
 
-    const failing = await runs(ERROR_CASE_CI_BRANCH);
+    const failing = await runs(MOCK_CASE_CI_BRANCH);
     const other = await runs('main');
 
     expect(failing.status).toBe(404);

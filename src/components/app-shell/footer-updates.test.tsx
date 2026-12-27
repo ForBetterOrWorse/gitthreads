@@ -28,6 +28,8 @@ function thread(id: string, title: string): Thread {
     ownerType: 'organization',
     attention: [],
     isAuthor: false,
+    advisoryId: null,
+    deploymentRun: null,
     isFromViewerPr: false,
     ciOutcome: null,
     rowKey: id,

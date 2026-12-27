@@ -19,6 +19,7 @@ import {
   type MockTimelineItem,
 } from '../data/generate-inbox';
 import { authorAssociationOf, repoOfUrl, viewerPermissionOf } from '../data/repo-roles';
+import { mockAvatarUrl } from '../data/avatar';
 
 type ConversationItem = MockTimelineItem;
 
@@ -146,7 +147,7 @@ function eventNode(event: MockStateEvent) {
     __typename: eventTypenames[event.event],
     id: event.id,
     createdAt: event.createdAt,
-    actor: event.actor === null ? null : { login: event.actor },
+    actor: event.actor === null ? null : actorNode(event.actor),
     ...(event.event === 'closed'
       ? {
           stateReason: event.stateReason,
@@ -161,6 +162,10 @@ function eventNode(event: MockStateEvent) {
         }
       : {}),
   };
+}
+
+function actorNode(login: string) {
+  return { login, avatarUrl: mockAvatarUrl(login) };
 }
 
 function closerNode(closer: MockCloser) {
@@ -178,11 +183,11 @@ function conversationReviewerNode(reviewer: MockReviewRequest['reviewer']) {
 }
 
 function reviewRequestedNode(item: MockReviewRequest) {
-  return { __typename: 'ReviewRequestedEvent', id: item.id, createdAt: item.createdAt, actor: { login: item.actor }, requestedReviewer: conversationReviewerNode(item.reviewer) };
+  return { __typename: 'ReviewRequestedEvent', id: item.id, createdAt: item.createdAt, actor: actorNode(item.actor), requestedReviewer: conversationReviewerNode(item.reviewer) };
 }
 
 function assignedNode(item: MockAssignment) {
-  return { __typename: 'AssignedEvent', id: item.id, createdAt: item.createdAt, actor: { login: item.actor }, assignee: { __typename: 'User', login: item.assignee } };
+  return { __typename: 'AssignedEvent', id: item.id, createdAt: item.createdAt, actor: actorNode(item.actor), assignee: { __typename: 'User', login: item.assignee } };
 }
 
 /** A mock conversation's node id. Mock conversations have none of their own, and their URL is unique. */
@@ -224,7 +229,7 @@ interface OwnConversation {
 const AUTO_MERGE_TYPENAMES = { 'auto-merge-enabled': 'AutoMergeEnabledEvent', 'auto-squash-enabled': 'AutoSquashEnabledEvent', 'auto-rebase-enabled': 'AutoRebaseEnabledEvent' } as const;
 
 function conversationOnlyNode(item: MockConversationOnlyItem, own: OwnConversation) {
-  const actor = 'actor' in item ? { login: item.actor } : null;
+  const actor = 'actor' in item ? actorNode(item.actor) : null;
   switch (item.type) {
     case 'commit':
       return {
@@ -546,6 +551,7 @@ export function issueShape(issue: MockIssueConversation, after: string | null | 
     bodyHTML: issue.bodyHtml,
     createdAt: issue.createdAt,
     ...authored(issue.author, repoOfUrl(issue.htmlUrl)),
+    labels: labelsShape(issue),
     timelineItems: paginate(filterTimeline(issue.timeline, issueEvents, false, includeProjectEvents), after, (item) => timelineNode(item, { id: nodeId(issue), typename: 'Issue', repo: repoOfUrl(issue.htmlUrl) })),
     ...(includeProjectEventCount ? { projectEvents: { totalCount: projectEventCount(issue.timeline, false) } } : {}),
   };
@@ -585,6 +591,7 @@ export function pullRequestShape(pullRequest: MockPullRequestConversation, after
     bodyHTML: pullRequest.bodyHtml,
     createdAt: pullRequest.createdAt,
     ...authored(pullRequest.author, repoOfUrl(pullRequest.htmlUrl)),
+    labels: labelsShape(pullRequest),
     headRefName: pullRequest.headRefName,
     headRefOid: pullRequest.headRefOid,
     headRef: headRefShape(pullRequest),
@@ -681,6 +688,7 @@ export function discussionShape(discussion: MockDiscussionConversation, after: s
     createdAt: discussion.createdAt,
     closed: discussion.closed,
     ...authored(discussion.author, repoOfUrl(discussion.htmlUrl)),
+    labels: { nodes: (discussion.labels ?? []).map(labelNode) },
     comments: paginate(discussion.comments, after, (comment) => discussionCommentNode(comment, repoOfUrl(discussion.htmlUrl)), PARENT_PAGE_SIZE),
   };
 }
@@ -849,7 +857,25 @@ function baseRepositoryShape(pullRequest: MockPullRequestConversation, login: st
   return { viewerPermission: viewerPermissionOf(repoOfUrl(pullRequest.htmlUrl), login) };
 }
 
-/** `labels` of an issue or pull request: the names its timeline's label events leave on it. */
+const LABEL_COLORS: Record<string, string> = {
+  bug: 'd73a4a',
+  enhancement: 'a2eeef',
+  'good first issue': '7057ff',
+  'needs triage': 'fbca04',
+  documentation: '0075ca',
+  dependencies: '0366d6',
+  regression: 'b60205',
+  'priority: high': '5319e7',
+  'needs design': 'ffffff',
+  'customer report': '0e8a16',
+};
+
+/** A label's name and color. The `area:` labels share one color, as a repository often does for a group. */
+function labelNode(name: string) {
+  return { name, color: LABEL_COLORS[name] ?? (name.startsWith('area: ') ? 'c5def5' : 'ededed') };
+}
+
+/** `labels` of an issue or pull request: those its timeline's label events leave on it. */
 function labelsShape({ timeline }: MockIssueConversation | MockPullRequestConversation) {
   const names = new Set<string>();
   for (const item of timeline) {
@@ -859,7 +885,7 @@ function labelsShape({ timeline }: MockIssueConversation | MockPullRequestConver
       names.delete(item.label);
     }
   }
-  return { nodes: [...names].map((name) => ({ name })) };
+  return { nodes: [...names].map(labelNode) };
 }
 
 /** `issueOrPullRequest` for an `ActivityBatch` alias. `viewerDidAuthor` compares the author with the signed-in login. */

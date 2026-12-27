@@ -636,7 +636,7 @@ describe('ConversationPane', () => {
     const items = Array.from({ length: 50 }, (_, index) => comment(`c${index}`, new Date(Date.UTC(2026, 5, 1, 0, index)).toISOString(), `Comment ${index}`));
     installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => makeConversation({ items }), mark_read: markRead });
     // Read up to comment 29, so comments 30 to 49 are new: more than the last 15 that always show.
-    open([makeThread({ unread: true, newSince: items[29].createdAt })]);
+    open([makeThread({ unread: true, newSince: { time: items[29].createdAt, headOid: null } })]);
     render(<ConversationPane />);
 
     expect(await screen.findByText('15 hidden items')).toBeInTheDocument();
@@ -921,11 +921,11 @@ describe('ConversationPane', () => {
   it('should keep the new activity divider after the thread is marked read', async () => {
     const conversation = makeConversation({ items: [comment('c0', '2026-05-30T12:00:00Z', 'Seen'), comment('c1', '2026-06-02T12:00:00Z', 'Fresh')] });
     const markRead = vi.fn(() => {
-      useInboxStore.setState({ threads: [makeThread({ unread: false, newSince: '2026-06-03T00:00:00Z' })] });
+      useInboxStore.setState({ threads: [makeThread({ unread: false, newSince: { time: '2026-06-03T00:00:00Z', headOid: null } })] });
       return { threads: [], removedRowKeys: [] };
     });
     installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => conversation, mark_read: markRead });
-    open([makeThread({ unread: true, newSince: '2026-06-01T12:00:00Z' })]);
+    open([makeThread({ unread: true, newSince: { time: '2026-06-01T12:00:00Z', headOid: null } })]);
     render(<ConversationPane />);
 
     expect(await screen.findByText('Fresh')).toBeInTheDocument();
@@ -942,7 +942,7 @@ describe('ConversationPane', () => {
     });
     const openOnGithub = vi.fn();
     installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => conversation, mark_read: markRead, open_on_github: openOnGithub });
-    open([makeThread({ unread: true, newSince: '2026-06-01T12:00:00Z' })]);
+    open([makeThread({ unread: true, newSince: { time: '2026-06-01T12:00:00Z', headOid: null } })]);
     render(<ConversationPane />);
 
     expect(await screen.findByText('Fresh')).toBeInTheDocument();
@@ -954,7 +954,7 @@ describe('ConversationPane', () => {
 
   describe('with new updates held', () => {
     const conversation = makeConversation({ items: [comment('c0', '2026-05-30T12:00:00Z', 'Seen'), comment('c1', '2026-06-02T12:00:00Z', 'Fresh')] });
-    const loaded = makeThread({ unread: true, updatedAt: '2026-06-02T12:00:00Z', activityAt: '2026-06-02T12:00:00Z', newSince: '2026-06-01T12:00:00Z' });
+    const loaded = makeThread({ unread: true, updatedAt: '2026-06-02T12:00:00Z', activityAt: '2026-06-02T12:00:00Z', newSince: { time: '2026-06-01T12:00:00Z', headOid: null } });
 
     it('should show only the new updates banner over a failed refresh, and the error once the fetch after Load fails too', async () => {
       const user = userEvent.setup();
@@ -1080,7 +1080,7 @@ describe('ConversationPane', () => {
   it('should show no new activity divider in a thread that was already read', async () => {
     const conversation = makeConversation({ items: [comment('c0', '2026-05-30T12:00:00Z', 'Seen'), comment('c1', '2026-06-02T12:00:00Z', 'Fresh')] });
     installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => conversation });
-    open([makeThread({ unread: false, newSince: '2026-06-01T12:00:00Z' })]);
+    open([makeThread({ unread: false, newSince: { time: '2026-06-01T12:00:00Z', headOid: null } })]);
     render(<ConversationPane />);
 
     expect(await screen.findByText('Fresh')).toBeInTheDocument();
@@ -1335,7 +1335,7 @@ describe('ConversationPane', () => {
         fetch_pr_checks: () => checkAt(startedAt),
         mark_read: () => ({ threads: [], removedRowKeys: [] }),
       });
-      open([makeThread({ unread: newSince !== null, newSince })]);
+      open([makeThread({ unread: newSince !== null, newSince: newSince === null ? null : { time: newSince, headOid: null } })]);
       render(<ConversationPane />);
       await screen.findByText('Hello');
       await screen.findByRole('button', { name: 'PR checks details' });
@@ -1350,7 +1350,7 @@ describe('ConversationPane', () => {
         fetch_pr_checks: () => checkAt(LATER),
         mark_read: () => ({ threads: [], removedRowKeys: [] }),
       });
-      open([makeThread({ unread: true, newSince: ANCHOR })]);
+      open([makeThread({ unread: true, newSince: { time: ANCHOR, headOid: null } })]);
       render(<ConversationPane />);
 
       const divider = await screen.findByRole('separator', { name: 'PR checks changed since you last read' });

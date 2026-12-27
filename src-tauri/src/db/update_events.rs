@@ -13,6 +13,8 @@ pub struct NewUpdateEvent {
     pub event_id: String,
     pub kind: UpdateKind,
     pub created_at: String,
+    /// The head commit id before a push. `None` for every other kind.
+    pub before_oid: Option<String>,
 }
 
 /// Stores the events that are not stored yet and returns how many it stored. A recheck that finds a
@@ -23,8 +25,8 @@ pub fn insert_new(
     events: &[NewUpdateEvent],
 ) -> rusqlite::Result<usize> {
     let mut stmt = conn.prepare_cached(
-        "INSERT INTO update_event (thread_id, event_id, kind, created_at)
-         VALUES (?1, ?2, ?3, ?4)
+        "INSERT INTO update_event (thread_id, event_id, kind, created_at, before_oid)
+         VALUES (?1, ?2, ?3, ?4, ?5)
          ON CONFLICT DO NOTHING",
     )?;
     let mut inserted = 0;
@@ -34,6 +36,7 @@ pub fn insert_new(
             event.event_id,
             event.kind.as_str(),
             event.created_at,
+            event.before_oid,
         ])?;
     }
     Ok(inserted)
