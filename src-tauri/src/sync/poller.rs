@@ -19,6 +19,7 @@ use super::activity_check::{
     CHECK_VERSION, CheckError, CheckFailures, held_check_count, held_count, next_batch,
     queued_count, run_checks,
 };
+use super::advisory_links::run_advisory_links;
 use super::apply::{PageOutcome, SyncContext, apply_done_page, apply_page, finish_reconcile};
 use super::branch_check::{self, run_branch_check};
 use super::check_status::{self, run_check_status};
@@ -522,6 +523,8 @@ struct Syncer {
     check_failures: CheckFailures,
     /// Failed pull request lookups of CI threads.
     link_failures: CheckFailures,
+    /// Failed advisory lookups of security advisory threads.
+    advisory_failures: CheckFailures,
     /// The step that ran last, named in the log when it fails.
     stage: &'static str,
     streak: FailureStreak,
@@ -571,6 +574,7 @@ impl Syncer {
             other_failures: 0,
             check_failures: CheckFailures::default(),
             link_failures: CheckFailures::default(),
+            advisory_failures: CheckFailures::default(),
             stage: Work::Launch.stage(),
             streak: FailureStreak::default(),
             backlog: CheckBacklog::default(),
@@ -836,11 +840,14 @@ impl Syncer {
         self.stage = "check_statuses";
         let statuses = self.check_statuses(token).await;
         self.tolerate_other(statuses)?;
-        // Last, so a merge that either of the two just learned of gets its branch answer in the
+        // After both, so a merge that either of the two just learned of gets its branch answer in the
         // same sync.
         self.stage = "branch_checks";
         let branches = self.check_branches(token).await;
-        self.tolerate_other(branches)
+        self.tolerate_other(branches)?;
+        self.stage = "advisory_links";
+        let advisories = self.link_advisories(token).await;
+        self.tolerate_other(advisories)
     }
 
     /// A later stage that fails for another reason leaves its work queued for the next tick. The
@@ -942,6 +949,30 @@ impl Syncer {
             Some(CheckError::Request(error)) => Err(error.into()),
             Some(CheckError::Store(_)) => Err(Failure::Other),
             Some(CheckError::Stopped) => Err(Failure::Stopped),
+        }
+    }
+
+    /// Finds the advisory of each new security advisory thread. It takes no baseline, because alerts
+    /// don't read what it stores.
+    async fn link_advisories(&mut self, token: &SecretString) -> Result<(), Failure> {
+        let mut changed = false;
+        let result = run_advisory_links(
+            &self.shared.github,
+            token,
+            &self.shared.db,
+            &self.stopped,
+            &mut self.advisory_failures,
+            &mut changed,
+        )
+        .await;
+        if changed {
+            self.changes.mark_changed();
+        }
+        match result {
+            Ok(()) => Ok(()),
+            Err(CheckError::Request(error)) => Err(error.into()),
+            Err(CheckError::Store(_)) => Err(Failure::Other),
+            Err(CheckError::Stopped) => Err(Failure::Stopped),
         }
     }
 

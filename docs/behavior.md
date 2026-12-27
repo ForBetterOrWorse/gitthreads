@@ -64,7 +64,7 @@ Need attention, Bookmarked, Reminders, and Done also list threads that live else
 
 A badge counts unread list items, where a list item is an attention item in Need attention and a row everywhere else, so a pull request counts once. A thread is unread, in every list, while the thread or one of its attention items is. Inbox counts each unread thread once, and its count is the dock badge's number. Reminders is the exception: its badge counts due reminders, whether or not their threads are unread. Done has no badge, because a Done thread asks nothing of the user.
 
-Search filters the open list by title and by pull request or issue number. A number matches only when it is complete, because a short prefix would match hundreds of threads in a busy repository. Repository names don't match, because a short word such as "ui" would bring up every thread of a repository with it in its name. Search does not cover conversation text (`docs/adr/2026-11-30-conversation-content-search.md`).
+Search filters the open list by title, by pull request or issue number, and by any part of a security advisory's ID. List rows don't show that ID, because it is long enough to cut most of the title in a narrow list. The header and the command palette do. A number matches only when it is complete, because a short prefix would match hundreds of threads in a busy repository. Repository names don't match, because a short word such as "ui" would bring up every thread of a repository with it in its name. Search does not cover conversation text (`docs/adr/2026-11-30-conversation-content-search.md`).
 
 ### Filters
 
@@ -204,7 +204,7 @@ An uploaded video opens on GitHub in the browser, from a link. The address GitHu
 
 Known gaps:
 
-- A security advisory shows no details, only a way to open GitHub. Its notification doesn't say which advisory it is about, so the app would have to list the repository's advisories and match one by title (`docs/api-notes.md`, "Security advisories").
+- A security advisory shows its `GHSA-...` ID in the header but no other details, only a way to open its page on GitHub. The app finds the ID by title, because the notification doesn't name it. When no advisory the user can see has that title, or several do, no ID shows and Open on GitHub opens the repository's list of advisories (`docs/adr/2026-12-27-advisory-id-by-title.md`).
 - A row the user's token cannot read, such as a cross-reference from a private repository, is hidden, as on GitHub. The saved conversation keeps it hidden until the thread next updates, even after the user gains access (`docs/adr/2026-12-07-hide-unreadable-rows.md`).
 - When the user loses access to an issue or discussion, its saved conversation shows no error until the thread updates, because opening a current copy sends no request. A pull request shows it on open, through its checks request.
 
@@ -302,7 +302,7 @@ A reminder is upcoming until its time comes. It is then due until the user opens
 
 The palette, opened with `Cmd+K`, or `Ctrl+K` on Windows and Linux, finds and opens any thread the app holds. Its main use is a thread that no list shows, such as a pull request an Auto-done rule marked Done, so the user can read it again or set a reminder on it. It is for finding threads, not for getting around the app, which the sidebar does, so it lists no pages and runs no commands. How its field works is modeled on [GitHub's own palette](https://docs.github.com/en/get-started/accessibility/github-command-palette) (checked 2026-12-26).
 
-- **It searches every stored thread, in every state.** List search answers "which threads in this list", and leaves out Done threads outside Bookmarked, Reminders, and Done. Both match text by the same rule: each word is part of the title or is the complete number. Threads that are not Done come first. A Done result is labeled, so one without the label is known to be in Inbox.
+- **It searches every stored thread, in every state.** List search answers "which threads in this list", and leaves out Done threads outside Bookmarked, Reminders, and Done. Both match text by the same rule: each word is part of the title or of a security advisory's ID, or is the complete number. Threads that are not Done come first. A Done result is labeled, so one without the label is known to be in Inbox.
 - **A pasted GitHub link or `owner/repo#123` names one item.** A link to a comment counts as its item.
 - **The last row always leads to GitHub,** to its issue search or to the item the user named, so a thread the app doesn't hold is one key away. The app sends no request itself and doesn't check that the page exists.
 - **Enter acts on what the user typed.** Pressed before the results arrive, it waits for them, because pasting a link and pressing Enter at once is common.

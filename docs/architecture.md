@@ -19,7 +19,7 @@ Rust core, `src-tauri/src/`:
 | `github/`              | `GitHubClient`, REST and GraphQL calls, rate limits, the head branch rule, GraphQL query text                                 |
 | `auth/`                | Token validation and scope check, credential stores, session and launch, OAuth refresh, device sign-in                        |
 | `db/`                  | SQLite connection, schema and migrations, one file of queries per table, and `rows.rs`, which makes inbox rows out of threads |
-| `sync/`                | The poll loop, merging listing pages, activity, branch, and check status checks, CI links, Auto-done                          |
+| `sync/`                | The poll loop, merging listing pages, activity, branch, and check status checks, CI links, advisory lookups, Auto-done        |
 | `classify/`            | Attention categories for events and notifications                                                                             |
 | `conversation/`        | Conversation fetch and cache, GraphQL to DTO, CI run matching, PR checks, HTML sanitizing, branch delete                      |
 | `backup/`              | Backup file format, export, validation and merge                                                                              |

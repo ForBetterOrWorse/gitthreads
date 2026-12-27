@@ -127,6 +127,7 @@ words! { RateLimitResource {
 } }
 words! { CheckKind {
     Activity => "activity",
+    Advisory => "advisory",
     Branch => "branch",
     CheckStatus => "check_status",
     CiRun => "ci_run",

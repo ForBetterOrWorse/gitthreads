@@ -677,6 +677,64 @@ pub fn ci_link_queue(conn: &Connection) -> rusqlite::Result<CiLinkQueue> {
     Ok(queue)
 }
 
+/// A security advisory thread that waits for its advisory lookup.
+pub struct AdvisoryThread {
+    pub id: String,
+    pub repo_owner: String,
+    pub repo_name: String,
+    pub title: String,
+    pub updated_at: String,
+}
+
+/// The advisory a thread is about.
+pub struct AdvisoryLink {
+    /// `GHSA-...`.
+    pub id: String,
+    pub html_url: String,
+}
+
+/// The live security advisory threads with no advisory that were not looked up at their current
+/// `updated_at`, with those of one repository side by side.
+pub fn advisory_queue(conn: &Connection) -> rusqlite::Result<Vec<AdvisoryThread>> {
+    conn.prepare(
+        "SELECT id, repo_owner, repo_name, subject_title, updated_at
+         FROM thread
+         WHERE is_done = 0 AND subject_type = ?1 AND advisory_id IS NULL
+           AND advisory_checked_for IS NOT updated_at
+         ORDER BY repo_owner, repo_name, id",
+    )?
+    .query_map(params![SubjectType::RepositoryAdvisory.as_str()], |row| {
+        Ok(AdvisoryThread {
+            id: row.get(0)?,
+            repo_owner: row.get(1)?,
+            repo_name: row.get(2)?,
+            title: row.get(3)?,
+            updated_at: row.get(4)?,
+        })
+    })?
+    .collect()
+}
+
+/// Stores that `thread` was looked up, and what was found. The caller checks the link first.
+pub fn store_advisory(
+    conn: &Connection,
+    thread: &AdvisoryThread,
+    found: Option<&AdvisoryLink>,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE thread SET advisory_checked_for = ?2, advisory_id = ?3,
+            subject_html_url = COALESCE(?4, subject_html_url)
+         WHERE id = ?1",
+        params![
+            thread.id,
+            thread.updated_at,
+            found.map(|found| &found.id),
+            found.map(|found| &found.html_url),
+        ],
+    )?;
+    Ok(())
+}
+
 /// The numbers of the pull requests that stored CI threads name for a run of commit `head_sha` on
 /// `branch`, Done threads included.
 pub fn ci_pull_request_numbers(
@@ -1043,7 +1101,7 @@ fn list_threads(
                 {ROW_KEY_SQL}, {THREAD_CHECKED_SQL} AS checked, t.subject_type = 'CheckSuite',
                 {QUIET_RUN_SQL} AS quiet_run, {settled}, COALESCE(t.unread_since, t.last_read_at),
                 t.reminder_at IS NOT NULL AS has_reminder, t.reminder_at, t.reminder_is_due,
-                t.reminder_seen_at
+                t.reminder_seen_at, t.advisory_id
          FROM json_each(?1) j
          CROSS JOIN thread t ON t.id = j.value
          LEFT JOIN action_queue q ON q.thread_id = t.id",
@@ -1089,6 +1147,7 @@ fn list_threads(
                 subject_type: parse_subject_type(row, 5)?,
                 title: row.get(6)?,
                 number: row.get(7)?,
+                advisory_id: row.get("advisory_id")?,
                 reason: row.get(8)?,
                 owner_type,
                 is_author: row.get(10)?,
@@ -1167,7 +1226,7 @@ pub struct LinkFields {
     pub subject_type: SubjectType,
     pub subject_url: Option<String>,
     pub subject_number: Option<i64>,
-    /// The release page stored by the release fetch.
+    /// The page of a release or a security advisory, stored when the app read it from GitHub.
     pub subject_html_url: Option<String>,
     /// The URL fragment of the earliest new comment, and the attention anchor it was found for.
     pub first_new_fragment: Option<String>,

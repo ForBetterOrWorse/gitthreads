@@ -895,6 +895,9 @@ pub struct Thread {
     pub title: String,
     #[ts(type = "number | null")]
     pub number: Option<i64>,
+    /// The `GHSA-...` id of a security advisory. `None` until the sync finds it, and for everything
+    /// else.
+    pub advisory_id: Option<String>,
     pub reason: String,
     pub owner_type: OwnerType,
     /// Uncleared attention items, in category order.

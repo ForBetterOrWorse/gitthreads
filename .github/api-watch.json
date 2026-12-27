@@ -236,6 +236,23 @@
       },
       {
         "verb": "get",
+        "path": "/repos/{owner}/{repo}/security-advisories",
+        "category": "security-advisories",
+        "parameters": [
+          "owner",
+          "repo",
+          "sort",
+          "direction",
+          "per_page"
+        ],
+        "fields": [
+          "ghsa_id",
+          "summary",
+          "html_url"
+        ]
+      },
+      {
+        "verb": "get",
         "path": "/repos/{owner}/{repo}/actions/runs",
         "category": "actions",
         "parameters": [
@@ -604,6 +621,70 @@
             "string"
           ],
           "created_at": [
+            "string"
+          ]
+        }
+      },
+      "get /repos/{owner}/{repo}/security-advisories": {
+        "exists": true,
+        "parameters": {
+          "owner": {
+            "in": "path",
+            "required": true,
+            "type": [
+              "string"
+            ]
+          },
+          "repo": {
+            "in": "path",
+            "required": true,
+            "type": [
+              "string"
+            ]
+          },
+          "sort": {
+            "in": "query",
+            "required": false,
+            "type": [
+              "string"
+            ]
+          },
+          "direction": {
+            "in": "query",
+            "required": false,
+            "type": [
+              "string"
+            ]
+          },
+          "per_page": {
+            "in": "query",
+            "required": false,
+            "type": [
+              "integer"
+            ]
+          }
+        },
+        "statusCodes": [
+          "200",
+          "400",
+          "404"
+        ],
+        "progAccess": {
+          "userToServerRest": true,
+          "serverToServer": true,
+          "fineGrainedPat": true,
+          "permissions": [
+            "\"Repository security advisories\" repository permissions: read"
+          ]
+        },
+        "fields": {
+          "ghsa_id": [
+            "string"
+          ],
+          "summary": [
+            "string"
+          ],
+          "html_url": [
             "string"
           ]
         }

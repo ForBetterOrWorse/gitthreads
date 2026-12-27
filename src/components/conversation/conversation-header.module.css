@@ -45,6 +45,11 @@
   display: inline-block;
 }
 
+/* Moves to the next line whole when it doesn't fit beside the repository name. */
+.advisoryId {
+  display: inline-block;
+}
+
 /* The labels and buttons. At the end, so the buttons sit beside the last line of a wrapped name. */
 .end {
   flex: 1 1 auto;

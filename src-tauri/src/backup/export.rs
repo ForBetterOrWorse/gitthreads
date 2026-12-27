@@ -193,6 +193,8 @@ mod tests {
     /// The `thread` columns a backup leaves out, because the app rebuilds them.
     const REBUILT: &[&str] = &[
         "activity_at",
+        "advisory_checked_for",
+        "advisory_id",
         "author_association",
         "author_avatar_url",
         "author_login",

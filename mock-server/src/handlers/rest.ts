@@ -86,6 +86,13 @@ function matchesEtag(header: string | null, etag: string): boolean {
   return header !== null && header.split(',').some((candidate) => candidate.trim() === etag);
 }
 
+/** A made-up ID in GitHub's format, always the same for one notification. */
+function mockAdvisoryId(notificationId: string): string {
+  const letters = '23456789cfghjmpqrvwx';
+  const characters = [...createHash('sha256').update(notificationId).digest()].slice(0, 12).map((byte) => letters[byte % letters.length]);
+  return `GHSA-${characters.join('').replace(/(.{4})(?=.)/g, '$1-')}`;
+}
+
 function teamObject(entry: string, index: number) {
   const [org, slug] = entry.split('/');
   return {
@@ -337,6 +344,25 @@ export function createRestHandlers(state: MockState): RequestHandler[] {
           }
         }
         return notFound();
+      })
+    ),
+
+    http.get(
+      '/repos/:owner/:repo/security-advisories',
+      guarded(({ params }, { account }) => {
+        const { inbox, lastModified } = state.accounts[account];
+        const fullName = `${String(params.owner)}/${String(params.repo)}`;
+        if (!inbox.repos.some((repo) => repo.full_name === fullName)) {
+          return notFound();
+        }
+        const advisories = inbox.threads
+          .map((thread) => thread.notification)
+          .filter(({ repository, subject }) => repository.full_name === fullName && subject.type === 'RepositoryAdvisory')
+          .map(({ id, repository, subject, updated_at }) => {
+            const ghsaId = mockAdvisoryId(id);
+            return { ghsa_id: ghsaId, summary: subject.title, html_url: `${repository.html_url}/security/advisories/${ghsaId}`, state: 'triage', updated_at };
+          });
+        return HttpResponse.json(advisories, { headers: rateLimitHeaders(lastModified) });
       })
     ),
 

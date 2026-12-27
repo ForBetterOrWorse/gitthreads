@@ -30,6 +30,7 @@
     subjectType: 'PullRequest',
     title,
     number,
+    advisoryId: null,
     reason: 'subscribed',
     ownerType: 'organization',
     attention: [],
@@ -69,6 +70,14 @@
     thread('done-bookmark', 'Draft the migration guide', 109, { ...issue, isDone: true, canUnsubscribe: false, bookmarked: true, activityAt: at(-4 * DAY) }),
     thread('no-sub', 'Weekly dependency report', 110, { canUnsubscribe: false, activityAt: at(-9 * DAY) }),
     thread('release', 'v3.2.0', null, { subjectType: 'Release', subjectState: null, authorLogin: null, activityAt: at(-DAY) }),
+    thread('advisory', 'Path traversal in the static file handler', null, {
+      subjectType: 'RepositoryAdvisory',
+      subjectState: null,
+      authorLogin: null,
+      advisoryId: 'GHSA-xc3f-9p2m-q7wr',
+      activityAt: at(-DAY),
+      attention: [{ category: 'security-alert', events: [{ id: 'advisory-1', createdAt: at(-DAY) }], latestEventAt: at(-DAY), unread: false, teams: [] }],
+    }),
     thread('long-name', 'Keep the header in view while scrolling', 111, {
       repoFullName: 'international-documentation-group/frontend-component-library-with-examples',
       orgLogin: 'international-documentation-group',

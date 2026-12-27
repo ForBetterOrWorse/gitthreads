@@ -15,5 +15,8 @@
   { "title": "Coverage is 100% now", "number": 1, "query": "100%", "matches": true },
   { "title": "Coverage is 100 now", "number": 1, "query": "100%", "matches": false },
   { "title": "Rename user_id", "number": 1, "query": "user_id", "matches": true },
-  { "title": "Rename userXid", "number": 1, "query": "user_id", "matches": false }
+  { "title": "Rename userXid", "number": 1, "query": "user_id", "matches": false },
+  { "title": "Path traversal", "number": null, "advisoryId": "GHSA-xc3f-9p2m-q7wr", "query": "ghsa-XC3F-9p2m-q7wr", "matches": true },
+  { "title": "Path traversal", "number": null, "advisoryId": "GHSA-xc3f-9p2m-q7wr", "query": "path xc3f", "matches": true },
+  { "title": "Path traversal", "number": null, "advisoryId": "GHSA-xc3f-9p2m-q7wr", "query": "GHSA-2222", "matches": false }
 ]

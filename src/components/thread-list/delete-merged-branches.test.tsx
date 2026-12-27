@@ -31,6 +31,7 @@ function pr(id: string, overrides: Partial<Thread> = {}): Thread {
     ownerType: 'organization',
     attention: [],
     isAuthor: true,
+    advisoryId: null,
     isFromViewerPr: false,
     ciOutcome: null,
     rowKey: id,

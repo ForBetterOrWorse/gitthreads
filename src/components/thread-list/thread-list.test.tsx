@@ -28,6 +28,7 @@ function thread(overrides: Partial<Thread>): Thread {
     ownerType: 'organization',
     attention: [],
     isAuthor: false,
+    advisoryId: null,
     isFromViewerPr: false,
     ciOutcome: null,
     rowKey: overrides.id ?? 't',

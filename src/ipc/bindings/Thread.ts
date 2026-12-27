@@ -38,7 +38,12 @@ failedWorkflows: Array<string>, repoFullName: string, orgLogin: string,
 /**
  * Empty when no sync has seen the thread since the avatar column was added.
  */
-orgAvatarUrl: string, repoName: string, isPrivate: boolean, subjectType: SubjectType, title: string, number: number | null, reason: string, ownerType: OwnerType, 
+orgAvatarUrl: string, repoName: string, isPrivate: boolean, subjectType: SubjectType, title: string, number: number | null, 
+/**
+ * The `GHSA-...` id of a security advisory. `None` until the sync finds it, and for everything
+ * else.
+ */
+advisoryId: string | null, reason: string, ownerType: OwnerType, 
 /**
  * Uncleared attention items, in category order.
  */

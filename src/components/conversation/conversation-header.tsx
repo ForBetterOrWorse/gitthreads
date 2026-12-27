@@ -80,6 +80,12 @@ export function ConversationHeader({ thread, attention = null, conversation, una
           <span className={styles.repo}>
             {`${owner}/`}
             <span className={styles.repoName}>{repoName}</span>
+            {thread.advisoryId === null ? null : (
+              <>
+                <span aria-hidden="true"> · </span>
+                <span className={styles.advisoryId}>{thread.advisoryId}</span>
+              </>
+            )}
           </span>
         </Stack>
         <Stack direction="horizontal" wrap="wrap" align="end" gap="condensed" className={labels.length > 0 ? `${styles.end} ${styles.withLabels}` : styles.end}>

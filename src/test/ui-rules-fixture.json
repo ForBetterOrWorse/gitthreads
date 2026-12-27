@@ -22,6 +22,7 @@
   "threads": [
     {
       "activityAt": "2026-11-16T06:00:00Z",
+      "advisoryId": null,
       "attention": [],
       "authorAssociation": null,
       "authorAvatarUrl": null,
@@ -63,6 +64,7 @@
     },
     {
       "activityAt": "2026-11-16T06:00:00Z",
+      "advisoryId": null,
       "attention": [
         {
           "category": "approval-requested",
@@ -117,6 +119,7 @@
     },
     {
       "activityAt": "2026-11-16T06:00:00Z",
+      "advisoryId": null,
       "attention": [],
       "authorAssociation": null,
       "authorAvatarUrl": null,
@@ -158,6 +161,7 @@
     },
     {
       "activityAt": "2026-11-16T06:00:00Z",
+      "advisoryId": null,
       "attention": [],
       "authorAssociation": null,
       "authorAvatarUrl": null,
@@ -204,6 +208,7 @@
     },
     {
       "activityAt": "2026-11-16T06:00:00Z",
+      "advisoryId": null,
       "attention": [
         {
           "category": "mention",
@@ -258,6 +263,7 @@
     },
     {
       "activityAt": "2026-11-16T06:00:00Z",
+      "advisoryId": null,
       "attention": [
         {
           "category": "mention",
@@ -324,6 +330,7 @@
     },
     {
       "activityAt": "2026-11-16T06:00:00Z",
+      "advisoryId": null,
       "attention": [],
       "authorAssociation": null,
       "authorAvatarUrl": null,
@@ -365,6 +372,7 @@
     },
     {
       "activityAt": "2026-11-16T06:00:00Z",
+      "advisoryId": null,
       "attention": [],
       "authorAssociation": null,
       "authorAvatarUrl": null,
@@ -406,6 +414,7 @@
     },
     {
       "activityAt": "2026-11-16T06:00:00Z",
+      "advisoryId": null,
       "attention": [],
       "authorAssociation": null,
       "authorAvatarUrl": null,
@@ -452,6 +461,7 @@
     },
     {
       "activityAt": "2026-11-16T06:00:00Z",
+      "advisoryId": null,
       "attention": [
         {
           "category": "security-alert",
@@ -506,6 +516,7 @@
     },
     {
       "activityAt": "2026-11-16T06:00:00Z",
+      "advisoryId": null,
       "attention": [],
       "authorAssociation": null,
       "authorAvatarUrl": null,
@@ -548,6 +559,7 @@
     },
     {
       "activityAt": "2026-11-16T06:00:00Z",
+      "advisoryId": null,
       "attention": [
         {
           "category": "team-review-requested",
@@ -602,6 +614,7 @@
     },
     {
       "activityAt": "2026-11-16T06:00:00Z",
+      "advisoryId": null,
       "attention": [],
       "authorAssociation": null,
       "authorAvatarUrl": null,
@@ -643,6 +656,7 @@
     },
     {
       "activityAt": "2026-11-16T06:00:00Z",
+      "advisoryId": null,
       "attention": [],
       "authorAssociation": null,
       "authorAvatarUrl": null,
@@ -684,6 +698,7 @@
     },
     {
       "activityAt": "2026-11-16T06:00:00Z",
+      "advisoryId": null,
       "attention": [],
       "authorAssociation": null,
       "authorAvatarUrl": null,
@@ -725,6 +740,7 @@
     },
     {
       "activityAt": "2026-11-16T06:00:00Z",
+      "advisoryId": null,
       "attention": [],
       "authorAssociation": null,
       "authorAvatarUrl": null,
@@ -766,6 +782,7 @@
     },
     {
       "activityAt": "2026-11-16T06:00:00Z",
+      "advisoryId": null,
       "attention": [],
       "authorAssociation": null,
       "authorAvatarUrl": null,
@@ -807,6 +824,7 @@
     },
     {
       "activityAt": "2026-11-16T05:00:00Z",
+      "advisoryId": null,
       "attention": [],
       "authorAssociation": null,
       "authorAvatarUrl": null,
