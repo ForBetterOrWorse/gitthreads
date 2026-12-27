@@ -87,7 +87,7 @@ function turnOnFailure(reason: unknown): Message {
 }
 
 export function PermissionsIntro() {
-  return <SectionIntro paragraphs={['Optional features that need extra GitHub permissions.']} />;
+  return <SectionIntro paragraphs={['What GitThreads can read on GitHub, and what AI agents can read from GitThreads.']} />;
 }
 
 export function PermissionsSettings() {

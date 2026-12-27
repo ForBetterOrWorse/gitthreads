@@ -49,6 +49,8 @@ const APP_COMMANDS: &[&str] = &[
     "set_alert_rules",
     "get_read_project_changes",
     "set_read_project_changes",
+    "get_agent_advisory_access",
+    "set_agent_advisory_access",
     "get_auto_done_rules",
     "save_auto_done_rule",
     "set_auto_done_rule_enabled",

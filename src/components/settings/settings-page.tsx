@@ -12,6 +12,7 @@ import { AboutHeading, AboutSettings } from './about-settings';
 import { AlertIntro, AlertSettings } from './alert-settings';
 import { AutoDoneSettings } from './auto-done-settings';
 import { DataSettings } from './data-settings';
+import { AgentAccessSettings } from './agent-access-settings';
 import { GeneralSettings } from './general-settings';
 import { PermissionsIntro, PermissionsSettings } from './permissions-settings';
 import { ReplaceTokenForm } from './replace-token-form';
@@ -164,7 +165,10 @@ export function SettingsPage({ showTokenForOAuth = false, onBack }: SettingsPage
                   ) : id === 'replace-token' ? (
                     <ReplaceTokenForm />
                   ) : id === 'auto-done' ? null : id === 'permissions' ? (
-                    <PermissionsSettings />
+                    <Stack gap="normal">
+                      <PermissionsSettings />
+                      <AgentAccessSettings />
+                    </Stack>
                   ) : id === 'data' ? (
                     <DataSettings />
                   ) : id === 'about' ? (

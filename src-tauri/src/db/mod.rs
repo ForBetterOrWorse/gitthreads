@@ -1,5 +1,6 @@
 pub mod account;
 pub mod action_queue;
+pub mod agent_access;
 pub mod alert_rules;
 pub mod attention_events;
 pub mod auto_done_filters;

@@ -140,6 +140,8 @@ The agent has read-only access. It can't change anything on your computer or on 
 
 Whatever the agent reads goes to its model provider, so connect only an agent you trust with your notifications.
 
+The agent can't see security advisories, or pull requests in their temporary private forks, because they can describe vulnerabilities that aren't fixed yet. To allow it, open Settings, Permissions and turn on **Let AI agents read security advisories**. This setting covers what the agent reads through the GitThreads server, not files it can open on your computer by itself.
+
 ## Tech stack
 
 - [Tauri](https://tauri.app) 2 with a Rust core

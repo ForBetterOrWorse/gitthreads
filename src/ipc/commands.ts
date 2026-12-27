@@ -95,6 +95,8 @@ export type CommandTable = {
   count_auto_done_matches: { args: { conditions: AutoDoneFilterConditions }; result: number };
   get_read_project_changes: { args: undefined; result: ReadProjectChangesSettings };
   set_read_project_changes: { args: { enabled: boolean }; result: DeviceCode | null };
+  get_agent_advisory_access: { args: undefined; result: boolean };
+  set_agent_advisory_access: { args: { allowed: boolean }; result: void };
   look_up_bot: { args: { login: string }; result: BotLookup };
   export_data: { args: { preferences: BackupPreferences }; result: ExportResult };
   import_data: { args: undefined; result: ImportOutcome };
@@ -501,6 +503,16 @@ export function getReadProjectChanges(): Promise<ReadProjectChangesSettings> {
  */
 export function setReadProjectChanges(enabled: boolean): Promise<DeviceCode | null> {
   return call('set_read_project_changes', { enabled });
+}
+
+/** Whether AI agents may read security advisories through the MCP server. Rejects with the error message string. */
+export function getAgentAdvisoryAccess(): Promise<boolean> {
+  return call('get_agent_advisory_access');
+}
+
+/** Rejects with the error message string. */
+export function setAgentAdvisoryAccess(allowed: boolean): Promise<void> {
+  return call('set_agent_advisory_access', { allowed });
 }
 
 /** Asks GitHub whether the login is a bot account. Never retries. `unavailable` covers every failure to ask. Rejects with the error message string only for an invalid login. */

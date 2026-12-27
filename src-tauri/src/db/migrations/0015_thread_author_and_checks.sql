@@ -118,3 +118,7 @@ CREATE INDEX thread_reminder ON thread (reminder_at) WHERE reminder_at IS NOT NU
 
 -- 1 keeps the post after the user marks it Done. The feed can't bring an old post back.
 ALTER TABLE news_post ADD COLUMN bookmarked INTEGER NOT NULL DEFAULT 0;
+
+-- 1 lets AI agents read security advisories, and the pull requests in their private forks, through
+-- the MCP server.
+ALTER TABLE account ADD COLUMN agents_read_advisories INTEGER NOT NULL DEFAULT 0;
