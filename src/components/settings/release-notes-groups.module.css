@@ -1,0 +1,4 @@
+.items {
+  margin-block: 0;
+  padding-inline-start: var(--base-size-20);
+}

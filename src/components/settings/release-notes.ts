@@ -8,6 +8,10 @@ const VERSION_HEADING = /^## \[?(\d+\.\d+\.\d+(?:-[\w.]+)?)\]?(?:\([^)]*\))? \((
 /** The commit and pull request links release-please appends to each entry, such as ` ([44494ba](https://…))`. */
 const REFERENCE_LINKS = /\s*\(\[[^\]]*\]\([^)]*\)\)/g;
 
+export function formatReleaseDate(date: string): string {
+  return new Date(`${date}T00:00:00Z`).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' });
+}
+
 /** Reads the notes for `version` from the text of `CHANGELOG.md`. Returns `null` when the changelog has no section for it. */
 export function parseReleaseNotes(changelog: string, version: string): ReleaseNotes | null {
   const lines = changelog.split('\n');

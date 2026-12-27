@@ -1,0 +1,60 @@
+.root {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-block-size: 100%;
+  box-sizing: border-box;
+  /* The icon and text read as centered a little low, so the bottom padding lifts them. */
+  padding-block-end: var(--base-size-32);
+}
+
+/* Primer's Blankslate draws a small heading at 1rem, and one of any size when the space is narrower than 34rem. */
+.root .heading {
+  font: var(--text-title-shorthand-medium);
+}
+
+.action {
+  margin-block: var(--base-size-16);
+}
+
+/* Takes the pointer for the icon and stays still, so the icon can't move out from under it. */
+.gift {
+  position: relative;
+  display: inline-flex;
+  color: var(--fgColor-accent);
+}
+
+/* Widens the area that reacts, because Blankslate caps the icon's own box at the icon's size. */
+.gift::after {
+  content: '';
+  position: absolute;
+  inset: calc(-1 * var(--base-size-8));
+}
+
+.shaking {
+  transform-origin: 50% 100%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .shaking {
+    animation: shake var(--motion-duration-long) var(--motion-easing-move);
+  }
+}
+
+@keyframes shake {
+  20% {
+    transform: rotate(-12deg);
+  }
+
+  40% {
+    transform: rotate(10deg);
+  }
+
+  60% {
+    transform: rotate(-7deg);
+  }
+
+  80% {
+    transform: rotate(4deg);
+  }
+}
