@@ -8,10 +8,10 @@ use rusqlite::{Connection, params};
 use serde::Serialize;
 
 use crate::config::Config;
-use crate::db::{self, ReadOnlyOpenError, account, agent_access, conversations, threads};
+use crate::db::{self, ReadOnlyOpenError, account, conversations, threads};
 use crate::dto::{
     AttentionCategory, Conversation, ConversationItem, ConversationKind, ConversationState,
-    EntryKind, EventKind, Minimized, SubjectType, Thread,
+    EntryKind, EventKind, Minimized, Thread,
 };
 use crate::links;
 use crate::storage::{AccountPaths, active_account};
@@ -35,10 +35,6 @@ pub enum McpQueryError {
     DataNewerThanServer,
     #[error("No thread with this ID is in the GitThreads inbox.")]
     ThreadNotFound,
-    #[error(
-        "This thread is about a security advisory, and the user hasn't let AI agents read those. Ask the user to open it in GitThreads."
-    )]
-    SecurityThreadHidden,
     #[error("Couldn't read the GitThreads data: {0}")]
     Other(String),
 }
@@ -88,7 +84,6 @@ pub struct InboxSummary {
     pub unread_count: i64,
     pub attention: BTreeMap<&'static str, CategoryCount>,
     pub bookmarked_count: i64,
-    pub hidden_security_threads: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -105,7 +100,6 @@ pub struct AgentThread {
 pub struct ThreadList {
     pub last_updated_at: Option<String>,
     pub total: usize,
-    pub hidden_security_threads: usize,
     pub threads: Vec<AgentThread>,
 }
 
@@ -215,55 +209,9 @@ fn context(conn: &Connection) -> Result<Context, McpQueryError> {
     })
 }
 
-/// The name GitHub gives the temporary private fork of an advisory: the repository's name, then the
-/// advisory's id.
-const ADVISORY_FORK: &str = "-ghsa(-[23456789cfghjmpqrvwx]{4}){3}$";
-
-/// Whether the thread can tell an agent about a vulnerability that isn't public: an advisory, a
-/// credit on one, or anything in an advisory's private fork, where the fix is written. A Dependabot
-/// alert isn't one, because it reports a published vulnerability.
-fn is_about_advisory(thread: &Thread, advisory_fork: &Regex) -> bool {
-    thread.subject_type == SubjectType::RepositoryAdvisory
-        || thread.reason == "security_advisory_credit"
-        || advisory_fork.is_match(&thread.repo_name)
-}
-
-struct AgentRows {
-    /// The rows of the app's lists that the user lets agents read.
-    visible: Vec<Thread>,
-    /// How many inbox rows are left out. It counts the whole inbox whatever a tool call asks for, so
-    /// an agent can't find an advisory's repository by filtering.
-    hidden: usize,
-}
-
-fn agent_rows(conn: &Connection) -> Result<AgentRows, McpQueryError> {
-    let rows = threads::list_for_ui(conn)?;
-    if agent_access::allows_security_advisories(conn)? {
-        return Ok(AgentRows {
-            visible: rows,
-            hidden: 0,
-        });
-    }
-    let advisory_fork = advisory_fork_pattern();
-    let (hidden, visible): (Vec<Thread>, Vec<Thread>) = rows
-        .into_iter()
-        .partition(|thread| is_about_advisory(thread, &advisory_fork));
-    Ok(AgentRows {
-        visible,
-        hidden: hidden.iter().filter(|thread| !thread.is_done).count(),
-    })
-}
-
-fn advisory_fork_pattern() -> Regex {
-    Regex::new(ADVISORY_FORK).expect("ADVISORY_FORK is a valid pattern")
-}
-
 pub fn inbox_summary(conn: &Connection, mock_mode: bool) -> Result<InboxSummary, McpQueryError> {
     let ctx = context(conn)?;
-    let AgentRows {
-        visible: rows,
-        hidden,
-    } = agent_rows(conn)?;
+    let rows = threads::list_for_ui(conn)?;
     let mut attention: BTreeMap<&'static str, CategoryCount> = AttentionCategory::ALL
         .iter()
         .map(|category| (category.as_str(), CategoryCount::default()))
@@ -282,7 +230,6 @@ pub fn inbox_summary(conn: &Connection, mock_mode: bool) -> Result<InboxSummary,
         unread_count: threads::count_unread(&rows),
         attention,
         bookmarked_count: rows.iter().filter(|thread| thread.bookmarked).count() as i64,
-        hidden_security_threads: hidden,
     })
 }
 
@@ -347,8 +294,7 @@ pub fn list_threads(
 ) -> Result<ThreadList, McpQueryError> {
     let ctx = context(conn)?;
     let limit = input.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT) as usize;
-    let AgentRows { visible, hidden } = agent_rows(conn)?;
-    let matching: Vec<Thread> = visible
+    let matching: Vec<Thread> = threads::list_for_ui(conn)?
         .into_iter()
         .filter(|thread| matches(thread, input))
         .collect();
@@ -362,7 +308,6 @@ pub fn list_threads(
     Ok(ThreadList {
         last_updated_at: ctx.last_updated_at,
         total,
-        hidden_security_threads: hidden,
         threads,
     })
 }
@@ -375,11 +320,6 @@ pub fn get_thread(conn: &Connection, thread_id: &str) -> Result<ThreadDetail, Mc
     let thread = threads::list_for_ui_ids(conn, &[thread_id.to_owned()])?
         .pop()
         .ok_or(McpQueryError::ThreadNotFound)?;
-    if is_about_advisory(&thread, &advisory_fork_pattern())
-        && !agent_access::allows_security_advisories(conn)?
-    {
-        return Err(McpQueryError::SecurityThreadHidden);
-    }
     let latest_comment_body: Option<String> = conn.query_row(
         "SELECT latest_comment_body FROM thread WHERE id = ?1",
         params![thread.id],
@@ -678,146 +618,6 @@ mod tests {
         assert_eq!(value["bookmarkedCount"], 2);
         assert_eq!(value["mockMode"], false);
         assert_eq!(value["attention"]["mention"]["total"], 2);
-    }
-
-    /// Four security rows beside the seeded ones: an advisory, a pull request in an advisory's private
-    /// fork, a credit whose subject type the app doesn't know, and a Dependabot alert.
-    fn seed_security_rows(conn: &Connection) {
-        let rows = [
-            (
-                "advisory",
-                "octo/vault",
-                "RepositoryAdvisory",
-                "comment",
-                true,
-            ),
-            (
-                "fork-pr",
-                "octo/engine-ghsa-x854-cvjg-vx26",
-                "PullRequest",
-                "review_requested",
-                false,
-            ),
-            (
-                "credit",
-                "octo/parser",
-                "Other",
-                "security_advisory_credit",
-                false,
-            ),
-            (
-                "dependabot",
-                "octo/site",
-                "RepositoryVulnerabilityAlert",
-                "security_alert",
-                false,
-            ),
-        ];
-        for (id, repo, subject_type, reason, bookmarked) in rows {
-            insert(
-                conn,
-                &Row {
-                    repo,
-                    bookmarked,
-                    unread_remote: true,
-                    category: Some("security-alert"),
-                    ..Row::new(id, "2026-11-17T01:00:00Z")
-                },
-            );
-            conn.execute(
-                "UPDATE thread SET subject_type = ?2, reason = ?3 WHERE id = ?1",
-                params![id, subject_type, reason],
-            )
-            .unwrap();
-        }
-        threads::set_reminder(
-            conn,
-            &["fork-pr".to_owned()],
-            "2026-11-18T09:00:00Z".parse().unwrap(),
-        )
-        .unwrap();
-    }
-
-    const HIDDEN: [(&str, &str); 3] = [
-        ("advisory", "octo/vault"),
-        ("fork-pr", "octo/engine"),
-        ("credit", "octo/parser"),
-    ];
-    const VIEWS: [View; 4] = [
-        View::Inbox,
-        View::Attention,
-        View::Bookmarked,
-        View::Reminders,
-    ];
-
-    #[test]
-    fn should_keep_security_advisories_from_agents_until_the_user_allows_them() {
-        let (_dir, conn) = seeded();
-        seed_security_rows(&conn);
-
-        for view in VIEWS {
-            let result = list(
-                &conn,
-                ListThreadsInput {
-                    view: Some(view),
-                    ..Default::default()
-                },
-            );
-            let text = serde_json::to_string(&result).unwrap();
-            for (id, repo) in HIDDEN {
-                assert!(!text.contains(&format!("Title {id}")), "{view:?} {id}");
-                assert!(!text.contains(repo), "{view:?} {repo}");
-            }
-            assert_eq!(result.total, result.threads.len(), "{view:?}");
-        }
-        for (id, _) in HIDDEN {
-            assert_eq!(
-                get_thread(&conn, id).unwrap_err(),
-                McpQueryError::SecurityThreadHidden,
-                "{id}"
-            );
-        }
-        assert!(get_thread(&conn, "dependabot").is_ok());
-        let summary = inbox_summary(&conn, false).unwrap();
-        assert_eq!(summary.hidden_security_threads, 3);
-        assert_eq!(summary.attention["security-alert"].total, 1);
-        assert_eq!(summary.unread_count, 4);
-        assert_eq!(summary.bookmarked_count, 2);
-    }
-
-    #[test]
-    fn should_show_security_advisories_to_agents_once_the_user_allows_them() {
-        let (_dir, conn) = seeded();
-        seed_security_rows(&conn);
-        agent_access::set_allows_security_advisories(&conn, true).unwrap();
-
-        let result = list(&conn, ListThreadsInput::default());
-
-        for (id, _) in HIDDEN {
-            assert!(ids(&result).contains(&id), "{id}");
-            assert!(get_thread(&conn, id).is_ok(), "{id}");
-        }
-        assert_eq!(result.hidden_security_threads, 0);
-    }
-
-    #[test]
-    fn should_not_reveal_the_repository_of_a_hidden_advisory_through_a_filter() {
-        let (_dir, conn) = seeded();
-        seed_security_rows(&conn);
-        let in_repo = |repo: &str| {
-            list(
-                &conn,
-                ListThreadsInput {
-                    repo: Some(repo.into()),
-                    ..Default::default()
-                },
-            )
-        };
-
-        let (with_advisory, unknown) = (in_repo("octo/vault"), in_repo("octo/nothing"));
-
-        assert_eq!(with_advisory, unknown);
-        assert_eq!(with_advisory.hidden_security_threads, 3);
     }
 
     #[test]

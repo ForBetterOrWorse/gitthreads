@@ -59,8 +59,6 @@
     "allow-set-alert-rules",
     "allow-get-read-project-changes",
     "allow-set-read-project-changes",
-    "allow-get-agent-advisory-access",
-    "allow-set-agent-advisory-access",
     "allow-get-auto-done-rules",
     "allow-save-auto-done-rule",
     "allow-set-auto-done-rule-enabled",

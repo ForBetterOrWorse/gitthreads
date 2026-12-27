@@ -309,8 +309,6 @@ pub fn run() {
             commands::settings::set_alert_rules,
             commands::settings::get_read_project_changes,
             commands::settings::set_read_project_changes,
-            commands::settings::get_agent_advisory_access,
-            commands::settings::set_agent_advisory_access,
             commands::settings::get_auto_done_rules,
             commands::settings::save_auto_done_rule,
             commands::settings::set_auto_done_rule_enabled,

@@ -385,9 +385,8 @@ Primer's `Banner` has no live role, so the polite live region (`src/components/l
 
 - **Boundary.** `mcp` imports only modules with no network or credential code, and a test in `mcp/mod.rs` enforces the list. New tools must stay read-only.
 - **Database.** Each call resolves the active-account pointer and opens that account's database read-only, so the server follows account switches in the app. A schema version that differs from the server's own is an error that asks the user to restart the stale side.
-- **Same rules as the app.** The tools filter the same query as the thread list, so counts and unread state match apart from hidden advisory threads, a pull request is one entry, and a Done thread with neither a bookmark nor a reminder is not found. `get_thread` takes the id of any notification on a row.
+- **Same rules as the app.** The tools filter the same query as the thread list, so counts and unread state match, a pull request is one entry, and a Done thread with neither a bookmark nor a reminder is not found. `get_thread` takes the id of any notification on a row.
 - **Saved conversations.** The tools read them as they are, without checking `CONVERSATION_FORMAT`. This is safe because the app deletes copies in another format when it opens the database (see "Conversations").
-- **Security advisories.** Every tool leaves out advisory threads unless the user allows them (`is_about_advisory` in `mcp/queries.rs`, the setting in `db/agent_access.rs`). A new tool that returns threads takes its rows from `agent_rows`, or checks `is_about_advisory` itself.
 - **Untrusted text.** Tool descriptions tell the agent that titles, comments, and author names come from other GitHub users and are data.
 
 ## Accepted dependency advisories

@@ -7,7 +7,6 @@ use tauri::{AppHandle, Manager};
 use crate::actions::in_account;
 use crate::auth::refresh::{AuthError, fresh_access_token};
 use crate::auth::token::{check_scopes, inspect_token};
-use crate::db::agent_access;
 use crate::db::alert_rules;
 use crate::db::auto_done_filters::{self, SaveOutcome};
 use crate::db::permissions;
@@ -158,23 +157,6 @@ pub async fn count_auto_done_matches(
     conditions: AutoDoneFilterConditions,
 ) -> Result<u32, AppError> {
     count_auto_done_rule_matches(&app.state::<AppState>().db, conditions)
-}
-
-/// Whether AI agents may read security advisories through the MCP server.
-#[tauri::command]
-pub async fn get_agent_advisory_access(app: AppHandle) -> Result<bool, AppError> {
-    in_account(
-        &app.state::<AppState>().db,
-        DbOp::Read,
-        agent_access::allows_security_advisories,
-    )
-}
-
-#[tauri::command]
-pub async fn set_agent_advisory_access(app: AppHandle, allowed: bool) -> Result<(), AppError> {
-    in_account(&app.state::<AppState>().db, DbOp::Write, |conn| {
-        agent_access::set_allows_security_advisories(conn, allowed)
-    })
 }
 
 #[tauri::command]

@@ -83,7 +83,6 @@ async (page) => {
     ];
     const state = {
       autoDoneRules: [],
-      agentAdvisoryAccess: false,
       threads,
       hidden: [
         thread('hidden-pr', 'Bump the parser to version 9', 201, { isDone: true, canUnsubscribe: false, subjectState: 'merged', openedByBot: true, activityAt: at(-6 * DAY) }),
@@ -153,9 +152,6 @@ async (page) => {
       mark_reminder_seen: ({ ids }) => change(ids, (row) => (row.reminder?.isDue ? { reminder: { ...row.reminder, isDue: false, leavesAt: at(7 * DAY) } } : {})),
       set_alert_rules: ({ rules }) => {
         state.alertRules = state.alertRules.map((rule) => rules.find((next) => next.scope === rule.scope && next.key === rule.key) ?? rule);
-      },
-      set_agent_advisory_access: ({ allowed }) => {
-        state.agentAdvisoryAccess = allowed;
       },
       set_news_read: ({ guids, read }) => changePosts(guids, { read }),
       set_news_bookmarked: ({ guids, bookmarked }) => changePosts(guids, { bookmarked }),
@@ -228,7 +224,6 @@ async (page) => {
       fetch_conversation: ({ threadId }) => ({ kind: 'full', conversation: conversation(threadId) }),
       fetch_pr_checks: () => ({ state: null, headRefOid: '0'.repeat(40), mergeConflicts: false, checks: [], totalCount: 0, checksUrl: '', conversationOutdated: false }),
       get_read_project_changes: () => ({ enabled: false, turnedOffByApp: false, scopeStatus: 'missing' }),
-      get_agent_advisory_access: () => state.agentAdvisoryAccess,
       get_auto_done_rules: () => structuredClone(state.autoDoneRules),
       get_auto_done_choices: () => ({ labels: [], repositories: [], authors: [] }),
       queued_action_count: () => 0,
