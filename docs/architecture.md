@@ -87,17 +87,17 @@ The session is signed in only when the pointer, the `account` row, and the crede
 
 The database is SQLite through `rusqlite`, and the code is in `src-tauri/src/db/`. `schema_snapshot.sql` holds the full schema. What the schema doesn't say:
 
-| Table              | Role                                                                                                                          |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
-| `account`          | The one row of per-account state, including the polling state                                                                 |
-| `thread`           | Mixes GitHub's fields, the user's local state, and activity-check results. Each has its own rule on upsert                    |
-| `attention_event`  | One event aimed at the user, with its own read and cleared flags                                                              |
-| `update_event`     | One real update, found by an activity check. A check counts one as new only when no row holds it                              |
-| `action_queue`     | A change GitHub has not received. No foreign key, because a sync can delete and recreate the thread row                       |
-| `alert_rule`       | Only the switches the user changed. Defaults live in code                                                                     |
-| `auto_done_filter` | The user's Auto-done rules, On and Off, each with the time it counts activity from. A rule's conditions are one JSON document |
-| `conversation`     | A cache, keyed to the row's `updated_at` and the format it was written in                                                     |
-| `news_post`        | Public posts with the user's flags. Backups hold only the bookmarked ones                                                     |
+| Table              | Role                                                                                                                                                                    |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `account`          | The one row of per-account state, including the polling state                                                                                                           |
+| `thread`           | Mixes GitHub's fields, the user's local state, and activity-check results. Each has its own rule on upsert                                                              |
+| `attention_event`  | One event aimed at the user, with its own read and cleared flags                                                                                                        |
+| `update_event`     | One real update, found by an activity check. A check counts one as new only when no row holds it. A push also keeps the head commit before it, which places the divider |
+| `action_queue`     | A change GitHub has not received. No foreign key, because a sync can delete and recreate the thread row                                                                 |
+| `alert_rule`       | Only the switches the user changed. Defaults live in code                                                                                                               |
+| `auto_done_filter` | The user's Auto-done rules, On and Off, each with the time it counts activity from. A rule's conditions are one JSON document                                           |
+| `conversation`     | A cache, keyed to the row's `updated_at` and the format it was written in                                                                                               |
+| `news_post`        | Public posts with the user's flags. Backups hold only the bookmarked ones                                                                                               |
 
 ### Migrations
 

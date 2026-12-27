@@ -108,6 +108,10 @@ DROP TABLE auto_done_bot_rule;
 DROP TABLE auto_done_bot;
 DROP TABLE auto_done_rule;
 
+-- The pull request's head commit id before a push, which tells the commits the user has seen from new
+-- ones. NULL for every other kind of update.
+ALTER TABLE update_event ADD COLUMN before_oid TEXT;
+
 -- When the user asked to be reminded, RFC 3339 in UTC. NULL without a reminder.
 ALTER TABLE thread ADD COLUMN reminder_at TEXT;
 -- Set once, when the time passes and the app raises the alert.

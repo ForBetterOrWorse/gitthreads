@@ -213,7 +213,10 @@ mod tests {
             "2026-11-16T06:00:00Z",
         )
         .unwrap();
-        let new_since = threads::list_for_ui(conn).unwrap()[0].new_since.clone();
+        let new_since = threads::list_for_ui(conn).unwrap()[0]
+            .new_since
+            .clone()
+            .map(|since| since.time);
         drop(guard);
 
         assert_eq!(new_since.as_deref(), Some(ANCHOR));

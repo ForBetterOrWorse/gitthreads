@@ -276,7 +276,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
               threadId={thread.id}
               updatedAt={thread.updatedAt}
               checksUrl={`${conversation.htmlUrl}/checks`}
-              changedSince={firstNewItemId(conversation.items, newSince) === null ? newSince : null}
+              changedSince={firstNewItemId(conversation.items, newSince) === null ? (newSince?.time ?? null) : null}
               onPullRequestError={reportPullRequestError}
               onHeadCommit={reportHeadCommit}
               onConversationOutdated={reloadOutdated}

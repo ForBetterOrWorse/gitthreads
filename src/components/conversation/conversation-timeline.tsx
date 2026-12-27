@@ -57,6 +57,7 @@ import type { ConversationItem } from '../../ipc/bindings/ConversationItem';
 import type { DuplicateSide } from '../../ipc/bindings/DuplicateSide';
 import type { EventKind } from '../../ipc/bindings/EventKind';
 import type { LockReason } from '../../ipc/bindings/LockReason';
+import type { NewSince } from '../../ipc/bindings/NewSince';
 import type { ConversationAuthor } from '../../ipc/bindings/ConversationAuthor';
 import type { LinkedCommit } from '../../ipc/bindings/LinkedCommit';
 import type { LinkedDiscussion } from '../../ipc/bindings/LinkedDiscussion';
@@ -715,15 +716,22 @@ const PREVIOUS_REVIEW_STATES: Record<string, string> = {
 
 const NEW_DIVIDER_TEXT = 'New since you last read';
 
-/** Returns the id of the first item, in reading order, created after `newSince`. Replies and review comments count. */
-export function firstNewItemId(items: ConversationItem[], newSince: string | null): string | null {
+/**
+ * Returns the id of the first new item, in reading order: one created after the read time, or a commit that follows the head commit the
+ * reader had seen, whatever its date. Replies and review comments count. After a force push that commit may be gone, and only dates decide.
+ */
+export function firstNewItemId(items: ConversationItem[], newSince: NewSince | null): string | null {
   if (newSince === null) {
     return null;
   }
-  const since = Date.parse(newSince);
+  const since = Date.parse(newSince.time);
+  let pastSeenHead = false;
   for (const item of items) {
-    if (Date.parse(item.createdAt) > since) {
+    if (Date.parse(item.createdAt) > since || (pastSeenHead && item.type === 'commit')) {
       return item.id;
+    }
+    if (item.type === 'commit' && newSince.headOid?.startsWith(item.abbreviatedOid)) {
+      pastSeenHead = true;
     }
     const nested = isEntry(item) ? firstNewItemId(item.children, newSince) : null;
     if (nested !== null) {
@@ -1190,8 +1198,8 @@ export type HeadCommit = { oid: string; state: CheckRollupState | null };
 
 type ConversationTimelineProps = {
   conversation: Conversation;
-  /** The thread's read time when it was opened. A divider sits before the first item created after it. */
-  newSince?: string | null;
+  /** What the reader had seen when the thread was opened. A divider sits before the first new item. */
+  newSince?: NewSince | null;
   /** GitHub confirmed this copy. A saved copy may be much shorter than the thread, so it doesn't count as what the reader has seen. */
   confirmed?: boolean;
   /** The live result for the head commit, shown in place of its saved one. `null` until the checks answer, and after they fail. */

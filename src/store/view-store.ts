@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type { AttentionCategory } from '../ipc/bindings/AttentionCategory';
+import type { NewSince } from '../ipc/bindings/NewSince';
 import type { Source } from '../ipc/bindings/Source';
 import type { ThreadCheckStatus } from '../ipc/bindings/ThreadCheckStatus';
 import { parseItemKey } from '../inbox/select-items';
@@ -96,8 +97,8 @@ type ViewState = {
   newUpdatesRefusal: NewUpdatesRefusal | null;
   reminderDialog: ReminderTarget | null;
   paletteOpen: boolean;
-  /** The open thread's unread anchor, captured when it opened and before marking it read. `since` is `null` when the thread had nothing new. Open on GitHub sends it so the page opens at the first new event. */
-  dividerSince: { rowKey: string; since: string | null } | null;
+  /** What the user had seen of the open thread, captured when it opened and before marking it read. `since` is `null` when the thread had nothing new. Open on GitHub sends its time so the page opens at the first new event. */
+  dividerSince: { rowKey: string; since: NewSince | null } | null;
   /** Shows the Settings page. Without a section it keeps the one last shown. */
   openSettings: (section?: SettingsSection) => void;
   closeSettings: () => void;
@@ -135,7 +136,7 @@ type ViewState = {
   closeReminderDialog: () => void;
   openPalette: () => void;
   closePalette: () => void;
-  setDividerSince: (dividerSince: { rowKey: string; since: string | null } | null) => void;
+  setDividerSince: (dividerSince: { rowKey: string; since: NewSince | null } | null) => void;
 };
 
 const INITIAL_NEWS_VIEW: NewsView = { scope: null, query: '', filters: { sources: [], readStates: [], labels: [] }, selection: new Set(), focusedId: null, openId: null };

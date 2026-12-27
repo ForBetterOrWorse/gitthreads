@@ -138,6 +138,6 @@ CREATE TABLE update_event (
     thread_id TEXT NOT NULL REFERENCES thread (id) ON DELETE CASCADE,
     event_id TEXT NOT NULL,
     kind TEXT NOT NULL,
-    created_at TEXT NOT NULL,
+    created_at TEXT NOT NULL, before_oid TEXT,
     PRIMARY KEY (thread_id, event_id)
 );

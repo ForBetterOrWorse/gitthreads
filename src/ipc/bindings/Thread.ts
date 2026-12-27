@@ -2,6 +2,7 @@
 import type { AuthorAssociation } from "./AuthorAssociation";
 import type { CiRunOutcome } from "./CiRunOutcome";
 import type { CloseReason } from "./CloseReason";
+import type { NewSince } from "./NewSince";
 import type { OwnerType } from "./OwnerType";
 import type { SubjectState } from "./SubjectState";
 import type { SubjectType } from "./SubjectType";
@@ -101,9 +102,9 @@ reminder: ThreadReminder | null,
  */
 unsubscribed: boolean, isDone: boolean, 
 /**
- * Where the "New since you last read" divider belongs: items created after this time are new. Empty when the thread is read or was never read before.
+ * Where the "New since you last read" divider belongs. `None` when the thread is read or was never read before.
  */
-newSince: string | null, 
+newSince: NewSince | null, 
 /**
  * A merged pull request whose head branch the app may offer to delete.
  */

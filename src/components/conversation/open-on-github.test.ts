@@ -46,39 +46,39 @@ describe('the anchor sent with the link', () => {
   }
 
   it('should send the captured anchor of the open thread after it is marked read', async () => {
-    useInboxStore.setState({ threads: [makeThread({ id: 't1', unread: false, newSince: since })] });
-    useViewStore.setState({ dividerSince: { rowKey: 't1', since } });
+    useInboxStore.setState({ threads: [makeThread({ id: 't1', unread: false, newSince: { time: since, headOid: null } })] });
+    useViewStore.setState({ dividerSince: { rowKey: 't1', since: { time: since, headOid: null } } });
 
     expect(await openedWith('t1')).toHaveBeenCalledWith({ threadId: 't1', target: { kind: 'thread', newSince: since } });
   });
 
   it('should send its own anchor for another unread thread', async () => {
-    useInboxStore.setState({ threads: [makeThread({ id: 't2', unread: true, newSince: since })] });
-    useViewStore.setState({ dividerSince: { rowKey: 't1', since: '2026-05-01T00:00:00Z' } });
+    useInboxStore.setState({ threads: [makeThread({ id: 't2', unread: true, newSince: { time: since, headOid: null } })] });
+    useViewStore.setState({ dividerSince: { rowKey: 't1', since: { time: '2026-05-01T00:00:00Z', headOid: null } } });
 
     expect(await openedWith('t2')).toHaveBeenCalledWith({ threadId: 't2', target: { kind: 'thread', newSince: since } });
   });
 
   it('should send null for a read thread', async () => {
-    useInboxStore.setState({ threads: [makeThread({ id: 't2', unread: false, newSince: since })] });
+    useInboxStore.setState({ threads: [makeThread({ id: 't2', unread: false, newSince: { time: since, headOid: null } })] });
 
     expect(await openedWith('t2')).toHaveBeenCalledWith({ threadId: 't2', target: { kind: 'thread', newSince: null } });
   });
 
   it('should send null for a thread with a pending mark-read', async () => {
-    useInboxStore.setState({ threads: [makeThread({ id: 't2', unread: true, newSince: since })], pending: new Map([['t2', { unread: false }]]) });
+    useInboxStore.setState({ threads: [makeThread({ id: 't2', unread: true, newSince: { time: since, headOid: null } })], pending: new Map([['t2', { unread: false }]]) });
 
     expect(await openedWith('t2')).toHaveBeenCalledWith({ threadId: 't2', target: { kind: 'thread', newSince: null } });
   });
 
   it('should send the item target for a mention item', async () => {
-    useInboxStore.setState({ threads: [makeThread({ id: 't1', unread: true, newSince: since })] });
+    useInboxStore.setState({ threads: [makeThread({ id: 't1', unread: true, newSince: { time: since, headOid: null } })] });
 
     expect(await openedWith('t1:mention')).toHaveBeenCalledWith({ threadId: 't1', target: { kind: 'item', category: 'mention' } });
   });
 
   it('should send the thread target for a whole-thread item', async () => {
-    useInboxStore.setState({ threads: [makeThread({ id: 't1', unread: true, newSince: since })] });
+    useInboxStore.setState({ threads: [makeThread({ id: 't1', unread: true, newSince: { time: since, headOid: null } })] });
 
     expect(await openedWith('t1:approval-requested')).toHaveBeenCalledWith({ threadId: 't1', target: { kind: 'thread', newSince: since } });
   });

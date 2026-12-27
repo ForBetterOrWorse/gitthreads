@@ -855,6 +855,19 @@ impl SubjectType {
     }
 }
 
+/// What the user had seen of a thread when they last read it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct NewSince {
+    /// Items created after this time are new.
+    pub time: String,
+    /// The pull request's head commit id before the first push after `time`. Every commit after it in
+    /// the timeline is new, because a commit made before `time` can be pushed later. `None` without
+    /// such a push.
+    pub head_oid: Option<String>,
+}
+
 /// A time the user asked to have a thread brought up again.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -934,8 +947,8 @@ pub struct Thread {
     /// GitHub's `ignored` for the thread, stored from the last subscription response.
     pub unsubscribed: bool,
     pub is_done: bool,
-    /// Where the "New since you last read" divider belongs: items created after this time are new. Empty when the thread is read or was never read before.
-    pub new_since: Option<String>,
+    /// Where the "New since you last read" divider belongs. `None` when the thread is read or was never read before.
+    pub new_since: Option<NewSince>,
     /// A merged pull request whose head branch the app may offer to delete.
     pub branch_deletable: bool,
     /// Who opened it. `None` for a deleted account, a subject without an author, and until an

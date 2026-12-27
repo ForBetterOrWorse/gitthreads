@@ -208,7 +208,7 @@ describe('inbox store', () => {
     });
 
     describe('with a failed run on the shown row', () => {
-      const failed = makeThread('a', { subjectType: 'PullRequest', subjectState: 'open', checkStatus: 'failing', updates: ['workflow-failed'], failedWorkflows: ['CI'], newSince: '2025-12-31T00:00:00Z' });
+      const failed = makeThread('a', { subjectType: 'PullRequest', subjectState: 'open', checkStatus: 'failing', updates: ['workflow-failed'], failedWorkflows: ['CI'], newSince: { time: '2025-12-31T00:00:00Z', headOid: null } });
       const settled: Partial<Thread> = { checkStatus: 'passing', unread: false, updates: [], failedWorkflows: [], newSince: null };
 
       async function rowAfterSync(incoming: Thread): Promise<Thread> {
@@ -313,7 +313,7 @@ describe('inbox store', () => {
       it('should show a thread read on GitHub as read, without counting or announcing its newer activity', async () => {
         const announce = vi.spyOn(announcer, 'announce').mockImplementation(() => {});
 
-        await syncFrom([makeThread('a', { updates: ['commented'], newSince: '2025-12-31T00:00:00Z' }), makeThread('b')], [makeThread('a', { unread: false, ...newer }), makeThread('b')]);
+        await syncFrom([makeThread('a', { updates: ['commented'], newSince: { time: '2025-12-31T00:00:00Z', headOid: null } }), makeThread('b')], [makeThread('a', { unread: false, ...newer }), makeThread('b')]);
 
         expect(useInboxStore.getState().threads).toEqual([makeThread('a', { unread: false }), makeThread('b')]);
         expect(useInboxStore.getState().newItemCount()).toBe(0);

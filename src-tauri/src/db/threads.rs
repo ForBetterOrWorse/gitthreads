@@ -10,8 +10,8 @@ use crate::conversation::ci_run::{CiMatch, CiTitle, parse_title};
 use crate::db::rows::{self, Listing, Member, Part, ROW_KEY_SQL, Standing};
 use crate::db::{action_queue, attention_events, update_events};
 use crate::dto::{
-    AuthorAssociation, CiRunOutcome, CloseReason, OwnerType, ParseEnumError, SubjectState,
-    SubjectType, Thread, ThreadCheckStatus, ThreadReminder,
+    AuthorAssociation, CiRunOutcome, CloseReason, NewSince, OwnerType, ParseEnumError,
+    SubjectState, SubjectType, Thread, ThreadCheckStatus, ThreadReminder, UpdateKind,
 };
 use crate::github::graphql::{BotAuthor, LinkedPullRequest, PullRequestStatus, ThreadAuthor};
 use crate::github::notification::Notification;
@@ -1199,12 +1199,21 @@ fn list_threads(
                 t.reminder_seen_at, t.advisory_id,
                 CASE WHEN {deployment_known}
                     THEN t.deployment_workflow || ' #' || t.deployment_run_number
-                END AS deployment_run
+                END AS deployment_run,
+                -- By insertion, because a push can carry its commit's date, which may be older than an
+                -- earlier push.
+                CASE WHEN {unread} THEN (
+                    SELECT u.before_oid FROM update_event u
+                    WHERE u.thread_id = t.id AND u.kind = '{pushed}'
+                      AND julianday(u.created_at) > julianday({ANCHOR_SQL})
+                    ORDER BY u.rowid LIMIT 1
+                ) END AS seen_head_oid
          FROM json_each(?1) j
          CROSS JOIN thread t ON t.id = j.value
          LEFT JOIN action_queue q ON q.thread_id = t.id",
         settled = settled_run_sql!(),
         deployment_known = deployment_known_sql!(),
+        pushed = UpdateKind::Pushed.as_str(),
     ))?;
     // The full list reads every uncleared event and update, which is cheaper than naming the ids.
     let filter = ids.map(|_| member_ids.as_slice());
@@ -1265,7 +1274,15 @@ fn list_threads(
                 reminder: reminder(row)?,
                 unsubscribed: row.get(20)?,
                 is_done: standing.done,
-                new_since: row.get(15)?,
+                new_since: row
+                    .get::<_, Option<String>>(15)?
+                    .map(|time| {
+                        Ok::<_, rusqlite::Error>(NewSince {
+                            time,
+                            head_oid: row.get("seen_head_oid")?,
+                        })
+                    })
+                    .transpose()?,
                 branch_deletable: row.get(23)?,
                 opened_by_bot: row.get(24)?,
                 author_login: row.get(26)?,
@@ -2542,6 +2559,7 @@ mod tests {
             event_id: id.to_owned(),
             kind,
             created_at: created_at.to_owned(),
+            before_oid: None,
         };
         update_events::insert_new(
             &conn,
@@ -2589,6 +2607,7 @@ mod tests {
                 event_id: id.to_owned(),
                 kind,
                 created_at: created_at.to_owned(),
+                before_oid: None,
             };
             update_events::insert_new(conn, "1", &[update]).unwrap();
         };
@@ -2611,7 +2630,10 @@ mod tests {
         mark_checked(&conn, "1", "2026-11-16T13:00:00Z").unwrap();
         let listed = &list_for_ui(&conn).unwrap()[0];
         assert_eq!(listed.updates, [UpdateKind::Pushed]);
-        assert_eq!(listed.new_since.as_deref(), Some("2026-11-16T12:00:00Z"));
+        assert_eq!(
+            listed.new_since.as_ref().map(|since| since.time.as_str()),
+            Some("2026-11-16T12:00:00Z")
+        );
     }
 
     #[test]
@@ -2745,16 +2767,61 @@ mod tests {
 
         set_local_unread(&conn, &ids(&["1"]), true).unwrap();
         assert_eq!(
-            list_for_ui(&conn).unwrap()[0].new_since.as_deref(),
+            list_for_ui(&conn).unwrap()[0]
+                .new_since
+                .as_ref()
+                .map(|since| since.time.as_str()),
             Some("2026-11-10T00:00:00Z")
         );
 
         mark_read_local(&conn, &ids(&["1"]), "2026-11-21T09:00:00Z").unwrap();
         set_local_unread(&conn, &ids(&["1"]), true).unwrap();
         assert_eq!(
-            list_for_ui(&conn).unwrap()[0].new_since.as_deref(),
+            list_for_ui(&conn).unwrap()[0]
+                .new_since
+                .as_ref()
+                .map(|since| since.time.as_str()),
             Some("2026-11-10T00:00:00Z")
         );
+    }
+
+    #[test]
+    fn should_report_the_head_commit_before_the_first_push_after_the_anchor_while_unread() {
+        use crate::db::update_events::{self, NewUpdateEvent};
+        let (_dir, mut conn) = temp_db();
+        let mut n = notification("1", "2026-11-16T09:00:00Z", true);
+        n.last_read_at = Some("2026-11-16T06:00:00Z".to_owned());
+        upsert(&mut conn, &n, None);
+        let push = |head: &str, before: &str, created_at: &str| NewUpdateEvent {
+            event_id: format!("push:{head}"),
+            kind: UpdateKind::Pushed,
+            created_at: created_at.to_owned(),
+            before_oid: Some(before.to_owned()),
+        };
+        update_events::insert_new(
+            &conn,
+            "1",
+            &[
+                push("bbb", "aaa", "2026-11-16T05:00:00Z"),
+                push("ccc", "bbb", "2026-11-16T08:00:00Z"),
+                // Pushed later, with an older commit date.
+                push("ddd", "ccc", "2026-11-16T07:00:00Z"),
+            ],
+        )
+        .unwrap();
+        let head = |conn: &Connection| {
+            list_for_ui(conn).unwrap()[0]
+                .new_since
+                .clone()
+                .map(|since| since.head_oid)
+        };
+        assert_eq!(head(&conn), Some(Some("bbb".to_owned())));
+
+        mark_read_local(&conn, &ids(&["1"]), "2026-11-16T10:00:00Z").unwrap();
+        assert_eq!(head(&conn), None);
+
+        set_local_unread(&conn, &ids(&["1"]), true).unwrap();
+        assert_eq!(head(&conn), Some(Some("bbb".to_owned())));
     }
 
     #[test]
@@ -2771,7 +2838,10 @@ mod tests {
             later.last_read_at = Some("2026-11-20T09:00:00Z".to_string());
             upsert(&mut conn, &later, None);
             assert_eq!(
-                list_for_ui(&conn).unwrap()[0].new_since.as_deref(),
+                list_for_ui(&conn).unwrap()[0]
+                    .new_since
+                    .as_ref()
+                    .map(|since| since.time.as_str()),
                 Some("2026-11-10T00:00:00Z"),
                 "{updated_at}"
             );
@@ -2795,7 +2865,10 @@ mod tests {
         upsert(&mut conn, &later, None);
         mark_checked(&conn, "1", "2026-11-22T06:00:00Z").unwrap();
         assert_eq!(
-            list_for_ui(&conn).unwrap()[0].new_since.as_deref(),
+            list_for_ui(&conn).unwrap()[0]
+                .new_since
+                .as_ref()
+                .map(|since| since.time.as_str()),
             Some("2026-11-20T09:00:00Z")
         );
     }
@@ -3787,6 +3860,7 @@ mod tests {
             event_id: id.to_owned(),
             kind,
             created_at: created_at.to_owned(),
+            before_oid: None,
         };
         update_events::insert_new(
             &conn,

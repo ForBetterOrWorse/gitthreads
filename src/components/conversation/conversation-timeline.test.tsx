@@ -453,7 +453,7 @@ describe('ConversationTimeline', () => {
       { name: 'comment', items: [entry({ id: 'old', createdAt: before, bodyHtml: '<p>Seen</p>' }), entry({ id: 'fresh', createdAt: after, bodyHtml: '<p>Unseen</p>' }), entry({ id: 'later', createdAt: '2026-06-03T12:00:00Z' })] },
       { name: 'reply under an older comment', items: [entry({ id: 'old', createdAt: before, bodyHtml: '<p>Seen</p>', children: [entry({ id: 'fresh', createdAt: after, bodyHtml: '<p>Unseen</p>' })] })] },
     ])('should show one divider right before the first new $name', ({ items }) => {
-      render(<ConversationTimeline conversation={makeConversation({ items })} newSince={since} />);
+      render(<ConversationTimeline conversation={makeConversation({ items })} newSince={{ time: since, headOid: null }} />);
 
       expect(divider()).toHaveLength(1);
       expect(precedes(screen.getByText('Seen'), divider()[0])).toBe(true);
@@ -464,24 +464,47 @@ describe('ConversationTimeline', () => {
       { name: 'event', item: event(merged, { createdAt: after }) },
       { name: 'commit', item: commit({ createdAt: after }) },
     ])('should show the divider before a new $name', ({ item }) => {
-      render(<ConversationTimeline conversation={makeConversation({ items: [entry({ createdAt: before }), item] })} newSince={since} />);
+      render(<ConversationTimeline conversation={makeConversation({ items: [entry({ createdAt: before }), item] })} newSince={{ time: since, headOid: null }} />);
 
       expect(divider()).toHaveLength(1);
     });
 
     it.each([
       { name: 'there is no read time', items: [entry({ createdAt: before }), entry({ id: 'c2', createdAt: after })], newSince: null },
-      { name: 'nothing is newer than the read time', items: [entry({ createdAt: before }), event(merged, { createdAt: before })], newSince: since },
-      { name: 'the first item is already new', items: [entry({ createdAt: after }), entry({ id: 'c2', createdAt: after })], newSince: since },
+      { name: 'nothing is newer than the read time', items: [entry({ createdAt: before }), event(merged, { createdAt: before })], newSince: { time: since, headOid: null } },
+      { name: 'the first item is already new', items: [entry({ createdAt: after }), entry({ id: 'c2', createdAt: after })], newSince: { time: since, headOid: null } },
     ])('should show no divider when $name', ({ items, newSince }) => {
       render(<ConversationTimeline conversation={makeConversation({ items })} newSince={newSince} />);
 
       expect(divider()).toHaveLength(0);
     });
 
+    describe('with commits made before the read and pushed after it', () => {
+      const seen = commit({ id: 'k1', abbreviatedOid: 'aaaaaaa', headline: 'Seen commit', createdAt: before });
+      const late = commit({ id: 'k2', abbreviatedOid: 'bbbbbbb', headline: 'Late commit', createdAt: before });
+
+      it('should put the divider right after the last commit the reader had seen', () => {
+        const items = [entry({ createdAt: before }), seen, late, commit({ id: 'k3', abbreviatedOid: 'ccccccc', headline: 'New commit', createdAt: after })];
+        render(<ConversationTimeline conversation={makeConversation({ items })} newSince={{ time: since, headOid: 'a'.repeat(40) }} />);
+
+        expect(divider()).toHaveLength(1);
+        expect(precedes(screen.getByText('Seen commit'), divider()[0])).toBe(true);
+        expect(precedes(divider()[0], screen.getByText('Late commit'))).toBe(true);
+      });
+
+      it('should go by dates alone when a force push removed the seen commit', () => {
+        const items = [entry({ createdAt: before }), late, entry({ id: 'c2', createdAt: after, bodyHtml: '<p>Unseen</p>' })];
+        render(<ConversationTimeline conversation={makeConversation({ items })} newSince={{ time: since, headOid: 'a'.repeat(40) }} />);
+
+        expect(divider()).toHaveLength(1);
+        expect(precedes(screen.getByText('Late commit'), divider()[0])).toBe(true);
+        expect(precedes(divider()[0], screen.getByText('Unseen'))).toBe(true);
+      });
+    });
+
     it('should put the divider above the heading when the first new commit starts a run', () => {
       const items = [entry({ createdAt: before }), commit({ id: 'k1', createdAt: after }), commit({ id: 'k2', createdAt: after })];
-      render(<ConversationTimeline conversation={makeConversation({ items })} newSince={since} />);
+      render(<ConversationTimeline conversation={makeConversation({ items })} newSince={{ time: since, headOid: null }} />);
 
       expect(divider()).toHaveLength(1);
       expect(precedes(screen.getByText('Hello there'), divider()[0])).toBe(true);
@@ -490,7 +513,7 @@ describe('ConversationTimeline', () => {
 
     it('should split a run at the first new commit and put the divider between the two headings', () => {
       const items = [commit({ id: 'k1', createdAt: before }), commit({ id: 'k2', createdAt: before }), commit({ id: 'k3', createdAt: after }), commit({ id: 'k4', createdAt: after })];
-      render(<ConversationTimeline conversation={makeConversation({ items })} newSince={since} />);
+      render(<ConversationTimeline conversation={makeConversation({ items })} newSince={{ time: since, headOid: null }} />);
 
       const headings = screen.getAllByText('added 2 commits');
       expect(headings).toHaveLength(2);
@@ -569,7 +592,7 @@ describe('ConversationTimeline', () => {
 
     it('should show the divider before a merged line that starts at the first new label change', () => {
       const items = [labeled('bug', 'l1', { createdAt: '2026-06-02T12:00:00Z' }), labeled('docs', 'l2', { createdAt: '2026-06-02T12:00:05Z' }), labeled('lint', 'l3', { createdAt: '2026-06-02T12:00:06Z' })];
-      render(<ConversationTimeline conversation={makeConversation({ items })} newSince="2026-06-02T12:00:03Z" />);
+      render(<ConversationTimeline conversation={makeConversation({ items })} newSince={{ time: '2026-06-02T12:00:03Z', headOid: null }} />);
 
       const dividers = screen.getAllByRole('separator', { name: 'New since you last read' });
       expect(dividers).toHaveLength(1);
