@@ -1,4 +1,4 @@
-import { MOCK_CASE_CI_BRANCH, MOCK_CASES_REPO, generateInbox, nextNumberIn, subjectTypes, type GenerateInboxOptions, type MockPullRequestConversation, type MockInbox, type MockThread, showsCheckStatus } from './generate-inbox';
+import { MOCK_CASE_CI_BRANCH, MOCK_CASES_REPO, generateInbox, nextNumberIn, pullRequestsOf, subjectTypes, type GenerateInboxOptions, type MockPullRequestConversation, type MockInbox, type MockThread, showsCheckStatus } from './generate-inbox';
 import { authorAssociationOf } from './repo-roles';
 
 const classifyReasons = ['assign', 'review_requested', 'author', 'mention', 'team_mention', 'approval_requested', 'security_alert'];
@@ -122,8 +122,8 @@ describe('generateInbox', () => {
   });
 
   it('should return the requested number of threads', () => {
-    // The 1000 generated threads, plus the 5 bot threads and the CI-only notification appended to a non-empty inbox.
-    expect(inboxFor({ threadCount: 1000 }).threads).toHaveLength(1006);
+    // The 1000 generated threads, plus the 5 bot threads, the CI-only notification, and the manual run appended to a non-empty inbox.
+    expect(inboxFor({ threadCount: 1000 }).threads).toHaveLength(1007);
   });
 
   it('should give every thread a unique id used by exactly one notification', () => {
@@ -604,6 +604,18 @@ describe('CI threads', () => {
     for (const skip of ['name', 'branch', 'conclusion', 'actor'] as const) {
       expect(matchingRuns(inbox, found as MockThread, skip).length).toBeGreaterThan(1);
     }
+  });
+
+  it('should seed an unread failure of a run started by hand, on a commit no pull request run shares', () => {
+    const inbox = inboxFor({ seed: 1 });
+    const manual = checkSuites(inbox).flatMap((thread) => matchingRuns(inbox, thread).flatMap((run) => (run.event === 'workflow_dispatch' ? [{ thread, run }] : [])));
+
+    expect(manual).toHaveLength(1);
+    const [{ thread, run }] = manual;
+    expect(thread.notification.unread).toBe(true);
+    expect(run.conclusion).toBe('failure');
+    expect(pullRequestsOf(inbox).some(({ repository, conversation }) => repository.full_name === run.repository.full_name && conversation.headRefName === run.head_branch)).toBe(false);
+    expect(inbox.workflowRuns.filter((other) => other.head_sha === run.head_sha)).toEqual([run]);
   });
 
   it('should name the signed-in user as the triggering actor of every matching run', () => {

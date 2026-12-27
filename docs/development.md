@@ -465,6 +465,8 @@ The CI ticks act on two pull requests that `mainuser` and `otheruser` each opene
 - **The first CI pull request** has its own notification and a CI notification. It is on the branch `feat/login-form` in `<account>/notes`. In `mainuser`'s default inbox it is #16.
 - **The CI-only pull request** has a CI notification and none of its own. It is "feat: export the list as CSV", on the branch `feat/export-csv` in `<account>/side-project`.
 
+Each of these accounts also has an unread failed run that belongs to no pull request, because the account started it by hand from the Actions tab. It is "Publish workflow run failed for main branch". Find it in the sidebar under `<account>` > `side-project`, not in Your PRs. No tick changes it.
+
 `mention` mentions the ticked account's own login (such as `@mainuser`). The response is `{ "kind": "...", "threads": { "<account>": "<threadId>" } }`, with one entry per ticked account.
 
 ### Control routes

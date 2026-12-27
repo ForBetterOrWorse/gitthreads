@@ -1,6 +1,6 @@
 import { http, HttpResponse, type RequestHandler } from 'msw';
 import {
-  addPullRequestRun,
+  addWorkflowRun,
   buildCiThread,
   CI_ONLY_BRANCH,
   CI_PULL_REQUEST_BRANCH,
@@ -441,10 +441,11 @@ function ciPullRequest(data: AccountData, branch: string) {
 /** Adds a run of the first CI pull request's newest commit and the CI notification it sends. */
 function ciRunTick(data: AccountData, outcome: 'succeeded' | 'failed', updatedAt: string): MockThread {
   const { repository, conversation } = ciPullRequest(data, CI_PULL_REQUEST_BRANCH);
-  addPullRequestRun(data.inbox, createRandom(data.version), {
+  addWorkflowRun(data.inbox, createRandom(data.version), {
     repository,
     workflow: TICK_WORKFLOW,
     branch: CI_PULL_REQUEST_BRANCH,
+    event: 'pull_request',
     headSha: conversation.headRefOid,
     conclusion: outcome === 'failed' ? 'failure' : 'success',
     actor: data.inbox.user.login,

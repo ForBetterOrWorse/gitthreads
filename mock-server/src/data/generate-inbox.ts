@@ -1054,7 +1054,7 @@ const seededCiForms: Record<string, { workflow: string; branch: string }> = {
   'failed#2': { workflow: 'Integration', branch: 'fix/retry-upload' },
 };
 
-const workflowIds: Record<string, number> = { CI: 101, Lint: 102, Tests: 103, Build: 104, Release: 105, Deploy: 106, Nightly: 107, Docs: 108, Integration: 109, E2E: 110, Package: 111 };
+const workflowIds: Record<string, number> = { CI: 101, Lint: 102, Tests: 103, Build: 104, Release: 105, Deploy: 106, Nightly: 107, Docs: 108, Integration: 109, E2E: 110, Package: 111, Publish: 112 };
 
 const commitMessages = [
   'Fix the settings loader\n\nThe loader read the file before the migration finished.',
@@ -2857,7 +2857,7 @@ interface RunSpec {
   conclusion: RunConclusion;
   attempt: number;
   actor: string;
-  event: 'push' | 'pull_request';
+  event: 'push' | 'pull_request' | 'workflow_dispatch';
   /** When the run finished, as a time before its notification. */
   finishedMs: number;
 }
@@ -2902,22 +2902,23 @@ function buildRun(repo: Repository, { id, workflow, branch, headSha, message, ru
   };
 }
 
-interface PullRequestRunSpec {
+interface AddedRunSpec {
   repository: Repository;
   workflow: string;
   branch: string;
+  event: RunSpec['event'];
   headSha: string;
   conclusion: 'success' | 'failure';
   actor: string;
   finishedMs: number;
 }
 
-/** Adds a run that a pull request started, with its jobs, numbered after the ones the inbox has. */
-export function addPullRequestRun(inbox: Pick<MockInbox, 'workflowRuns' | 'workflowJobs'>, r: Random, { repository, headSha, finishedMs, ...spec }: PullRequestRunSpec): void {
+/** Adds a run with its jobs, numbered after the ones the inbox has. */
+export function addWorkflowRun(inbox: Pick<MockInbox, 'workflowRuns' | 'workflowJobs'>, r: Random, { repository, headSha, finishedMs, ...spec }: AddedRunSpec): void {
   const id = inbox.workflowRuns.reduce((highest, run) => Math.max(highest, run.id), RUN_ID_BASE) + 1;
   const runNumber = inbox.workflowRuns.reduce((highest, run) => (run.repository.full_name === repository.full_name && run.name === spec.workflow ? Math.max(highest, run.run_number) : highest), 0) + 1;
   let jobId = inbox.workflowJobs.reduce((highest, job) => Math.max(highest, job.id), JOB_ID_BASE);
-  const run = buildRun(repository, { ...spec, id, runNumber, headSha, message: r.pick(commitMessages), event: 'pull_request', attempt: 1, createdMs: finishedMs - 2 * MINUTE_MS, finishedMs });
+  const run = buildRun(repository, { ...spec, id, runNumber, headSha, message: r.pick(commitMessages), attempt: 1, createdMs: finishedMs - 2 * MINUTE_MS, finishedMs });
   inbox.workflowRuns.push(run);
   inbox.workflowJobs.push(
     ...buildJobs(r, run, () => {
@@ -3613,10 +3614,32 @@ function addCiPullRequests(ctx: Context, inbox: Pick<MockInbox, 'threads' | 'wor
   };
   setCheckStatus(conversation, 'failing');
   const workflow = 'Package';
-  addPullRequestRun(inbox, r, { repository, workflow, branch: CI_ONLY_BRANCH, headSha: headRefOid, conclusion: 'failure', actor: ctx.login, finishedMs: CI_ONLY_NOTIFIED_MS - 20 * SECOND_MS });
+  addWorkflowRun(inbox, r, { repository, workflow, branch: CI_ONLY_BRANCH, event: 'pull_request', headSha: headRefOid, conclusion: 'failure', actor: ctx.login, finishedMs: CI_ONLY_NOTIFIED_MS - 20 * SECOND_MS });
   threads.push(buildCiThread(CI_ONLY_THREAD_ID, repository, { workflow, outcome: 'failed', branch: CI_ONLY_BRANCH }, toIso(CI_ONLY_NOTIFIED_MS)));
   threads.sort(compareThreads);
   return [{ repository, conversation }];
+}
+
+const MANUAL_RUN_SEED = 274_906_153;
+const MANUAL_RUN_THREAD_ID = '1960000001';
+const MANUAL_RUN_NOTIFIED_MS = BASE_TIME_MS - 4 * HOUR_MS;
+
+/**
+ * Adds a failed run that the signed-in user started by hand from the Actions tab, and its CI notification. Its commit is on no
+ * pull request, so the thread stays a workflow run. It draws nothing from the seeded streams, so every earlier thread keeps its
+ * ids and values.
+ */
+function addManualRun(ctx: Context, inbox: Pick<MockInbox, 'threads' | 'workflowRuns' | 'workflowJobs'>) {
+  const repository = ctx.repos.find((repo) => repo.owner.login === ctx.login && !repo.private);
+  if (!repository) {
+    throw new Error('The signed-in user has no public repository');
+  }
+  const r = createRandom(MANUAL_RUN_SEED);
+  const workflow = 'Publish';
+  const branch = 'main';
+  addWorkflowRun(inbox, r, { repository, workflow, branch, event: 'workflow_dispatch', headSha: hex40(r), conclusion: 'failure', actor: ctx.login, finishedMs: MANUAL_RUN_NOTIFIED_MS - 20 * SECOND_MS });
+  inbox.threads.push(buildCiThread(MANUAL_RUN_THREAD_ID, repository, { workflow, outcome: 'failed', branch }, toIso(MANUAL_RUN_NOTIFIED_MS)));
+  inbox.threads.sort(compareThreads);
 }
 
 /** Offsets the seed of the stream `addReviews` draws from, so it never repeats another stream. */
@@ -3677,6 +3700,7 @@ export function generateInbox({ seed = 1, threadCount = 200, login, userId, team
     addBotActivity(ctx, threads);
     unlistedPullRequests = addCiPullRequests(ctx, { threads, workflowRuns, workflowJobs }, failing);
     addReviews(createRandom(seed + REVIEWS_SEED_OFFSET), ctx, threads);
+    addManualRun(ctx, { threads, workflowRuns, workflowJobs });
   }
 
   // Added last: the seeded passes walk `threads` and `ctx.repos` and draw as they go, so a case placed earlier would change the
