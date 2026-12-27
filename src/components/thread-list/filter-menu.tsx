@@ -6,6 +6,7 @@ import {
   DotIcon,
   FilterIcon,
   GitMergeIcon,
+  GitPullRequestDraftIcon,
   GitPullRequestIcon,
   HistoryIcon,
   HubotIcon,
@@ -37,7 +38,7 @@ export type FilterGroup = { id: string; heading: string; options: FilterOption[]
 /** The groups with fixed choices that the inbox lists share. Team choices come from the list. */
 type InboxGroupId = Exclude<keyof ListFilters, 'teams' | 'reminders'>;
 
-/** Status and check icons and colors match those on thread rows, so each reads the same in both places. Open, Draft, and Closed cover pull requests and issues, so each uses a circle icon and not the pull request one. */
+/** Status and check icons and colors match those on thread rows, so each reads the same in both places. Mixed lists use the issue icon for states shared by pull requests and issues; authored lists use their subject's draft icon. */
 const INBOX_OPTIONS: Record<InboxGroupId, FilterOption[]> = {
   types: [
     { value: 'pull-request', label: 'Pull requests', icon: GitPullRequestIcon, tone: 'muted' },
@@ -86,7 +87,17 @@ export function inboxFilterGroups(authoredSubject: 'pr' | 'issue' | null, teams:
         return { id, heading: INBOX_HEADINGS[id], options };
       }
       if (id === 'statuses') {
-        return { id, heading: INBOX_HEADINGS[id], options: options.filter((option) => AUTHORED_STATUSES[authoredSubject].includes(option.value)) };
+        const filteredOptions = options.filter((option) => AUTHORED_STATUSES[authoredSubject].includes(option.value));
+        return {
+          id,
+          heading: INBOX_HEADINGS[id],
+          options: filteredOptions.map((option) => {
+            if (option.value !== 'draft') {
+              return option;
+            }
+            return { ...option, icon: authoredSubject === 'pr' ? GitPullRequestDraftIcon : IssueDraftIcon };
+          }),
+        };
       }
       // Only pull requests have checks.
       const shown = id === 'readStates' || (id === 'checks' && authoredSubject === 'pr');
