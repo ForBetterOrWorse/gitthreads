@@ -36,9 +36,11 @@ Each Need attention category, and the rule that gives a thread that category:
 | Mentioned your team          | `team_mention`        | A comment mentions one of the user's teams and not the user.                              |
 | Requested your review        | `review_requested`    | A review request names the user. GitHub's reason covers personal and team requests alike. |
 | Requested your team's review | `review_requested`    | A review request names one of the user's teams and not the user.                          |
-| Assigned                     | `assign`              | Someone assigned the user.                                                                |
+| Assigned you                 | `assign`              | Someone assigned the user.                                                                |
 | Approval requests            | `approval_requested`  | GitHub's reason is `approval_requested`.                                                  |
 | Security alerts              | `security_alert`      | GitHub's reason is `security_alert`, or the thread is a security advisory.                |
+
+Assignments have no team category, because GitHub can't assign a team. A team can be added to a security advisory as a collaborator, and a notification about that is a Security alert (`docs/adr/2026-12-27-no-team-assignment-category.md`).
 
 Approval requests, Security alerts, and mentions on commits and releases come from GitHub's `reason`. A security advisory, such as a privately reported vulnerability, is a Security alert whatever its reason, because GitHub gives it the reason of an ordinary thread, such as `comment`. Every other category comes from the thread's events since the user last read it, and ignores `reason`, so a thread whose reason is `assign` can still have a Mentioned you item. A thread with any other reason and no such event has no category.
 
@@ -183,6 +185,7 @@ An uploaded video opens on GitHub in the browser, from a link. The address GitHu
 
 Known gaps:
 
+- A security advisory shows no details, only a way to open GitHub. Its notification doesn't say which advisory it is about, so the app would have to list the repository's advisories and match one by title (`docs/api-notes.md`, "Security advisories").
 - A row the user's token cannot read, such as a cross-reference from a private repository, is hidden, as on GitHub. The saved conversation keeps it hidden until the thread next updates, even after the user gains access (`docs/adr/2026-12-07-hide-unreadable-rows.md`).
 - When the user loses access to an issue or discussion, its saved conversation shows no error until the thread updates, because opening a current copy sends no request. A pull request shows it on open, through its checks request.
 

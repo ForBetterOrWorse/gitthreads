@@ -2,7 +2,7 @@ import type { UpdateKind } from '../../ipc/bindings/UpdateKind';
 
 /**
  * What happened, in event wording. The parent Need attention list shows a row's categories ("Requested your review") beside its update
- * label, so no update label repeats a category label ("Assigned").
+ * label, so no update label repeats a category label ("Assigned you").
  */
 export const UPDATE_LABELS: Record<UpdateKind, string> = {
   opened: 'Opened',
