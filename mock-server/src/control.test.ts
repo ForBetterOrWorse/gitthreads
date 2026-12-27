@@ -245,7 +245,7 @@ describe('POST /__mock/tick', () => {
           conversation.kind === 'issue' &&
           conversation.state === 'OPEN' &&
           conversation.author.login !== user.login &&
-          notification.repository.full_name !== 'mock-org/error-cases' &&
+          notification.repository.full_name !== 'mock-org/mock-cases' &&
           notification.reason !== 'mention' &&
           notification.reason !== 'team_mention'
       )

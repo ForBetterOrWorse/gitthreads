@@ -405,7 +405,7 @@ describe('PullRequestChecks', () => {
 
     expect(conflictedResponse.body.data?.repository.pullRequest).toMatchObject({ state: 'OPEN', mergeable: 'CONFLICTING' });
     expect(cleanResponse.body.data?.repository.pullRequest).toMatchObject({ mergeable: 'MERGEABLE' });
-    expect(conflict.thread.notification.repository.full_name).not.toBe('mock-org/error-cases');
+    expect(conflict.thread.notification.repository.full_name).not.toBe('mock-org/mock-cases');
   });
 
   it('should return a failing pull request with one check of every state GitHub shows', async () => {
@@ -531,7 +531,7 @@ describe('PullRequestConversation with an unreadable cross-reference', () => {
 
     expect(status).toBe(200);
     expect(body.data?.repository.pullRequest.title).toBe(conversation.title);
-    expect(body.data?.repository.pullRequest.timelineItems.nodes).toMatchObject([{ id: 'IC_error_case_first' }, null, { id: 'IC_error_case_second' }]);
+    expect(body.data?.repository.pullRequest.timelineItems.nodes).toMatchObject([{ id: 'IC_mock_case_first' }, null, { id: 'IC_mock_case_second' }]);
     expect(body.errors).toHaveLength(1);
     expect(body.errors?.[0]).toMatchObject({ type: 'FORBIDDEN', path: ['repository', 'pullRequest', 'timelineItems', 'nodes', 1, 'source'] });
   });
@@ -1311,7 +1311,7 @@ describe('auth and scenarios', () => {
   });
 });
 
-describe('error-case threads', () => {
+describe('mock-case threads', () => {
   type Kind = 'serverError' | 'rateLimited' | 'forbidden' | 'notFound' | 'restricted' | 'branchProtected' | 'httpError';
   type FailingOperation = 'IssueConversation' | 'PullRequestConversation' | 'DiscussionConversation' | 'CommitConversation' | 'PullRequestChecks' | 'DeleteRef';
 
@@ -1347,16 +1347,16 @@ describe('error-case threads', () => {
     DeleteRef: ['deleteRef'],
   };
 
-  function errorCase(state: MockState, title: string) {
+  function mockCase(state: MockState, title: string) {
     const thread = state.accounts.mainuser.inbox.threads.find((candidate) => candidate.notification.subject.title === title);
     if (!thread) {
-      throw new Error(`No error case titled ${title}`);
+      throw new Error(`No mock case titled ${title}`);
     }
     return { thread, conversation: thread.conversation, ...split(thread.notification.repository.full_name) };
   }
 
   function pullRequestOf(state: MockState, title: string) {
-    const found = errorCase(state, title);
+    const found = mockCase(state, title);
     if (found.conversation.kind !== 'pullRequest') {
       throw new Error(`${title} is not a pull request`);
     }
@@ -1390,7 +1390,7 @@ describe('error-case threads', () => {
     }
   }
 
-  function variablesFor(operation: FailingOperation, { conversation, owner, name }: ReturnType<typeof errorCase>) {
+  function variablesFor(operation: FailingOperation, { conversation, owner, name }: ReturnType<typeof mockCase>) {
     switch (conversation.kind) {
       case 'pullRequest':
         return operation === 'DeleteRef' ? { refId: conversation.headRef?.id } : { owner, name, number: conversation.number };
@@ -1407,7 +1407,7 @@ describe('error-case threads', () => {
   it.each(cases)('should fail %s with its planned response', async (title, operation, kind) => {
     const state = createState();
 
-    const response = await run(state, operation, variablesFor(operation, errorCase(state, title)));
+    const response = await run(state, operation, variablesFor(operation, mockCase(state, title)));
 
     expect(response).toEqual(plannedResponse(kind, paths[operation]));
   });
@@ -1417,7 +1417,7 @@ describe('error-case threads', () => {
 
   it.each(activityCases)('should answer the activity check of %s', async (title, field) => {
     const state = createState();
-    const { conversation, owner, name } = errorCase(state, title);
+    const { conversation, owner, name } = mockCase(state, title);
     const number = 'number' in conversation ? conversation.number : null;
 
     const { body } = await runBatch(state, [{ owner, name, number: Number(number), field }]);
@@ -1428,7 +1428,7 @@ describe('error-case threads', () => {
 
   it('should find the discussion case by its title, as the app does before it asks for the conversation', async () => {
     const state = createState();
-    const { conversation, owner, name } = errorCase(state, 'Conversation: discussion not found');
+    const { conversation, owner, name } = mockCase(state, 'Conversation: discussion not found');
 
     const { body } = await run(state, 'FindDiscussion', { query: `repo:${owner}/${name} in:title "Conversation: discussion not found"` });
 
@@ -1453,7 +1453,7 @@ describe('error-case threads', () => {
 
   it('should keep the head branch of a Delete branch case after its failure, so it can be retried', async () => {
     const state = createState();
-    const { conversation } = errorCase(state, 'Delete branch: branch protection');
+    const { conversation } = mockCase(state, 'Delete branch: branch protection');
     const refId = conversation.kind === 'pullRequest' ? conversation.headRef?.id : null;
     const version = state.accounts.mainuser.version;
 
@@ -1467,7 +1467,7 @@ describe('error-case threads', () => {
 
   it('should delete the branch of a deletable case, so a bulk run can work through them', async () => {
     const state = createState();
-    const { conversation } = errorCase(state, 'Delete branch: merged pull request 1');
+    const { conversation } = mockCase(state, 'Delete branch: merged pull request 1');
     const refId = conversation.kind === 'pullRequest' ? conversation.headRef?.id : null;
 
     const { body } = await run(state, 'DeleteRef', { refId });
@@ -1497,7 +1497,7 @@ describe('error-case threads', () => {
 
     it.each(refreshCases)('should answer %s until a listing shows its new activity, then fail with its planned response', async (title, kind) => {
       const state = createState();
-      const found = errorCase(state, title);
+      const found = mockCase(state, title);
       const variables = variablesFor('IssueConversation', found);
       const version = state.accounts.mainuser.version;
 
@@ -1518,7 +1518,7 @@ describe('error-case threads', () => {
 
     it('should answer a refresh case again after a reset', async () => {
       const state = createState();
-      const variables = variablesFor('IssueConversation', errorCase(state, 'Refresh: server error'));
+      const variables = variablesFor('IssueConversation', mockCase(state, 'Refresh: server error'));
       await run(state, 'IssueConversation', variables);
       await listNotifications(state);
 
@@ -1577,10 +1577,10 @@ describe('error-case threads', () => {
 });
 
 describe('forbidden-repo scenario', () => {
-  it('should lock the same repository whether or not the inbox holds the error cases', () => {
+  it('should lock the same repository whether or not the inbox holds the mock cases', () => {
     const options = { seed: 1, threadCount: 200, login: 'mainuser', userId: 1001 };
 
-    expect(findForbiddenRepo(generateInbox({ ...options, errorCases: true }))).toBe(findForbiddenRepo(generateInbox(options)));
+    expect(findForbiddenRepo(generateInbox({ ...options, mockCases: true }))).toBe(findForbiddenRepo(generateInbox(options)));
   });
 
   it('should answer FORBIDDEN for that repository', async () => {

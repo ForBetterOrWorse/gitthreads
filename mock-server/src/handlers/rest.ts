@@ -136,7 +136,7 @@ export function createRestHandlers(state: MockState): RequestHandler[] {
 
   const notFound = () => HttpResponse.json({ message: 'Not Found' }, { status: 404 });
 
-  /** The answer of an error case whose conversation request fails, or null to answer normally. The REST cases fail only as not found. */
+  /** The answer of a mock case whose conversation request fails, or null to answer normally. The REST cases fail only as not found. */
   const conversationFailure = ({ failure, notification }: MockThread): Response | null => {
     if (failure?.operation !== 'conversation') {
       return null;
@@ -230,7 +230,7 @@ export function createRestHandlers(state: MockState): RequestHandler[] {
           headers.link = link;
         }
         const listed = visible.slice((page - 1) * perPage, page * perPage);
-        // A refresh error case fails once the app has seen its moved `updated_at`, which this listing shows.
+        // A refresh mock case fails once the app has seen its moved `updated_at`, which this listing shows.
         for (const notification of listed) {
           const first = firstAnswers.get(notification.id);
           if (first) {

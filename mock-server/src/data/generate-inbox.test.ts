@@ -1,4 +1,4 @@
-import { ERROR_CASE_CI_BRANCH, ERROR_CASES_REPO, generateInbox, nextNumberIn, subjectTypes, type GenerateInboxOptions, type MockPullRequestConversation, type MockInbox, type MockThread, showsCheckStatus } from './generate-inbox';
+import { MOCK_CASE_CI_BRANCH, MOCK_CASES_REPO, generateInbox, nextNumberIn, subjectTypes, type GenerateInboxOptions, type MockPullRequestConversation, type MockInbox, type MockThread, showsCheckStatus } from './generate-inbox';
 import { authorAssociationOf } from './repo-roles';
 
 const classifyReasons = ['assign', 'review_requested', 'author', 'mention', 'team_mention', 'approval_requested', 'security_alert'];
@@ -21,9 +21,9 @@ describe('generateInbox', () => {
     const tags = new Set<string>();
     const statuses = new Set<string>();
     let openWithoutStatus = 0;
-    for (const { notification, conversation } of inboxFor({ seed: 1, threadCount: 200, errorCases: true }).threads) {
+    for (const { notification, conversation } of inboxFor({ seed: 1, threadCount: 200, mockCases: true }).threads) {
       const repo = notification.repository.full_name;
-      if (repo === ERROR_CASES_REPO || (conversation.kind !== 'issue' && conversation.kind !== 'pullRequest' && conversation.kind !== 'discussion')) {
+      if (repo === MOCK_CASES_REPO || (conversation.kind !== 'issue' && conversation.kind !== 'pullRequest' && conversation.kind !== 'discussion')) {
         continue;
       }
       tags.add(authorAssociationOf(repo, conversation.author));
@@ -51,9 +51,9 @@ describe('generateInbox', () => {
     }
   });
 
-  describe('error cases', () => {
+  describe('mock cases', () => {
     const THREAD_COUNT = 200;
-    const withCases = inboxFor({ seed: 1, threadCount: THREAD_COUNT, errorCases: true });
+    const withCases = inboxFor({ seed: 1, threadCount: THREAD_COUNT, mockCases: true });
     const errorThreads = withCases.threads.filter((thread) => thread.failure !== undefined || thread.branchChange !== undefined);
 
     it('should leave every generated thread, repository, and workflow run as the inbox without them', () => {
@@ -71,7 +71,7 @@ describe('generateInbox', () => {
       expect(errorThreads).toHaveLength(34);
       expect(new Set(withCases.threads.map(({ notification }) => notification.id)).size).toBe(withCases.threads.length);
       for (const { notification } of errorThreads) {
-        expect(notification.repository).toMatchObject({ full_name: ERROR_CASES_REPO, private: false });
+        expect(notification.repository).toMatchObject({ full_name: MOCK_CASES_REPO, private: false });
         expect(notification.unread).toBe(false);
         expect(Date.parse(notification.updated_at)).toBeLessThan(oldestGenerated);
       }
@@ -83,7 +83,7 @@ describe('generateInbox', () => {
       const parsed = /^(.+) workflow run(?:, Attempt #\d+)? (?:succeeded|failed at startup|failed|cancelled|skipped) for (\S+) branch$/.exec(ci?.notification.subject.title ?? '');
 
       expect(parsed?.[1]).toBe('Conversation: CI run not found');
-      expect(parsed?.[2]).toBe(ERROR_CASE_CI_BRANCH);
+      expect(parsed?.[2]).toBe(MOCK_CASE_CI_BRANCH);
     });
 
     it('should hold enough deletable merged pull requests by the user to watch a bulk run', () => {
