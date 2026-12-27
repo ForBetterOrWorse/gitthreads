@@ -272,6 +272,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
           {conversation.kind === 'pullRequest' && (
             <PrChecks
               key={`checks:${thread.id}`}
+              className={styles.checksSection}
               threadId={thread.id}
               updatedAt={thread.updatedAt}
               checksUrl={`${conversation.htmlUrl}/checks`}

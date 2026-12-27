@@ -163,6 +163,7 @@ function isLaterThan(time: string | null, since: string): boolean {
 }
 
 type PrChecksProps = {
+  className?: string;
   threadId: string;
   /** The thread's update time. When it moves, the checks are fetched again. */
   updatedAt: string;
@@ -186,7 +187,7 @@ function describesPullRequest(error: FetchError): boolean {
 }
 
 /** Fetches the pull request's current checks when it mounts and again when the thread updates, held while the window is hidden. It stores none of them. */
-export function PrChecks({ threadId, updatedAt, checksUrl, changedSince = null, onPullRequestError, onHeadCommit, onConversationOutdated, statedAbove }: PrChecksProps) {
+export function PrChecks({ className, threadId, updatedAt, checksUrl, changedSince = null, onPullRequestError, onHeadCommit, onConversationOutdated, statedAbove }: PrChecksProps) {
   async function fetchChecks(id: string): Promise<PullRequestChecks> {
     const answer = await fetchPrChecks(id);
     // Rust reports a change once, because it drops the saved copy then. So the pane is told here, even when the answer comes too late to show.
@@ -280,7 +281,7 @@ export function PrChecks({ threadId, updatedAt, checksUrl, changedSince = null, 
   return (
     <>
       {changed && <NewDivider label={CHECKS_CHANGED_TEXT} />}
-      <section ref={sectionRef} tabIndex={-1} aria-label="PR checks">
+      <section ref={sectionRef} tabIndex={-1} aria-label="PR checks" className={className}>
         {content}
       </section>
     </>

@@ -19,6 +19,7 @@ import {
   type MockTimelineItem,
 } from '../data/generate-inbox';
 import { authorAssociationOf, repoOfUrl, viewerPermissionOf } from '../data/repo-roles';
+import { mockAvatarUrl } from '../data/avatar';
 
 type ConversationItem = MockTimelineItem;
 
@@ -146,7 +147,7 @@ function eventNode(event: MockStateEvent) {
     __typename: eventTypenames[event.event],
     id: event.id,
     createdAt: event.createdAt,
-    actor: event.actor === null ? null : { login: event.actor },
+    actor: event.actor === null ? null : actorNode(event.actor),
     ...(event.event === 'closed'
       ? {
           stateReason: event.stateReason,
@@ -161,6 +162,10 @@ function eventNode(event: MockStateEvent) {
         }
       : {}),
   };
+}
+
+function actorNode(login: string) {
+  return { login, avatarUrl: mockAvatarUrl(login) };
 }
 
 function closerNode(closer: MockCloser) {
@@ -178,11 +183,11 @@ function conversationReviewerNode(reviewer: MockReviewRequest['reviewer']) {
 }
 
 function reviewRequestedNode(item: MockReviewRequest) {
-  return { __typename: 'ReviewRequestedEvent', id: item.id, createdAt: item.createdAt, actor: { login: item.actor }, requestedReviewer: conversationReviewerNode(item.reviewer) };
+  return { __typename: 'ReviewRequestedEvent', id: item.id, createdAt: item.createdAt, actor: actorNode(item.actor), requestedReviewer: conversationReviewerNode(item.reviewer) };
 }
 
 function assignedNode(item: MockAssignment) {
-  return { __typename: 'AssignedEvent', id: item.id, createdAt: item.createdAt, actor: { login: item.actor }, assignee: { __typename: 'User', login: item.assignee } };
+  return { __typename: 'AssignedEvent', id: item.id, createdAt: item.createdAt, actor: actorNode(item.actor), assignee: { __typename: 'User', login: item.assignee } };
 }
 
 /** A mock conversation's node id. Mock conversations have none of their own, and their URL is unique. */
@@ -224,7 +229,7 @@ interface OwnConversation {
 const AUTO_MERGE_TYPENAMES = { 'auto-merge-enabled': 'AutoMergeEnabledEvent', 'auto-squash-enabled': 'AutoSquashEnabledEvent', 'auto-rebase-enabled': 'AutoRebaseEnabledEvent' } as const;
 
 function conversationOnlyNode(item: MockConversationOnlyItem, own: OwnConversation) {
-  const actor = 'actor' in item ? { login: item.actor } : null;
+  const actor = 'actor' in item ? actorNode(item.actor) : null;
   switch (item.type) {
     case 'commit':
       return {

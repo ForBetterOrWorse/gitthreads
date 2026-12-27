@@ -2038,6 +2038,7 @@ pub struct ConversationEvent {
     pub kind: EventKind,
     /// The login of who caused the event. `None` when GitHub no longer returns that account, or, for an auto-merge event, when neither the user who turned it on or off nor the actor is returned (GitHub turned auto-merge off itself).
     pub actor: Option<String>,
+    pub actor_avatar_url: Option<String>,
     pub created_at: String,
 }
 

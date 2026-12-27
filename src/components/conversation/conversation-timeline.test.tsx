@@ -40,8 +40,8 @@ function entry(overrides: Partial<ConversationEntry> = {}): ConversationEntry {
   };
 }
 
-function event(kind: EventKind = merged, overrides: Partial<Pick<ConversationEvent, 'id' | 'actor' | 'createdAt'>> = {}): ConversationEvent {
-  return { type: 'event', id: 'e1', actor: 'hubot', createdAt: '2026-06-02T12:00:00Z', ...kind, ...overrides };
+function event(kind: EventKind = merged, overrides: Partial<Pick<ConversationEvent, 'id' | 'actor' | 'actorAvatarUrl' | 'createdAt'>> = {}): ConversationEvent {
+  return { type: 'event', id: 'e1', actor: 'hubot', actorAvatarUrl: null, createdAt: '2026-06-02T12:00:00Z', ...kind, ...overrides };
 }
 
 function commit(overrides: Partial<ConversationCommit> = {}): ConversationCommit {
@@ -185,6 +185,13 @@ describe('ConversationTimeline', () => {
 
     expect(screen.getByRole('img', { name: 'ada' })).toBeInTheDocument();
     expect(screen.queryByText(/references this/)).not.toBeInTheDocument();
+  });
+
+  it('should show the avatar of the person who merged the pull request', () => {
+    const item = event(merged, { actorAvatarUrl: 'https://avatars.githubusercontent.com/u/42' });
+    render(<ConversationTimeline conversation={makeConversation({ items: [item] })} />);
+
+    expect(screen.getByRole('presentation')).toHaveAttribute('src', 'https://avatars.githubusercontent.com/u/42?s=80');
   });
 
   it.each<[string, EventKind]>([

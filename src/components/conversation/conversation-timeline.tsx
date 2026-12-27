@@ -1110,6 +1110,7 @@ function EventLine({ event }: { event: ConversationEvent }) {
   }
   return (
     <span className={styles.eventText}>
+      <EventAvatar url={event.actorAvatarUrl} />
       <span className={styles.identity}>{event.actor ?? GHOST.login}</span> {eventVerb(event)} <RelativeTime date={new Date(event.createdAt)} />
       {(event.event === 'connected' || event.event === 'disconnected') && <LinkedReference linked={event.linked} />}
       {event.event === 'crossReferenced' && <LinkedReference linked={event.source} />}
@@ -1121,6 +1122,11 @@ function EventLine({ event }: { event: ConversationEvent }) {
       )}
     </span>
   );
+}
+
+/** The avatar before a login in a line of text. The login names the person, so the image has no text of its own. */
+function EventAvatar({ url }: { url: string | null }) {
+  return url === null ? null : <Avatar loading="lazy" className={styles.eventAvatar} src={sizedAvatarUrl(url)} size={20} alt="" />;
 }
 
 /** One line for several label changes by one actor, worded as GitHub words it: the added labels, then the removed ones, then "labels". */
@@ -1137,6 +1143,7 @@ function LabelsLine({ changes }: { changes: LabelSegment[] }) {
     ));
   return (
     <span className={styles.eventText}>
+      <EventAvatar url={first.actorAvatarUrl} />
       <span className={styles.identity}>{first.actor ?? GHOST.login}</span>
       {added.length > 0 && <> added{pills(added)}</>}
       {added.length > 0 && removed.length > 0 && ' and'}
@@ -1146,7 +1153,7 @@ function LabelsLine({ changes }: { changes: LabelSegment[] }) {
 }
 
 /** GitHub's "added N commits" heading over a run of commits. A single commit has none. */
-function CommitsHeading({ author, count }: { author: string | null; count: number }) {
+function CommitsHeading({ author, avatarUrl, count }: { author: string | null; avatarUrl: string | null; count: number }) {
   return (
     <Timeline.Item className={styles.eventItem}>
       <Timeline.Badge>
@@ -1154,6 +1161,7 @@ function CommitsHeading({ author, count }: { author: string | null; count: numbe
       </Timeline.Badge>
       <Timeline.Body>
         <span className={styles.eventText}>
+          <EventAvatar url={avatarUrl} />
           <span className={styles.identity}>{author ?? GHOST.login}</span> added {count} commits
         </span>
       </Timeline.Body>
@@ -1248,7 +1256,7 @@ export const ConversationTimeline = memo(function ConversationTimeline({ convers
             return (
               <Fragment key={`commits:${first.item.id}`}>
                 {index > 0 && first.item.id === firstNewId && <NewDivider />}
-                {unit.commits.length > 1 && <CommitsHeading author={unit.author} count={unit.commits.length} />}
+                {unit.commits.length > 1 && <CommitsHeading author={unit.author} avatarUrl={first.item.author?.avatarUrl ?? null} count={unit.commits.length} />}
                 {unit.commits.map(({ item }, position) => (
                   <CommitRow key={item.id} commit={item} headCommit={headCommit} focusId={focusId} condensed={position > 0} />
                 ))}

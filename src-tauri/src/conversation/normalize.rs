@@ -23,7 +23,7 @@ const GITHUB_PREFIX: &str = "https://github.com/";
 pub const REVIEW_COMMENT_LIMIT: i64 = 50;
 /// The output format of the normalizers. A cached conversation written in another format is fetched
 /// again, so bump this whenever a change would make an old cached payload show less than a fresh fetch.
-pub const CONVERSATION_FORMAT: i64 = 19;
+pub const CONVERSATION_FORMAT: i64 = 20;
 /// The reply count the discussion query fetches per comment. A comment with more shows "More on
 /// GitHub".
 pub const DISCUSSION_REPLY_LIMIT: i64 = 50;
@@ -56,8 +56,10 @@ pub struct RawAuthor {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RawActor {
     pub login: String,
+    pub avatar_url: Option<String>,
 }
 
 /// A requested reviewer or an assignee. A user, bot, mannequin, or organization has a `login`; a team has a
@@ -1206,17 +1208,19 @@ fn timeline_item(
     mut node: RawNode,
 ) -> Option<ConversationItem> {
     if let Some(kind) = event_kind(timeline, &mut node) {
+        let actor = node
+            .enabler
+            .or(node.disabler)
+            .or(node.enqueuer)
+            .or(node.actor);
+        let actor_avatar_url = actor.as_ref().and_then(|actor| actor.avatar_url.clone());
         return Some(ConversationItem::Event(ConversationEvent {
             tag: EventTag::Event,
             id: node.id.unwrap_or_default(),
             kind,
             // An auto-merge row names the user who turned it on or off, as GitHub's row does. The actor covers a payload without one.
-            actor: node
-                .enabler
-                .or(node.disabler)
-                .or(node.enqueuer)
-                .or(node.actor)
-                .map(|actor| actor.login),
+            actor: actor.map(|actor| actor.login),
+            actor_avatar_url,
             created_at: node.created_at.unwrap_or_default(),
         }));
     }
@@ -3074,6 +3078,28 @@ mod tests {
                 .collect();
             assert_eq!(actors, [Some("alice".into()), Some("bob".into()), None]);
         }
+    }
+
+    #[test]
+    fn should_keep_the_avatar_of_the_user_named_in_an_event() {
+        let mut merged = event_node("MergedEvent", "EV_1");
+        merged["actor"] = author_json("bob");
+        let mut queued = event_node("AddedToMergeQueueEvent", "EV_2");
+        queued["actor"] = author_json("bob");
+        queued["enqueuer"] = author_json("alice");
+        let conversation =
+            normalize_pull_request(&meta(), pull_request(json!({}), vec![merged, queued]));
+        let events: Vec<_> = conversation.items[1..].iter().map(event_of).collect();
+        assert_eq!(events[0].actor.as_deref(), Some("bob"));
+        assert_eq!(
+            events[0].actor_avatar_url.as_deref(),
+            Some("https://avatars.githubusercontent.com/bob")
+        );
+        assert_eq!(events[1].actor.as_deref(), Some("alice"));
+        assert_eq!(
+            events[1].actor_avatar_url.as_deref(),
+            Some("https://avatars.githubusercontent.com/alice")
+        );
     }
 
     #[test]

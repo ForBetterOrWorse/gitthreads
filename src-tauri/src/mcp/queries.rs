@@ -873,6 +873,7 @@ mod tests {
                         subject: Some("acme/core-team".into()),
                     },
                     actor: Some("octo".into()),
+                    actor_avatar_url: None,
                     created_at: "2026-11-17T02:00:00Z".into(),
                 }),
             ],

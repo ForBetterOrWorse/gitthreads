@@ -3,6 +3,7 @@
   createdAt
   actor {
     login
+    avatarUrl
   }
   project {
     title

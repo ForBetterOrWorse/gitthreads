@@ -111,6 +111,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             stateReason
             actor {
               login
+              avatarUrl
             }
             closer {
               __typename
@@ -158,6 +159,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             createdAt
             actor {
               login
+              avatarUrl
             }
           }
           ... on ConnectedEvent {
@@ -165,6 +167,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             createdAt
             actor {
               login
+              avatarUrl
             }
             isCrossRepository
             source {
@@ -215,6 +218,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             createdAt
             actor {
               login
+              avatarUrl
             }
             isCrossRepository
             source {
@@ -265,6 +269,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             createdAt
             actor {
               login
+              avatarUrl
             }
             label {
               name
@@ -275,6 +280,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             createdAt
             actor {
               login
+              avatarUrl
             }
             label {
               name
@@ -285,6 +291,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             createdAt
             actor {
               login
+              avatarUrl
             }
             milestoneTitle
           }
@@ -293,6 +300,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             createdAt
             actor {
               login
+              avatarUrl
             }
             milestoneTitle
           }
@@ -301,6 +309,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             createdAt
             actor {
               login
+              avatarUrl
             }
             previousTitle
             currentTitle
@@ -310,6 +319,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             createdAt
             actor {
               login
+              avatarUrl
             }
             assignee {
               __typename
@@ -332,6 +342,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             createdAt
             actor {
               login
+              avatarUrl
             }
             isCrossRepository
             willCloseTarget
@@ -362,6 +373,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             createdAt
             actor {
               login
+              avatarUrl
             }
             isCrossRepository
             commitRepository {
@@ -385,6 +397,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             createdAt
             actor {
               login
+              avatarUrl
             }
             lockReason
           }
@@ -393,6 +406,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             createdAt
             actor {
               login
+              avatarUrl
             }
           }
           ... on TransferredEvent {
@@ -400,6 +414,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             createdAt
             actor {
               login
+              avatarUrl
             }
             fromRepository {
               nameWithOwner
@@ -410,6 +425,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             createdAt
             actor {
               login
+              avatarUrl
             }
           }
           ... on UnpinnedEvent {
@@ -417,6 +433,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             createdAt
             actor {
               login
+              avatarUrl
             }
           }
           ... on MarkedAsDuplicateEvent {
@@ -424,6 +441,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             createdAt
             actor {
               login
+              avatarUrl
             }
             isCrossRepository
             canonical {
@@ -474,6 +492,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             createdAt
             actor {
               login
+              avatarUrl
             }
             isCrossRepository
             canonical {
@@ -524,6 +543,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             createdAt
             actor {
               login
+              avatarUrl
             }
             parent {
               __typename
@@ -540,6 +560,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             createdAt
             actor {
               login
+              avatarUrl
             }
             parent {
               __typename
@@ -556,6 +577,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             createdAt
             actor {
               login
+              avatarUrl
             }
             subIssue {
               __typename
@@ -572,6 +594,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             createdAt
             actor {
               login
+              avatarUrl
             }
             subIssue {
               __typename
@@ -588,6 +611,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             createdAt
             actor {
               login
+              avatarUrl
             }
             issueType {
               name
@@ -598,6 +622,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             createdAt
             actor {
               login
+              avatarUrl
             }
             issueType {
               name
@@ -608,6 +633,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             createdAt
             actor {
               login
+              avatarUrl
             }
             issueType {
               name
@@ -621,6 +647,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             createdAt
             actor {
               login
+              avatarUrl
             }
             issueField {
               __typename
@@ -650,6 +677,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             createdAt
             actor {
               login
+              avatarUrl
             }
             issueField {
               __typename
@@ -683,6 +711,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             createdAt
             actor {
               login
+              avatarUrl
             }
             issueField {
               __typename
@@ -711,6 +740,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             createdAt
             actor {
               login
+              avatarUrl
             }
             blockingIssue {
               __typename
@@ -727,6 +757,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             createdAt
             actor {
               login
+              avatarUrl
             }
             blockingIssue {
               __typename
@@ -743,6 +774,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             createdAt
             actor {
               login
+              avatarUrl
             }
             blockedIssue {
               __typename
@@ -759,6 +791,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             createdAt
             actor {
               login
+              avatarUrl
             }
             blockedIssue {
               __typename
@@ -775,6 +808,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             createdAt
             actor {
               login
+              avatarUrl
             }
             discussion {
               number
@@ -787,6 +821,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             createdAt
             actor {
               login
+              avatarUrl
             }
             deletedCommentAuthor {
               login
@@ -797,6 +832,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             createdAt
             actor {
               login
+              avatarUrl
             }
             blockDuration
             blockedUser: subject {
@@ -808,6 +844,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             createdAt
             actor {
               login
+              avatarUrl
             }
             issueComment {
               url
@@ -818,6 +855,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             createdAt
             actor {
               login
+              avatarUrl
             }
             issueComment {
               url
@@ -828,6 +866,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             createdAt
             actor {
               login
+              avatarUrl
             }
             assignee {
               __typename
