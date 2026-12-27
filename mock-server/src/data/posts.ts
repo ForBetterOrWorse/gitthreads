@@ -78,7 +78,7 @@ export function quoteExchange(): { quoted: RenderedBody; reply: RenderedBody } {
   };
 }
 
-function distinct(r: Random, items: readonly string[], count: number): string[] {
+export function distinct(r: Random, items: readonly string[], count: number): string[] {
   const pool = [...items];
   return Array.from({ length: count }, () => pool.splice(r.int(0, pool.length - 1), 1)[0]);
 }

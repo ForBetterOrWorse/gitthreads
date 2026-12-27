@@ -1,7 +1,7 @@
 import type { components } from '@octokit/openapi-types';
 import { mockAvatarUrl } from './avatar';
 import { escapeHtml, paragraph, paragraphHtml, type RenderedBody } from './markdown';
-import { discussionPost, issuePost, pullRequestPost, quoteExchange } from './posts';
+import { discussionPost, distinct, issuePost, pullRequestPost, quoteExchange } from './posts';
 import { createRandom, type Random, type WeightedEntry } from './random';
 import { viewerPermissionOf } from './repo-roles';
 
@@ -2675,6 +2675,49 @@ function addLabelBursts(r: Random, threads: MockThread[]) {
   }
 }
 
+/** Offsets the seed of the stream `addRepositoryLabels` draws from, so it never repeats another stream. */
+const REPOSITORY_LABELS_SEED_OFFSET = 879_190_747;
+
+/** Labels a repository defines for itself. None is in `mockLabels`, so a later `unlabeled` event never removes one. */
+const repositoryLabels = [
+  'regression',
+  'priority: high',
+  'needs design',
+  'customer report',
+  ...['billing', 'search', 'sign-in', 'dashboard', 'exports', 'onboarding', 'team settings', 'notification preferences', 'mobile layout', 'calendar', 'reports', 'file uploads', 'keyboard shortcuts', 'webhooks', 'audit log', 'localization'].map(
+    (area) => `area: ${area}`
+  ),
+];
+
+/** The labels a new item is opened with: often none, usually a few, and sometimes more than the conversation header fits. */
+function drawRepositoryLabels(r: Random): string[] {
+  const [min, max] = r.weighted([
+    [[0, 0], 45],
+    [[1, 3], 35],
+    [[6, 12], 20],
+  ] as const);
+  return distinct(r, repositoryLabels, r.int(min, max));
+}
+
+/** `labeled` events for the labels an issue or pull request is opened with, dated when it was opened. */
+export function openingLabels(r: Random, idPrefix: string, actor: string, createdAt: string): MockTimelineItem[] {
+  return drawRepositoryLabels(r).map((label, index) => ({ type: 'labeled', id: `${idPrefix}_${index}`, actor, label, createdAt }));
+}
+
+/**
+ * Opens some issues, pull requests, and discussions with labels of their repository.
+ * It draws from its own random stream and its own ids, so every other part of the inbox stays the same for a seed.
+ */
+function addRepositoryLabels(r: Random, threads: MockThread[]) {
+  for (const { conversation, notification } of threads) {
+    if (conversation.kind === 'issue' || conversation.kind === 'pullRequest') {
+      conversation.timeline.unshift(...openingLabels(r, `RL_${notification.id}`, conversation.author.login, conversation.createdAt));
+    } else if (conversation.kind === 'discussion') {
+      conversation.labels = drawRepositoryLabels(r);
+    }
+  }
+}
+
 /** What a pull request's row says about its checks. */
 export type MockCheckStatus = 'passing' | 'failing' | 'running' | 'none';
 
@@ -3019,16 +3062,7 @@ const DELETABLE_CASE_COUNT = 8;
 const PROTECTED_AT_DELETE_CASE_COUNT = 5;
 
 /** More labels than the conversation header fits, some with long names. */
-const manyLabels = [
-  'bug',
-  'regression',
-  'priority: high',
-  'needs design',
-  'customer report',
-  ...['billing', 'search', 'sign-in', 'dashboard', 'exports', 'onboarding', 'team settings', 'notification preferences', 'mobile layout', 'calendar', 'reports', 'file uploads', 'keyboard shortcuts', 'webhooks', 'audit log', 'localization'].map(
-    (area) => `area: ${area}`
-  ),
-];
+const manyLabels = ['bug', ...repositoryLabels];
 
 /** In the order of their place in the inbox, newest first, so each group sits together. Each title names the request that fails and how. */
 const errorCases: readonly ErrorCase[] = [
@@ -3596,6 +3630,7 @@ export function generateInbox({ seed = 1, threadCount = 200, login, userId, team
   addBlockingAndHousekeepingEvents(createRandom(seed + BLOCKING_SEED_OFFSET), threads);
   addDeploymentAndPinEvents(createRandom(seed + DEPLOYMENT_SEED_OFFSET), threads);
   addLabelBursts(createRandom(seed + LABEL_BURST_SEED_OFFSET), threads);
+  addRepositoryLabels(createRandom(seed + REPOSITORY_LABELS_SEED_OFFSET), threads);
   const failing = addPullRequestChecks(createRandom(seed + PULL_REQUEST_CHECKS_SEED_OFFSET), ctx, threads);
 
   const { workflowRuns, workflowJobs } = buildWorkflowRuns(createRandom(seed + WORKFLOW_RUN_SEED_OFFSET), ctx, threads);

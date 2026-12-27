@@ -268,6 +268,8 @@ The mock server fakes the GitHub REST and GraphQL endpoints the app calls, from 
 The mock server has three accounts, each with its own user id, avatar, and inbox. The login matches the account name.
 
 - `mainuser` and `otheruser` each get a generated inbox, so switching between them shows different threads. Use them to check that one account's actions and data removal leave the other alone. `mainuser` also holds the error cases (see "Error cases").
+  - Many of the issues, pull requests, and discussions have random labels, and some have more than the conversation header fits. The labels are the same on every start with the same `MOCK_SEED`.
+  - After a change to the generated labels, reset the mock database (see "Reset the mock database"). A new label alone doesn't refresh a conversation the app has already saved.
 - `emptyuser` starts with no notifications, like an account that just signed up. Use it to see the empty states. Ticks that name no account skip it, so it stays empty until a tick names it, and a reset empties it again.
 
 The accounts share the organization and team names (`mock-org/frontend` and others), and nothing else. Mutations, ticks, and tokens act on one account.
@@ -436,8 +438,8 @@ The titles start with the request that fails, such as "Conversation:", "Refresh:
 
 | Kind                      | Effect                                                                                                                                                                                                                  |
 | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `new`                     | Opens an issue in a watched repository (reason `subscribed`), with its post as the only entry                                                                                                                           |
-| `new-pr`                  | Opens a pull request in a watched repository (reason `subscribed`), with its description as the only entry                                                                                                              |
+| `new`                     | Opens an issue in a watched repository (reason `subscribed`), with its post and random labels                                                                                                                           |
+| `new-pr`                  | Opens a pull request in a watched repository (reason `subscribed`), with its description and random labels                                                                                                              |
 | `mention`                 | Adds a comment mentioning the account's login to the oldest `mention` thread, or adds a thread                                                                                                                          |
 | `team-mention`            | Adds a comment mentioning a team (`@mock-org/frontend` and others) to the oldest `team_mention` thread, or adds a thread                                                                                                |
 | `comment-without-mention` | Adds a comment with no mention to a mention thread (`409` when none exists)                                                                                                                                             |

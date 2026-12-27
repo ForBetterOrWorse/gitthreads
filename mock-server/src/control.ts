@@ -6,6 +6,7 @@ import {
   CI_PULL_REQUEST_BRANCH,
   ERROR_CASES_REPO,
   nextNumberIn,
+  openingLabels,
   pullRequestsOf,
   setCheckStatus,
   showsCheckStatus,
@@ -139,6 +140,14 @@ function buildNotification(id: string, repo: Repository, reason: string, subject
   return { id, repository: repo, subject, reason, unread: true, updated_at: updatedAt, last_read_at: null, url, subscription_url: `${url}/subscription` };
 }
 
+/** Offsets the seed of the labels a tick's new thread is opened with, so they don't follow the draws of its post. */
+const TICK_LABELS_SEED_OFFSET = 1_000_003;
+
+/** `labeled` events for the labels a tick's new issue or pull request is opened with. */
+function tickLabels(data: AccountData, threadId: string, createdAt: string) {
+  return openingLabels(createRandom(data.version + TICK_LABELS_SEED_OFFSET), `LE_tick_open_${threadId}`, TICK_AUTHOR.login, createdAt);
+}
+
 /** An issue opened at `updatedAt`. With a comment, the comment arrives at the same time and the notification points at it. */
 function addIssueThread(data: AccountData, reason: string, comment: string | null, updatedAt: string): MockThread {
   const id = nextThreadId(data);
@@ -160,7 +169,7 @@ function addIssueThread(data: AccountData, reason: string, comment: string | nul
       ...issuePost(createRandom(data.version)),
       author: TICK_AUTHOR,
       createdAt: updatedAt,
-      timeline: comment === null ? [] : [{ type: 'comment', ...buildComment(data, id, comment, updatedAt) }],
+      timeline: [...tickLabels(data, id, updatedAt), ...(comment === null ? [] : [{ type: 'comment' as const, ...buildComment(data, id, comment, updatedAt) }])],
     },
     latestCommentBody: comment,
   };
@@ -194,7 +203,7 @@ function addPullRequestThread(data: AccountData, updatedAt: string): MockThread 
       headRefOid,
       headRef: { id: `REF_tick_${id}`, name: headRefName, target: { oid: headRefOid }, refUpdateRule: null, rules: [] },
       headRepository: { nameWithOwner: repo.full_name, viewerPermission: 'WRITE', defaultBranchRef: { name: 'main' } },
-      timeline: [],
+      timeline: tickLabels(data, id, updatedAt),
     },
     latestCommentBody: null,
   };
