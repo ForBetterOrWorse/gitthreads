@@ -12,6 +12,7 @@ fragment PullRequestTimelinePage on PullRequestTimelineItemsConnection {
       url
       author {
         __typename
+        login
       }
     }
     ... on PullRequestReview {
@@ -22,6 +23,7 @@ fragment PullRequestTimelinePage on PullRequestTimelineItemsConnection {
       url
       author {
         __typename
+        login
       }
       comments(last: 10) {
         nodes {
@@ -31,6 +33,7 @@ fragment PullRequestTimelinePage on PullRequestTimelineItemsConnection {
           url
           author {
             __typename
+            login
           }
         }
       }
@@ -38,6 +41,9 @@ fragment PullRequestTimelinePage on PullRequestTimelineItemsConnection {
     ... on ReviewRequestedEvent {
       id
       createdAt
+      actor {
+        login
+      }
       requestedReviewer {
         __typename
         ... on User {
@@ -51,6 +57,9 @@ fragment PullRequestTimelinePage on PullRequestTimelineItemsConnection {
     ... on AssignedEvent {
       id
       createdAt
+      actor {
+        login
+      }
       assignee {
         __typename
         ... on User {
@@ -61,14 +70,23 @@ fragment PullRequestTimelinePage on PullRequestTimelineItemsConnection {
     ... on MergedEvent {
       id
       createdAt
+      actor {
+        login
+      }
     }
     ... on ClosedEvent {
       id
       createdAt
+      actor {
+        login
+      }
     }
     ... on ReopenedEvent {
       id
       createdAt
+      actor {
+        login
+      }
     }
   }
 }

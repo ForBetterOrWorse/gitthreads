@@ -93,6 +93,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   const capturedWhileHeld = useRef(false);
   const dividerSince = useViewStore((state) => state.dividerSince);
   const setDividerSince = useViewStore((state) => state.setDividerSince);
+  const login = useSessionStore((state) => state.session?.account?.login ?? null);
 
   // The app banner says when GitHub's rate limit holds every request, so the pane leaves that reason to it. Offline replaces that banner, so then the pane says it.
   const rateLimitResumeAt = useShownRateLimit();
@@ -276,7 +277,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
               threadId={thread.id}
               updatedAt={thread.updatedAt}
               checksUrl={`${conversation.htmlUrl}/checks`}
-              changedSince={firstNewItemId(conversation.items, newSince) === null ? (newSince?.time ?? null) : null}
+              changedSince={firstNewItemId(conversation.items, newSince, login) === null ? (newSince?.time ?? null) : null}
               onPullRequestError={reportPullRequestError}
               onHeadCommit={reportHeadCommit}
               onConversationOutdated={reloadOutdated}

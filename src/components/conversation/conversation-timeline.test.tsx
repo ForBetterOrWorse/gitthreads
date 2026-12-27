@@ -7,6 +7,7 @@ import type { ConversationEntry } from '../../ipc/bindings/ConversationEntry';
 import type { ConversationCommit } from '../../ipc/bindings/ConversationCommit';
 import type { ConversationEvent } from '../../ipc/bindings/ConversationEvent';
 import type { EventKind } from '../../ipc/bindings/EventKind';
+import { useSessionStore } from '../../store/session-store';
 import { useViewStore } from '../../store/view-store';
 import { installTauriMocks } from '../../test/tauri-mocks';
 import { makeConversation } from './conversation-fixtures';
@@ -477,6 +478,37 @@ describe('ConversationTimeline', () => {
       render(<ConversationTimeline conversation={makeConversation({ items })} newSince={newSince} />);
 
       expect(divider()).toHaveLength(0);
+    });
+
+    describe("with the reader's own activity", () => {
+      const me = { ...author, login: 'reader' };
+
+      beforeEach(() => {
+        useSessionStore.setState({
+          session: { status: 'signedIn', account: { id: 1, login: 'reader', avatarUrl: author.avatarUrl }, authMethod: 'pat', tokenExpiresAt: null, mockMode: true },
+        });
+        return () => useSessionStore.setState({ session: null });
+      });
+
+      it.each([
+        { name: 'comment', own: entry({ id: 'own', author: me, createdAt: after }) },
+        { name: 'merge', own: event(merged, { id: 'own', actor: 'reader', createdAt: after }) },
+        { name: 'commit', own: commit({ id: 'own', author: me, createdAt: after }) },
+      ])('should show no divider when the only later item is a $name by the reader', ({ own }) => {
+        render(<ConversationTimeline conversation={makeConversation({ items: [entry({ createdAt: before }), own] })} newSince={{ time: since, headOid: null }} />);
+
+        expect(divider()).toHaveLength(0);
+      });
+
+      it("should put the divider before someone else's reply to the reader's comment", () => {
+        const reply = entry({ id: 'reply', createdAt: after, bodyHtml: '<p>Unseen reply</p>' });
+        const own = entry({ id: 'own', author: me, createdAt: after, bodyHtml: '<p>My comment</p>', children: [reply] });
+        render(<ConversationTimeline conversation={makeConversation({ items: [entry({ createdAt: before }), own] })} newSince={{ time: since, headOid: null }} />);
+
+        expect(divider()).toHaveLength(1);
+        expect(precedes(screen.getByText('My comment'), divider()[0])).toBe(true);
+        expect(precedes(divider()[0], screen.getByText('Unseen reply'))).toBe(true);
+      });
     });
 
     describe('with commits made before the read and pushed after it', () => {

@@ -27,7 +27,7 @@ use crate::state::{ClosableDb, lock_db};
 /// account's live threads are checked again. Stored update events, head commits, CI links, and
 /// conversations stay. A change to how stored events are classified, or to the CI matching rules,
 /// clears what it needs in its own migration.
-pub const CHECK_VERSION: u32 = 13;
+pub const CHECK_VERSION: u32 = 14;
 /// Threads one round of a run takes from the queue.
 pub const ROUND_LIMIT: usize = 100;
 pub const MIN_BUDGET: i64 = 200;
@@ -382,7 +382,7 @@ fn found_push(
     })
 }
 
-/// Stores the attention and update events the facts hold after the thread's attention anchor, and the
+/// Stores the attention and update events by others that the facts hold after the thread's attention anchor, and the
 /// thread's fields. The caller runs it inside a transaction so a read or unread action cannot move the
 /// anchor in between. A stored event keeps its `read` and `cleared`, and stays when it leaves the
 /// check's window. A real update not stored before, or a window that may have cut one off, moves the
@@ -395,7 +395,7 @@ fn store_facts(
 ) -> rusqlite::Result<Stored> {
     let baseline = threads::check_baseline(conn, &thread.id)?;
     let anchor = baseline.anchor;
-    let new_events = classify::keep_after(&facts.events, anchor.as_deref());
+    let new_events = classify::keep_new(&facts.events, &ctx.mentions, anchor.as_deref());
     let mut updates: Vec<NewUpdateEvent> = new_events
         .iter()
         .filter_map(|event| {
@@ -418,6 +418,14 @@ fn store_facts(
     updates.extend(push);
     // A recheck finds the events since the anchor again; only one the store did not have is new.
     let inserted = update_events::insert_new(conn, &thread.id, &updates)?;
+    // Checks of an older `CHECK_VERSION` may have stored the user's own events.
+    let own: Vec<&str> = facts
+        .events
+        .iter()
+        .filter(|event| classify::is_own(event, &ctx.mentions))
+        .map(|event| event.id())
+        .collect();
+    let removed = update_events::remove(conn, &thread.id, &own)?;
     let window_cut = anchor.as_deref().is_some_and(|anchor| {
         facts
             .window_start
@@ -458,6 +466,7 @@ fn store_facts(
         latest_comment_body: facts.latest_comment_body.clone(),
         first_new_fragment: classify::first_new_fragment(
             &facts.events,
+            &ctx.mentions,
             anchor.as_deref(),
             facts.window_start.as_deref(),
         ),
@@ -466,7 +475,7 @@ fn store_facts(
     };
     let write = threads::store_activity(conn, &thread.id, &activity, &thread.updated_at)?;
     Ok(Stored {
-        changed: inserted > 0 || write.changed,
+        changed: inserted > 0 || removed > 0 || write.changed,
         tally: CheckTally::full(write, real_update, window_cut),
     })
 }
@@ -1243,6 +1252,7 @@ mod tests {
 
     fn opening(body: &str) -> ActivityEvent {
         ActivityEvent::Comment {
+            actor: None,
             id: "post".to_owned(),
             body: body.to_owned(),
             created_at: OPENED_AT.to_owned(),
@@ -1377,6 +1387,7 @@ mod tests {
                 events: vec![
                     opening("opening"),
                     ActivityEvent::Comment {
+                        actor: None,
                         id: "IC_2026-11-02T00:00:00Z".to_owned(),
                         body: "first".to_owned(),
                         created_at: at("2026-11-02T00:00:00Z"),
@@ -1385,6 +1396,7 @@ mod tests {
                         in_review: false,
                     },
                     ActivityEvent::Review {
+                        actor: None,
                         id: "PRR_1".to_owned(),
                         url: None,
                         created_at: at("2026-11-03T00:00:00Z"),
@@ -1393,6 +1405,7 @@ mod tests {
                         body: String::new(),
                     },
                     ActivityEvent::Comment {
+                        actor: None,
                         id: "PRRC_1".to_owned(),
                         body: "inline @mockuser".to_owned(),
                         created_at: at("2026-11-03T00:00:01Z"),
@@ -1401,30 +1414,35 @@ mod tests {
                         in_review: true,
                     },
                     ActivityEvent::ReviewRequested {
+                        actor: None,
                         id: "RRE_1".to_owned(),
                         user_login: Some("mockuser".to_owned()),
                         team: None,
                         created_at: at("2026-11-04T00:00:00Z")
                     },
                     ActivityEvent::ReviewRequested {
+                        actor: None,
                         id: "RRE_2".to_owned(),
                         user_login: None,
                         team: Some("mock-org/frontend".to_owned()),
                         created_at: at("2026-11-04T00:00:00Z")
                     },
                     ActivityEvent::ReviewRequested {
+                        actor: None,
                         id: "RRE_3".to_owned(),
                         user_login: None,
                         team: None,
                         created_at: at("2026-11-04T00:00:00Z")
                     },
                     ActivityEvent::ReviewRequested {
+                        actor: None,
                         id: "RRE_4".to_owned(),
                         user_login: None,
                         team: None,
                         created_at: at("2026-11-04T00:00:00Z")
                     },
                     ActivityEvent::Assigned {
+                        actor: None,
                         id: "AE_1".to_owned(),
                         user_login: Some("someone".to_owned()),
                         created_at: at("2026-11-05T00:00:00Z")
@@ -3899,6 +3917,7 @@ mod tests {
 
     fn plain_comment(id: &str, created_at: &str) -> ActivityEvent {
         ActivityEvent::Comment {
+            actor: None,
             id: id.to_owned(),
             body: "hi".to_owned(),
             created_at: created_at.to_owned(),
@@ -4008,6 +4027,7 @@ mod tests {
                 plain_comment("IC_old", "2026-11-05T00:00:00Z"),
                 plain_comment("IC_new", "2026-11-12T00:00:00Z"),
                 ActivityEvent::Review {
+                    actor: None,
                     id: "PRR_1".to_owned(),
                     url: None,
                     created_at: "2026-11-13T00:00:00Z".to_owned(),
@@ -4016,6 +4036,7 @@ mod tests {
                     body: String::new(),
                 },
                 ActivityEvent::Assigned {
+                    actor: None,
                     id: "AE_1".to_owned(),
                     user_login: Some("someone".to_owned()),
                     created_at: "2026-11-14T00:00:00Z".to_owned(),
@@ -4032,6 +4053,128 @@ mod tests {
                 update_row("IC_new", "commented", "2026-11-12T00:00:00Z"),
                 update_row("PRR_1", "approved", "2026-11-13T00:00:00Z"),
             ]
+        );
+    }
+
+    #[test]
+    fn should_leave_a_read_thread_as_it_is_when_the_user_did_everything_new() {
+        const AFTER_READ: &str = "2026-11-12T00:00:00Z";
+        for (actor, is_new) in [("MockUser", false), ("someone", true)] {
+            let by = || Some(actor.to_owned());
+            let cases = [
+                (
+                    "comment",
+                    ActivityEvent::Comment {
+                        id: "E_1".to_owned(),
+                        actor: by(),
+                        body: "hi @mock-org/frontend".to_owned(),
+                        created_at: AFTER_READ.to_owned(),
+                        url: Some("https://github.com/o/r/issues/7#issuecomment-1".to_owned()),
+                        by_bot: false,
+                        in_review: false,
+                    },
+                ),
+                (
+                    "review",
+                    ActivityEvent::Review {
+                        id: "E_1".to_owned(),
+                        actor: by(),
+                        url: None,
+                        created_at: AFTER_READ.to_owned(),
+                        by_bot: false,
+                        state: ReviewState::Approved,
+                        body: String::new(),
+                    },
+                ),
+                (
+                    "close",
+                    ActivityEvent::StateChanged {
+                        id: "E_1".to_owned(),
+                        actor: by(),
+                        created_at: AFTER_READ.to_owned(),
+                        to: crate::classify::StateChange::Closed,
+                    },
+                ),
+                (
+                    "assignment to the user",
+                    ActivityEvent::Assigned {
+                        id: "E_1".to_owned(),
+                        actor: by(),
+                        user_login: Some("mockuser".to_owned()),
+                        created_at: AFTER_READ.to_owned(),
+                    },
+                ),
+            ];
+            for (name, event) in cases {
+                let (_dir, conn) = read_issue_db();
+                let thread = next_batch(&conn, 1).unwrap().pop().unwrap();
+                let teams = ["mock-org/frontend".to_owned()];
+
+                store_facts(
+                    &conn,
+                    &ctx(&teams),
+                    &thread,
+                    &checked_facts(vec![event], None),
+                )
+                .unwrap();
+
+                let listed = &threads::list_for_ui(&conn).unwrap()[0];
+                assert_eq!(listed.unread, is_new, "{name} by {actor}: unread");
+                assert_eq!(
+                    update_rows(&conn).len(),
+                    usize::from(is_new),
+                    "{name} by {actor}: updates"
+                );
+                let expected = if is_new { CHECKED_AT } else { EARLIER_ACTIVITY };
+                assert_eq!(listed.activity_at, expected, "{name} by {actor}: activity");
+                let asks = is_new && matches!(name, "comment" | "assignment to the user");
+                assert_eq!(
+                    listed.attention.len(),
+                    usize::from(asks),
+                    "{name} by {actor}: attention"
+                );
+                let links = is_new && name == "comment";
+                assert_eq!(
+                    thread_text(&conn, "first_new_fragment").is_some(),
+                    links,
+                    "{name} by {actor}: link"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn should_remove_a_stored_update_the_user_caused_and_keep_the_thread_marked_unread() {
+        let (_dir, conn) = read_issue_db();
+        let stored = |id: &str, created_at: &str| NewUpdateEvent {
+            event_id: id.to_owned(),
+            kind: UpdateKind::Commented,
+            created_at: created_at.to_owned(),
+            before_oid: None,
+        };
+        let (own_at, other_at) = ("2026-11-12T00:00:00Z", "2026-11-13T00:00:00Z");
+        update_events::insert_new(
+            &conn,
+            "1",
+            &[stored("own", own_at), stored("other", other_at)],
+        )
+        .unwrap();
+        threads::set_local_unread(&conn, &["1".to_owned()], true).unwrap();
+        let mut own = plain_comment("own", own_at);
+        if let ActivityEvent::Comment { actor, .. } = &mut own {
+            *actor = Some("MockUser".to_owned());
+        }
+
+        let changed = check_with(
+            &conn,
+            &checked_facts(vec![own, plain_comment("other", other_at)], None),
+        );
+
+        assert!(changed);
+        assert!(is_unread(&conn));
+        assert_eq!(
+            update_rows(&conn),
+            [update_row("other", "commented", other_at)]
         );
     }
 
