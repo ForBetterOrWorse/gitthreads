@@ -16,7 +16,7 @@
   font-weight: var(--base-text-weight-normal);
 }
 
-/* The repository name gives way before the state label or the remaining metadata. */
+/* The labels give way first, down to their "+N" button, then the repository name. The state label never does. */
 .meta {
   display: flex;
   flex: 1 1 20rem;
@@ -38,6 +38,11 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.meta > .labels {
+  flex: 1 1 0;
+  min-inline-size: 3rem;
 }
 
 .actions {

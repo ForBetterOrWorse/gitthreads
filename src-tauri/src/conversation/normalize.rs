@@ -10,9 +10,9 @@ use super::sanitize::sanitize_html;
 use crate::dto::{
     AuthorAssociation, AutoMergeMethod, BlockDuration, CloseReason, Closer, CommitTag,
     Conversation, ConversationAuthor, ConversationBranch, ConversationCommit, ConversationEntry,
-    ConversationEvent, ConversationItem, ConversationKind, ConversationState, DuplicateSide,
-    EntryKind, EventKind, EventTag, LinkedCommit, LinkedDiscussion, LinkedProject, LinkedSubject,
-    LinkedSubjectKind, LockReason, Minimized, ProjectEvents, SanitizedHtml,
+    ConversationEvent, ConversationItem, ConversationKind, ConversationLabel, ConversationState,
+    DuplicateSide, EntryKind, EventKind, EventTag, LinkedCommit, LinkedDiscussion, LinkedProject,
+    LinkedSubject, LinkedSubjectKind, LockReason, Minimized, ProjectEvents, SanitizedHtml,
 };
 use crate::github::graphql::{IssueStatus, close_reason};
 use crate::github::head_branch::{HeadBranchFacts, HeadRef, can_push};
@@ -23,7 +23,7 @@ const GITHUB_PREFIX: &str = "https://github.com/";
 pub const REVIEW_COMMENT_LIMIT: i64 = 50;
 /// The output format of the normalizers. A cached conversation written in another format is fetched
 /// again, so bump this whenever a change would make an old cached payload show less than a fresh fetch.
-pub const CONVERSATION_FORMAT: i64 = 18;
+pub const CONVERSATION_FORMAT: i64 = 19;
 /// The reply count the discussion query fetches per comment. A comment with more shows "More on
 /// GitHub".
 pub const DISCUSSION_REPLY_LIMIT: i64 = 50;
@@ -391,8 +391,15 @@ pub struct RawIssue {
     pub created_at: Option<String>,
     pub author: Option<RawAuthor>,
     pub author_association: Option<String>,
+    pub labels: Option<RawSubjectLabels>,
     pub project_events: RawProjectEventCount,
     pub timeline_items: Timeline,
+}
+
+/// The labels now on an issue, pull request, or discussion. GitHub's schema lets the connection be `null`.
+#[derive(Debug, Deserialize)]
+pub struct RawSubjectLabels {
+    pub nodes: Option<Vec<Option<ConversationLabel>>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -440,6 +447,7 @@ pub struct RawPullRequest {
     pub head_ref_oid: Option<String>,
     pub head_ref: Option<HeadRef>,
     pub head_repository: Option<RawHeadRepository>,
+    pub labels: Option<RawSubjectLabels>,
     pub project_events: RawProjectEventCount,
     pub timeline_items: Timeline,
 }
@@ -480,6 +488,7 @@ pub struct RawDiscussion {
     pub closed: bool,
     pub author: Option<RawAuthor>,
     pub author_association: Option<String>,
+    pub labels: Option<RawSubjectLabels>,
     pub comments: Connection<RawDiscussionNode>,
 }
 
@@ -1291,6 +1300,15 @@ fn drop_closed_events_at_merge(items: &mut Vec<ConversationItem>) {
     });
 }
 
+fn subject_labels(labels: Option<RawSubjectLabels>) -> Vec<ConversationLabel> {
+    labels
+        .and_then(|labels| labels.nodes)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .collect()
+}
+
 pub fn normalize_issue(meta: &ThreadMeta, issue: RawIssue) -> Conversation {
     normalize_issue_with_project_events(meta, issue, false)
 }
@@ -1339,6 +1357,7 @@ pub fn normalize_issue_with_project_events(
         state: Some(state),
         close_reason,
         html_url: html_url(meta, issue.url),
+        labels: subject_labels(issue.labels),
         items,
         branch: None,
         ci_run: None,
@@ -1421,6 +1440,7 @@ pub fn normalize_pull_request_with_project_events(
         state: Some(state),
         close_reason: None,
         html_url: html_url(meta, pull_request.url),
+        labels: subject_labels(pull_request.labels),
         items,
         branch,
         ci_run: None,
@@ -1483,6 +1503,7 @@ pub fn normalize_discussion(meta: &ThreadMeta, discussion: RawDiscussion) -> Con
         state: Some(state),
         close_reason: None,
         html_url: html_url(meta, discussion.url),
+        labels: subject_labels(discussion.labels),
         items,
         branch: None,
         ci_run: None,
@@ -1514,6 +1535,7 @@ pub fn normalize_commit(meta: &ThreadMeta, commit: RawCommit) -> Option<Conversa
         state: None,
         close_reason: None,
         html_url: html_url(meta, commit.url),
+        labels: Vec::new(),
         items,
         branch: None,
         ci_run: None,
@@ -1543,6 +1565,7 @@ pub fn normalize_release(
         state: None,
         close_reason: None,
         html_url: html_url(meta, release.html_url),
+        labels: Vec::new(),
         items: vec![post(
             "post",
             release.body_html,
@@ -3487,6 +3510,43 @@ mod tests {
         };
         assert!(truncated(51));
         assert!(!truncated(50));
+    }
+
+    #[test]
+    fn should_keep_the_labels_and_their_colors_in_order() {
+        let label = |name: &str, color: &str| ConversationLabel {
+            name: name.to_owned(),
+            color: color.to_owned(),
+        };
+        let cases = [
+            (
+                json!({"nodes": [{"name": "bug", "color": "d73a4a"}, null, {"name": "ADR", "color": "6B23C9"}]}),
+                vec![label("bug", "d73a4a"), label("ADR", "6B23C9")],
+            ),
+            (json!({"nodes": []}), vec![]),
+            (Value::Null, vec![]),
+        ];
+        for (labels, expected) in cases {
+            let raw = || serde_json::from_value(labels.clone()).unwrap();
+            let issue = RawIssue {
+                labels: raw(),
+                ..issue("OPEN", vec![])
+            };
+            let pull_request = RawPullRequest {
+                labels: raw(),
+                ..pull_request(json!({}), vec![])
+            };
+            let discussion = RawDiscussion {
+                labels: raw(),
+                ..discussion(false, vec![])
+            };
+            assert_eq!(normalize_issue(&meta(), issue).labels, expected);
+            assert_eq!(
+                normalize_pull_request(&meta(), pull_request).labels,
+                expected
+            );
+            assert_eq!(normalize_discussion(&meta(), discussion).labels, expected);
+        }
     }
 
     #[test]

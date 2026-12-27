@@ -552,6 +552,8 @@ export interface MockDiscussionConversation {
   author: MockAuthor;
   createdAt: string;
   updatedAt: string;
+  /** Left out for a discussion with no labels. */
+  labels?: readonly string[];
   comments: MockDiscussionComment[];
 }
 
@@ -3000,6 +3002,8 @@ interface ErrorCase {
   unreadableReference?: true;
   /** A merged pull request by the user whose branch deletes without trouble, so a bulk run has pull requests to work through. */
   deletable?: true;
+  /** The labels on an issue or a discussion that loads without trouble. */
+  labels?: readonly string[];
 }
 
 /** The workflow run branch of the CI run case. The workflow runs request names it, which is how the mock finds the case. */
@@ -3013,6 +3017,18 @@ const DELETABLE_CASE_COUNT = 8;
 
 /** How many extra merged pull requests whose `deleteRef` is refused by branch protection, so a run's Not deleted list has several rows. */
 const PROTECTED_AT_DELETE_CASE_COUNT = 5;
+
+/** More labels than the conversation header fits, some with long names. */
+const manyLabels = [
+  'bug',
+  'regression',
+  'priority: high',
+  'needs design',
+  'customer report',
+  ...['billing', 'search', 'sign-in', 'dashboard', 'exports', 'onboarding', 'team settings', 'notification preferences', 'mobile layout', 'calendar', 'reports', 'file uploads', 'keyboard shortcuts', 'webhooks', 'audit log', 'localization'].map(
+    (area) => `area: ${area}`
+  ),
+];
 
 /** In the order of their place in the inbox, newest first, so each group sits together. Each title names the request that fails and how. */
 const errorCases: readonly ErrorCase[] = [
@@ -3056,6 +3072,8 @@ const errorCases: readonly ErrorCase[] = [
     type: 'PullRequest',
     failure: { operation: 'deleteRef', kind: 'branchProtected' },
   })),
+  { number: 46, title: 'Conversation: more labels than the header fits', type: 'Issue', labels: manyLabels },
+  { number: 47, title: 'Conversation: discussion with labels', type: 'Discussion', labels: ['documentation', 'needs triage'] },
 ];
 
 /** Outside the range of drawn repository ids, so it never matches a generated one. */
@@ -3075,7 +3093,10 @@ const protectionDescriptions: Record<MockBranchProtection, string> = {
   ruleset: "A ruleset forbids deleting this merged pull request's branch, so the app offers no Delete branch.",
 };
 
-function errorCaseDescription({ failure, branchChange, protection, unreadableReference, deletable }: ErrorCase): string {
+function errorCaseDescription({ failure, branchChange, protection, unreadableReference, deletable, labels }: ErrorCase): string {
+  if (labels) {
+    return `The conversation loads, and its header has ${labels.length} labels.`;
+  }
   if (deletable) {
     return 'A merged pull request whose head branch can be deleted. Deleting it works, and a mock reset brings the branch back.';
   }
@@ -3167,21 +3188,34 @@ function errorCasePullRequest(errorCase: ErrorCase, { repo, self, other, created
 
 /** The conversation of a case and its notification's subject URL, as GitHub gives each type. */
 function errorCaseSubject(errorCase: ErrorCase, context: ErrorCaseContext): { conversation: MockConversation; subjectUrl: string | null } {
-  const { number, title, type } = errorCase;
+  const { number, title, type, labels = [] } = errorCase;
   const { repo, other, createdAt, updatedAt, description } = context;
   const api = apiUrl(repo);
   const { body, bodyHtml } = paragraph(description);
   switch (type) {
     case 'Issue':
       return {
-        conversation: { kind: 'issue', title, number, state: 'OPEN', stateReason: null, status: null, htmlUrl: `${repo.html_url}/issues/${number}`, body, bodyHtml, author: other, createdAt, timeline: [] },
+        conversation: {
+          kind: 'issue',
+          title,
+          number,
+          state: 'OPEN',
+          stateReason: null,
+          status: null,
+          htmlUrl: `${repo.html_url}/issues/${number}`,
+          body,
+          bodyHtml,
+          author: other,
+          createdAt,
+          timeline: labels.map((label, index) => ({ type: 'labeled', id: `LE_error_case_${number}_${index}`, actor: other.login, label, createdAt })),
+        },
         subjectUrl: `${api}/issues/${number}`,
       };
     case 'PullRequest':
       return { conversation: errorCasePullRequest(errorCase, context), subjectUrl: `${api}/pulls/${number}` };
     case 'Discussion':
       return {
-        conversation: { kind: 'discussion', title, number, closed: false, htmlUrl: `${repo.html_url}/discussions/${number}`, body, bodyHtml, author: other, createdAt, updatedAt, comments: [] },
+        conversation: { kind: 'discussion', title, number, closed: false, htmlUrl: `${repo.html_url}/discussions/${number}`, body, bodyHtml, author: other, createdAt, updatedAt, labels, comments: [] },
         subjectUrl: null,
       };
     case 'Commit': {

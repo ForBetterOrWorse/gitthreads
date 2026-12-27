@@ -4,6 +4,7 @@ import type { CloseReason } from "./CloseReason";
 import type { ConversationBranch } from "./ConversationBranch";
 import type { ConversationItem } from "./ConversationItem";
 import type { ConversationKind } from "./ConversationKind";
+import type { ConversationLabel } from "./ConversationLabel";
 import type { ConversationState } from "./ConversationState";
 import type { ProjectEvents } from "./ProjectEvents";
 
@@ -11,7 +12,11 @@ export type Conversation = { threadId: string, kind: ConversationKind, title: st
 /**
  * Set only for a closed issue.
  */
-closeReason: CloseReason | null, htmlUrl: string, items: Array<ConversationItem>, branch: ConversationBranch | null, 
+closeReason: CloseReason | null, htmlUrl: string, 
+/**
+ * Empty for a kind that has no labels on GitHub, such as a release.
+ */
+labels: Array<ConversationLabel>, items: Array<ConversationItem>, branch: ConversationBranch | null, 
 /**
  * Set only when `kind` is `ciRun`.
  */

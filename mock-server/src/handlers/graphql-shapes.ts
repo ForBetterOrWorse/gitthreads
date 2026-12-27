@@ -546,6 +546,7 @@ export function issueShape(issue: MockIssueConversation, after: string | null | 
     bodyHTML: issue.bodyHtml,
     createdAt: issue.createdAt,
     ...authored(issue.author, repoOfUrl(issue.htmlUrl)),
+    labels: labelsShape(issue),
     timelineItems: paginate(filterTimeline(issue.timeline, issueEvents, false, includeProjectEvents), after, (item) => timelineNode(item, { id: nodeId(issue), typename: 'Issue', repo: repoOfUrl(issue.htmlUrl) })),
     ...(includeProjectEventCount ? { projectEvents: { totalCount: projectEventCount(issue.timeline, false) } } : {}),
   };
@@ -585,6 +586,7 @@ export function pullRequestShape(pullRequest: MockPullRequestConversation, after
     bodyHTML: pullRequest.bodyHtml,
     createdAt: pullRequest.createdAt,
     ...authored(pullRequest.author, repoOfUrl(pullRequest.htmlUrl)),
+    labels: labelsShape(pullRequest),
     headRefName: pullRequest.headRefName,
     headRefOid: pullRequest.headRefOid,
     headRef: headRefShape(pullRequest),
@@ -681,6 +683,7 @@ export function discussionShape(discussion: MockDiscussionConversation, after: s
     createdAt: discussion.createdAt,
     closed: discussion.closed,
     ...authored(discussion.author, repoOfUrl(discussion.htmlUrl)),
+    labels: { nodes: (discussion.labels ?? []).map(labelNode) },
     comments: paginate(discussion.comments, after, (comment) => discussionCommentNode(comment, repoOfUrl(discussion.htmlUrl)), PARENT_PAGE_SIZE),
   };
 }
@@ -849,7 +852,25 @@ function baseRepositoryShape(pullRequest: MockPullRequestConversation, login: st
   return { viewerPermission: viewerPermissionOf(repoOfUrl(pullRequest.htmlUrl), login) };
 }
 
-/** `labels` of an issue or pull request: the names its timeline's label events leave on it. */
+const LABEL_COLORS: Record<string, string> = {
+  bug: 'd73a4a',
+  enhancement: 'a2eeef',
+  'good first issue': '7057ff',
+  'needs triage': 'fbca04',
+  documentation: '0075ca',
+  dependencies: '0366d6',
+  regression: 'b60205',
+  'priority: high': '5319e7',
+  'needs design': 'ffffff',
+  'customer report': '0e8a16',
+};
+
+/** A label's name and color. The `area:` labels share one color, as a repository often does for a group. */
+function labelNode(name: string) {
+  return { name, color: LABEL_COLORS[name] ?? (name.startsWith('area: ') ? 'c5def5' : 'ededed') };
+}
+
+/** `labels` of an issue or pull request: those its timeline's label events leave on it. */
 function labelsShape({ timeline }: MockIssueConversation | MockPullRequestConversation) {
   const names = new Set<string>();
   for (const item of timeline) {
@@ -859,7 +880,7 @@ function labelsShape({ timeline }: MockIssueConversation | MockPullRequestConver
       names.delete(item.label);
     }
   }
-  return { nodes: [...names].map((name) => ({ name })) };
+  return { nodes: [...names].map(labelNode) };
 }
 
 /** `issueOrPullRequest` for an `ActivityBatch` alias. `viewerDidAuthor` compares the author with the signed-in login. */

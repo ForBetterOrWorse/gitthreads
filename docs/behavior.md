@@ -103,7 +103,7 @@ The user can close a thread without marking it done, which leaves the conversati
 
 - **Each pane key lands on its pane's main content,** so the arrow keys work at once: the current sidebar item, the current row, or the open conversation.
 - **When the focused row leaves the list, focus moves to the next row.** It shows a focus ring only if a key removed the row, because a mouse user didn't ask to see where focus went.
-- **The conversation header and the sidebar footer are each one toolbar with one Tab stop,** so Tab doesn't stop at every button on the way to the content.
+- **The conversation header's actions and the sidebar footer are each one toolbar with one Tab stop,** so Tab doesn't stop at every button on the way to the content.
 
 ### Collapsed sidebar
 
@@ -147,6 +147,14 @@ A row for an issue, pull request, or discussion shows who opened it, so the user
 - **The same request keeps the draft icon current** on the pull requests that have a check status. A draft change is metadata too, so it stays as quiet as a check status. No request is sent only for a draft icon (`docs/adr/2026-12-24-draft-flag-with-checks.md`).
 - **Known gap: right after a hidden window shows, check icons and failure labels can be out of date** until the next good poll, normally within about a minute. Asking at once would cost a request each time the window shows.
 - **Known gap: a draft icon can be out of date** on an issue, and on a pull request without a check status, such as one the user can only read. It updates with the thread, so if GitHub doesn't move the thread's update time on a draft change, the row and the conversation header keep the old icon until the next update.
+
+### Labels in the conversation header
+
+The header of an issue, pull request, or discussion shows its labels after the repository name, in the colors the repository chose, so the user recognizes them from GitHub. The state and repository name stay where GitHub shows them.
+
+- **Labels never make the header taller.** It shows the ones that fit and a "+N" button, which opens a panel with all of them. In a narrow pane only the button may fit.
+- **Labels are information, not links.** They can't be clicked, in the header or in the panel.
+- **Known gap: labels can be out of date.** They load with the conversation, and a label change alone notifies no one, so the header keeps the old ones until the conversation loads again.
 
 ## Need attention
 

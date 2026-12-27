@@ -54,6 +54,7 @@ export function makeConversation(overrides: Partial<Conversation> = {}): Convers
     state: 'open',
     closeReason: null,
     htmlUrl: 'https://github.com/acme/frontend/pull/42',
+    labels: [],
     items: [],
     branch: null,
     ciRun: null,

@@ -1,4 +1,4 @@
-import { ActionBar, Stack, StateLabel } from '@primer/react';
+import { ActionBar, LabelGroup, Stack, StateLabel } from '@primer/react';
 import type { Conversation } from '../../ipc/bindings/Conversation';
 import type { Thread } from '../../ipc/bindings/Thread';
 import type { ThreadAttention } from '../../ipc/bindings/ThreadAttention';
@@ -6,6 +6,7 @@ import { runTriageAction } from '../../inbox/run-triage-action';
 import { ThreadActionButtons } from '../thread-list/row-actions';
 import { Title } from '../title';
 import { CiRunTitle } from './ci-run-view';
+import { RepositoryLabel } from './repository-label';
 import styles from './conversation-header.module.css';
 
 type ConversationHeaderProps = {
@@ -56,6 +57,7 @@ export function ConversationHeader({ thread, attention = null, conversation, una
   const number = thread.number ?? conversation?.number ?? null;
   const state = conversation ? currentState(thread, conversation) : null;
   const status = conversation ? stateStatus(conversation, state) : null;
+  const labels = conversation?.labels ?? [];
 
   return (
     <Stack as="header" justify="center" gap="condensed" padding="normal" className={styles.header}>
@@ -74,6 +76,14 @@ export function ConversationHeader({ thread, attention = null, conversation, una
         <div className={styles.meta}>
           {status && state ? <StateLabel status={status}>{STATE_TEXT[state]}</StateLabel> : null}
           <span className={styles.repo}>{thread.repoFullName}</span>
+          {labels.length > 0 ? (
+            // LabelGroup measures only the labels it first renders, so another set of labels needs a new group.
+            <LabelGroup key={`${thread.id} ${labels.map(({ name }) => name).join()}`} visibleChildCount="auto" className={styles.labels}>
+              {labels.map((label) => (
+                <RepositoryLabel key={label.name} label={label} />
+              ))}
+            </LabelGroup>
+          ) : null}
         </div>
         <Stack direction="horizontal" wrap="wrap" align="center" justify="end" gap="condensed" className={styles.actions}>
           <ActionBar aria-label="Thread actions" size="small" flush>

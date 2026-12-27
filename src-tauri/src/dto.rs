@@ -2092,6 +2092,15 @@ impl ConversationItem {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct ConversationLabel {
+    pub name: String,
+    /// The color the repository chose: six hex digits without `#`.
+    pub color: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
 pub struct Conversation {
     pub thread_id: String,
     pub kind: ConversationKind,
@@ -2102,6 +2111,8 @@ pub struct Conversation {
     /// Set only for a closed issue.
     pub close_reason: Option<CloseReason>,
     pub html_url: String,
+    /// Empty for a kind that has no labels on GitHub, such as a release.
+    pub labels: Vec<ConversationLabel>,
     pub items: Vec<ConversationItem>,
     pub branch: Option<ConversationBranch>,
     /// Set only when `kind` is `ciRun`.

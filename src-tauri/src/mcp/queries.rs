@@ -812,6 +812,7 @@ mod tests {
             state: Some(ConversationState::Open),
             close_reason: None,
             html_url: "https://github.com/octo/app/issues/12".into(),
+            labels: Vec::new(),
             items,
             branch: None,
             ci_run: None,

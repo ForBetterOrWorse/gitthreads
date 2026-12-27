@@ -22,6 +22,12 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
         login
         avatarUrl
       }
+      labels(first: 100) {
+        nodes {
+          name
+          color
+        }
+      }
       projectEvents: timelineItems(
         itemTypes: [
           ADDED_TO_PROJECT_V2_EVENT

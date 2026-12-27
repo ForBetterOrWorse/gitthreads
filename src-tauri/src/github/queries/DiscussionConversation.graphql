@@ -17,6 +17,12 @@ query DiscussionConversation($owner: String!, $name: String!, $number: Int!, $af
         login
         avatarUrl
       }
+      labels(first: 100) {
+        nodes {
+          name
+          color
+        }
+      }
       comments(first: 30, after: $after) {
         pageInfo {
           hasNextPage

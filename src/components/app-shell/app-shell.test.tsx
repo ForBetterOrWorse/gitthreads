@@ -164,6 +164,7 @@ describe('AppShell', () => {
         state: 'open',
         closeReason: null,
         htmlUrl: 'https://github.com/acme/web/issues/7',
+        labels: [],
         items: [],
         branch: null,
         ciRun: null,

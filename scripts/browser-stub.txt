@@ -113,6 +113,22 @@ async (page) => {
       return { threads: structuredClone(rows.filter(kept)), removedRowKeys: rows.filter((row) => !kept(row)).map((row) => row.rowKey) };
     };
     const changePosts = (guids, patch) => state.posts.filter((post) => guids.includes(post.guid)).forEach((post) => Object.assign(post, patch));
+    const area = (name) => ({ name: `area: ${name}`, color: 'c5def5' });
+    const bug = { name: 'bug', color: 'd73a4a' };
+    const regression = { name: 'regression', color: 'b60205' };
+    // Labels by thread id: a few, more than the header fits, and some beside a long repository name.
+    const labels = {
+      plain: [bug, { name: 'good first issue', color: '7057ff' }],
+      soon: [
+        bug,
+        regression,
+        { name: 'priority: high', color: '5319e7' },
+        { name: 'needs design', color: 'ffffff' },
+        { name: 'customer report', color: '0e8a16' },
+        ...['billing', 'search', 'sign-in', 'dashboard', 'exports', 'onboarding', 'team settings', 'notification preferences', 'mobile layout', 'calendar', 'reports', 'file uploads', 'keyboard shortcuts', 'webhooks', 'audit log', 'localization'].map(area),
+      ],
+      'long-name': [bug, regression, area('search'), area('dashboard')],
+    };
     const conversation = (id) => {
       const row = [...state.threads, ...state.hidden].find((entry) => entry.id === id);
       const kind = row.subjectType === 'PullRequest' ? 'pullRequest' : row.subjectType === 'Issue' ? 'issue' : 'none';
@@ -124,6 +140,7 @@ async (page) => {
         state: row.subjectState,
         closeReason: null,
         htmlUrl: `https://github.com/${row.repoFullName}/pull/${row.number}`,
+        labels: labels[id] ?? [],
         items: [],
         branch: id === 'seen' ? { name: 'release-notes', refId: 'ref-seen', repoNameWithOwner: 'acme/frontend' } : null,
         ciRun: null,
