@@ -898,6 +898,9 @@ pub struct Thread {
     /// The `GHSA-...` id of a security advisory. `None` until the sync finds it, and for everything
     /// else.
     pub advisory_id: Option<String>,
+    /// The workflow run a deployment review request is about, such as `Deploy #12`. `None` until the
+    /// sync finds it, and for everything else.
+    pub deployment_run: Option<String>,
     pub reason: String,
     pub owner_type: OwnerType,
     /// Uncleared attention items, in category order.

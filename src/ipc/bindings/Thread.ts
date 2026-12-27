@@ -43,7 +43,12 @@ orgAvatarUrl: string, repoName: string, isPrivate: boolean, subjectType: Subject
  * The `GHSA-...` id of a security advisory. `None` until the sync finds it, and for everything
  * else.
  */
-advisoryId: string | null, reason: string, ownerType: OwnerType, 
+advisoryId: string | null, 
+/**
+ * The workflow run a deployment review request is about, such as `Deploy #12`. `None` until the
+ * sync finds it, and for everything else.
+ */
+deploymentRun: string | null, reason: string, ownerType: OwnerType, 
 /**
  * Uncleared attention items, in category order.
  */

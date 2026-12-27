@@ -10,34 +10,34 @@ The Rust core owns everything that touches GitHub or the disk: the token, all HT
 
 Rust core, `src-tauri/src/`:
 
-| Path                   | Owns                                                                                                                          |
-| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `main.rs`, `lib.rs`    | Entry point (`--mcp` branches off before any Tauri code), builder, plugins, `setup`                                           |
-| `config.rs`            | URLs, mock mode, the credential service, and file names                                                                       |
-| `storage.rs`           | Per-account paths, the active-account pointer, webview data store ids                                                         |
-| `dto.rs`               | The types the UI sees                                                                                                         |
-| `github/`              | `GitHubClient`, REST and GraphQL calls, rate limits, the head branch rule, GraphQL query text                                 |
-| `auth/`                | Token validation and scope check, credential stores, session and launch, OAuth refresh, device sign-in                        |
-| `db/`                  | SQLite connection, schema and migrations, one file of queries per table, and `rows.rs`, which makes inbox rows out of threads |
-| `sync/`                | The poll loop, merging listing pages, activity, branch, and check status checks, CI links, advisory lookups, Auto-done        |
-| `classify/`            | Attention categories for events and notifications                                                                             |
-| `conversation/`        | Conversation fetch and cache, GraphQL to DTO, CI run matching, PR checks, HTML sanitizing, branch delete                      |
-| `backup/`              | Backup file format, export, validation and merge                                                                              |
-| `actions.rs`           | Action queue worker and local triage writes                                                                                   |
-| `alerts.rs`            | Desktop alert triggers, posting, clicks, the dock badge                                                                       |
-| `reminders.rs`         | The loop that makes reminders come due, raises their alerts, and removes opened ones                                          |
-| `links.rs`             | GitHub page URLs for threads and event fragments                                                                              |
-| `link_menu.rs`         | The right-click menu of a control that opens a page                                                                           |
-| `timestamp.rs`         | The text formats for times in the database and the types the UI sees                                                          |
-| `clipboard.rs`         | The system clipboard, held open while the app runs                                                                            |
-| `news/`                | GitHub's changelog and blog feeds: client, parsing, sanitizing, check loop                                                    |
-| `github_status/`       | GitHub's status page: client, parsing, check loop                                                                             |
-| `diagnostics/`         | The diagnostic log (see "Diagnostic log")                                                                                     |
-| `app_update.rs`        | New versions: check loop, state, package folder, install at quit                                                              |
-| `window.rs`, `tray.rs` | The main window and its content webviews; the tray icon on Windows and Linux                                                  |
-| `screen_lock.rs`       | Whether the screen is locked, one file per system                                                                             |
-| `commands/`            | `#[tauri::command]` wrappers                                                                                                  |
-| `mcp/`                 | Read-only MCP server (see "Agent access")                                                                                     |
+| Path                   | Owns                                                                                                                                  |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `main.rs`, `lib.rs`    | Entry point (`--mcp` branches off before any Tauri code), builder, plugins, `setup`                                                   |
+| `config.rs`            | URLs, mock mode, the credential service, and file names                                                                               |
+| `storage.rs`           | Per-account paths, the active-account pointer, webview data store ids                                                                 |
+| `dto.rs`               | The types the UI sees                                                                                                                 |
+| `github/`              | `GitHubClient`, REST and GraphQL calls, rate limits, the head branch rule, GraphQL query text                                         |
+| `auth/`                | Token validation and scope check, credential stores, session and launch, OAuth refresh, device sign-in                                |
+| `db/`                  | SQLite connection, schema and migrations, one file of queries per table, and `rows.rs`, which makes inbox rows out of threads         |
+| `sync/`                | The poll loop, merging listing pages, activity, branch, and check status checks, CI links, advisory and deployment lookups, Auto-done |
+| `classify/`            | Attention categories for events and notifications                                                                                     |
+| `conversation/`        | Conversation fetch and cache, GraphQL to DTO, CI run matching, PR checks, HTML sanitizing, branch delete                              |
+| `backup/`              | Backup file format, export, validation and merge                                                                                      |
+| `actions.rs`           | Action queue worker and local triage writes                                                                                           |
+| `alerts.rs`            | Desktop alert triggers, posting, clicks, the dock badge                                                                               |
+| `reminders.rs`         | The loop that makes reminders come due, raises their alerts, and removes opened ones                                                  |
+| `links.rs`             | GitHub page URLs for threads and event fragments                                                                                      |
+| `link_menu.rs`         | The right-click menu of a control that opens a page                                                                                   |
+| `timestamp.rs`         | The text formats for times in the database and the types the UI sees                                                                  |
+| `clipboard.rs`         | The system clipboard, held open while the app runs                                                                                    |
+| `news/`                | GitHub's changelog and blog feeds: client, parsing, sanitizing, check loop                                                            |
+| `github_status/`       | GitHub's status page: client, parsing, check loop                                                                                     |
+| `diagnostics/`         | The diagnostic log (see "Diagnostic log")                                                                                             |
+| `app_update.rs`        | New versions: check loop, state, package folder, install at quit                                                                      |
+| `window.rs`, `tray.rs` | The main window and its content webviews; the tray icon on Windows and Linux                                                          |
+| `screen_lock.rs`       | Whether the screen is locked, one file per system                                                                                     |
+| `commands/`            | `#[tauri::command]` wrappers                                                                                                          |
+| `mcp/`                 | Read-only MCP server (see "Agent access")                                                                                             |
 
 UI, `src/`:
 

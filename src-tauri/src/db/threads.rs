@@ -314,11 +314,36 @@ pub(crate) const THREAD_CHECKED_SQL: &str =
     "(t.activity_at IS NOT NULL AND (t.subject_type <> 'CheckSuite'
     OR t.is_done = 1 OR t.ci_pr_checked_for IS NOT NULL))";
 
+/// The end of the title GitHub gives a deployment review request. It never names the environment.
+macro_rules! deployment_title_suffix {
+    () => {
+        " to deploy to an environment"
+    };
+}
+pub const DEPLOYMENT_TITLE_SUFFIX: &str = deployment_title_suffix!();
+
+/// Whether the environment of the deployment review request aliased `t` is known for its current
+/// update, as SQL. One found for an earlier update could be the wrong one to approve.
+macro_rules! deployment_known_sql {
+    () => {
+        "(t.deployment_environment IS NOT NULL AND t.deployment_checked_for = t.updated_at)"
+    };
+}
+
 /// The type, title, and number the row aliased `t` shows, as SQL. A CI thread tied to a pull request
-/// shows as that pull request.
+/// shows as that pull request. A deployment review request leads with its environment, because a
+/// narrow list cuts the end of a title.
 pub(crate) const SHOWN_TYPE_SQL: &str =
     "CASE WHEN t.ci_pr_number IS NULL THEN t.subject_type ELSE 'PullRequest' END";
-pub(crate) const SHOWN_TITLE_SQL: &str = "COALESCE(t.ci_pr_title, t.subject_title)";
+pub(crate) const SHOWN_TITLE_SQL: &str = concat!(
+    "CASE WHEN ",
+    deployment_known_sql!(),
+    " THEN 'Deploy to ' || t.deployment_environment || ': '
+        || replace(t.subject_title, '",
+    deployment_title_suffix!(),
+    "', '')
+      ELSE COALESCE(t.ci_pr_title, t.subject_title) END"
+);
 pub(crate) const SHOWN_NUMBER_SQL: &str = "COALESCE(t.ci_pr_number, t.subject_number)";
 
 /// Whether the user opened the pull request of the thread aliased `t` or can write to its repository,
@@ -736,6 +761,75 @@ pub fn store_advisory(
     Ok(())
 }
 
+/// The most deployment review requests looked up in one sync, since each costs several requests.
+const DEPLOYMENT_BATCH: i64 = 10;
+
+/// A deployment review request that waits for its lookup.
+pub struct DeploymentThread {
+    pub id: String,
+    pub repo_owner: String,
+    pub repo_name: String,
+    pub title: String,
+    pub updated_at: String,
+}
+
+/// What a deployment review request is about.
+pub struct Deployment {
+    pub environment: String,
+    pub workflow: String,
+    pub run_number: i64,
+    /// The workflow run's page.
+    pub html_url: String,
+}
+
+/// The newest live deployment review requests that were not looked up at their current
+/// `updated_at`.
+pub fn deployment_queue(conn: &Connection) -> rusqlite::Result<Vec<DeploymentThread>> {
+    conn.prepare(
+        "SELECT id, repo_owner, repo_name, subject_title, updated_at
+         FROM thread
+         WHERE is_done = 0 AND subject_type = ?1 AND deployment_checked_for IS NOT updated_at
+         ORDER BY updated_at DESC, id
+         LIMIT ?2",
+    )?
+    .query_map(
+        params![SubjectType::WorkflowRun.as_str(), DEPLOYMENT_BATCH],
+        |row| {
+            Ok(DeploymentThread {
+                id: row.get(0)?,
+                repo_owner: row.get(1)?,
+                repo_name: row.get(2)?,
+                title: row.get(3)?,
+                updated_at: row.get(4)?,
+            })
+        },
+    )?
+    .collect()
+}
+
+/// Stores that `thread` was looked up, and replaces what an earlier lookup found. The caller checks
+/// the link first.
+pub fn store_deployment(
+    conn: &Connection,
+    thread: &DeploymentThread,
+    found: Option<&Deployment>,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE thread SET deployment_checked_for = ?2, deployment_environment = ?3,
+            deployment_workflow = ?4, deployment_run_number = ?5, subject_html_url = ?6
+         WHERE id = ?1",
+        params![
+            thread.id,
+            thread.updated_at,
+            found.map(|found| &found.environment),
+            found.map(|found| &found.workflow),
+            found.map(|found| found.run_number),
+            found.map(|found| &found.html_url),
+        ],
+    )?;
+    Ok(())
+}
+
 /// The numbers of the pull requests that stored CI threads name for a run of commit `head_sha` on
 /// `branch`, Done threads included.
 pub fn ci_pull_request_numbers(
@@ -1102,11 +1196,15 @@ fn list_threads(
                 {ROW_KEY_SQL}, {THREAD_CHECKED_SQL} AS checked, t.subject_type = 'CheckSuite',
                 {QUIET_RUN_SQL} AS quiet_run, {settled}, COALESCE(t.unread_since, t.last_read_at),
                 t.reminder_at IS NOT NULL AS has_reminder, t.reminder_at, t.reminder_is_due,
-                t.reminder_seen_at, t.advisory_id
+                t.reminder_seen_at, t.advisory_id,
+                CASE WHEN {deployment_known}
+                    THEN t.deployment_workflow || ' #' || t.deployment_run_number
+                END AS deployment_run
          FROM json_each(?1) j
          CROSS JOIN thread t ON t.id = j.value
          LEFT JOIN action_queue q ON q.thread_id = t.id",
         settled = settled_run_sql!(),
+        deployment_known = deployment_known_sql!(),
     ))?;
     // The full list reads every uncleared event and update, which is cheaper than naming the ids.
     let filter = ids.map(|_| member_ids.as_slice());
@@ -1149,6 +1247,7 @@ fn list_threads(
                 title: row.get(6)?,
                 number: row.get(7)?,
                 advisory_id: row.get("advisory_id")?,
+                deployment_run: row.get("deployment_run")?,
                 reason: row.get(8)?,
                 owner_type,
                 is_author: row.get(10)?,
@@ -1227,7 +1326,7 @@ pub struct LinkFields {
     pub subject_type: SubjectType,
     pub subject_url: Option<String>,
     pub subject_number: Option<i64>,
-    /// The page of a release or a security advisory, stored when the app read it from GitHub.
+    /// The page of a release, a security advisory, or a deployment's workflow run, stored when the app read it from GitHub.
     pub subject_html_url: Option<String>,
     /// The URL fragment of the earliest new comment, and the attention anchor it was found for.
     pub first_new_fragment: Option<String>,

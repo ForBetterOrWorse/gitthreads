@@ -31,6 +31,7 @@
     title,
     number,
     advisoryId: null,
+    deploymentRun: null,
     reason: 'subscribed',
     ownerType: 'organization',
     attention: [],
@@ -77,6 +78,15 @@
       advisoryId: 'GHSA-xc3f-9p2m-q7wr',
       activityAt: at(-DAY),
       attention: [{ category: 'security-alert', events: [{ id: 'advisory-1', createdAt: at(-DAY) }], latestEventAt: at(-DAY), unread: false, teams: [] }],
+    }),
+    thread('deployment', 'Deploy to production: octo-dev requested your review', null, {
+      subjectType: 'WorkflowRun',
+      subjectState: null,
+      authorLogin: null,
+      reason: 'approval_requested',
+      deploymentRun: 'Deploy website #48',
+      activityAt: at(-DAY),
+      attention: [{ category: 'approval-requested', events: [{ id: 'deployment-1', createdAt: at(-DAY) }], latestEventAt: at(-DAY), unread: false, teams: [] }],
     }),
     thread('long-name', 'Keep the header in view while scrolling', 111, {
       repoFullName: 'international-documentation-group/frontend-component-library-with-examples',

@@ -53,8 +53,8 @@ pub fn subject_id(subject_url: &str, kind: &str) -> Option<String> {
     (found == kind).then_some(id)
 }
 
-/// The github.com page for a thread, from stored fields only. A release or a security advisory links
-/// to `subject_html_url` (stored when the app reads it from GitHub) when `is_github_url` accepts it,
+/// The github.com page for a thread, from stored fields only. A release, a security advisory,
+/// or a deployment review request links to `subject_html_url` (stored when the app reads it from GitHub) when `is_github_url` accepts it,
 /// else to the repo's list of them. A result that is not on `https://github.com/` is refused.
 pub fn thread_html_url(
     repo_html_url: &str,
@@ -94,8 +94,11 @@ pub fn thread_html_url(
             None => format!("{repo}/discussions"),
         },
         SubjectType::CheckSuite => format!("{repo}/actions"),
-        // GitHub sends a WorkflowRun notification for a deployment waiting on review. It names no run.
-        SubjectType::WorkflowRun => format!("{repo}/actions?query=is%3Awaiting"),
+        // GitHub sends a WorkflowRun notification for a deployment waiting on review. It names no
+        // run, so the page is the one the sync found, else the repo's waiting runs.
+        SubjectType::WorkflowRun => {
+            own_page.unwrap_or_else(|| format!("{repo}/actions?query=is%3Awaiting"))
+        }
         SubjectType::RepositoryVulnerabilityAlert
         | SubjectType::RepositoryDependabotAlertsThread => format!("{repo}/security/dependabot"),
         SubjectType::RepositoryAdvisory => {
@@ -484,13 +487,23 @@ mod tests {
     }
 
     #[test]
-    fn should_link_a_security_advisory_to_its_stored_page() {
-        let page = "https://github.com/o/r/security/advisories/GHSA-xc3f-9p2m-q7wr";
-        let kind = SubjectType::RepositoryAdvisory;
-        assert_eq!(
-            thread_html_url(REPO, kind, None, None, Some(page)).unwrap(),
-            page
-        );
+    fn should_link_a_notification_that_names_no_page_to_its_stored_one() {
+        let cases = [
+            (
+                SubjectType::RepositoryAdvisory,
+                "https://github.com/o/r/security/advisories/GHSA-xc3f-9p2m-q7wr",
+            ),
+            (
+                SubjectType::WorkflowRun,
+                "https://github.com/o/r/actions/runs/7",
+            ),
+        ];
+        for (kind, page) in cases {
+            assert_eq!(
+                thread_html_url(REPO, kind, None, None, Some(page)).unwrap(),
+                page
+            );
+        }
     }
 
     #[test]

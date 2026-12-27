@@ -206,6 +206,7 @@ An uploaded video opens on GitHub in the browser, from a link. The address GitHu
 Known gaps:
 
 - A security advisory shows its `GHSA-...` ID in the header but no other details, only a way to open its page on GitHub. The app finds the ID by title, because the notification doesn't name it. When no advisory the user can see has that title, or several do, no ID shows and Open on GitHub opens the repository's list of advisories (`docs/adr/2026-12-27-advisory-id-by-title.md`).
+- A deployment review request leads with its environment, as in "Deploy to production: octo-dev requested your review", because a narrow list cuts the end of a title and the environment decides how careful the user must be. The header also shows the workflow and run number, and Open on GitHub opens the run. GitHub's notification names none of these, so the app finds the run by who asked and when. When it isn't sure of one environment, the request keeps GitHub's title, because a wrong name could lead the user to approve the wrong deployment (`docs/adr/2026-12-28-deployment-by-time.md`).
 - A row the user's token cannot read, such as a cross-reference from a private repository, is hidden, as on GitHub. The saved conversation keeps it hidden until the thread next updates, even after the user gains access (`docs/adr/2026-12-07-hide-unreadable-rows.md`).
 - When the user loses access to an issue or discussion, its saved conversation shows no error until the thread updates, because opening a current copy sends no request. A pull request shows it on open, through its checks request.
 

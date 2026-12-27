@@ -23,6 +23,7 @@ function makeThread(overrides: Partial<Thread> = {}): Thread {
     attention: [],
     isAuthor: false,
     advisoryId: null,
+    deploymentRun: null,
     isFromViewerPr: false,
     ciOutcome: null,
     rowKey: overrides.id ?? `t${nextId}`,

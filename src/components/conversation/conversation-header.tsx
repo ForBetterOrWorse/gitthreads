@@ -60,6 +60,8 @@ export function ConversationHeader({ thread, attention = null, conversation, una
   const status = conversation ? stateStatus(conversation, state) : null;
   const labels = conversation?.labels ?? [];
   const [owner, repoName] = thread.repoFullName.split('/');
+  // What the notification is about, for the two kinds whose title alone doesn't identify it.
+  const reference = thread.advisoryId ?? thread.deploymentRun;
 
   return (
     <Stack as="header" justify="center" gap="condensed" padding="normal" className={styles.header}>
@@ -80,10 +82,10 @@ export function ConversationHeader({ thread, attention = null, conversation, una
           <span className={styles.repo}>
             {`${owner}/`}
             <span className={styles.repoName}>{repoName}</span>
-            {thread.advisoryId === null ? null : (
+            {reference === null ? null : (
               <>
                 <span aria-hidden="true"> · </span>
-                <span className={styles.advisoryId}>{thread.advisoryId}</span>
+                <span className={styles.reference}>{reference}</span>
               </>
             )}
           </span>

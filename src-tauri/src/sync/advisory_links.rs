@@ -33,9 +33,9 @@ fn is_advisory_id(id: &str) -> bool {
     })
 }
 
-/// Whether `error` is GitHub's answer about this repository, which asking again would not change. A
+/// Whether `error` is GitHub's answer about what was asked for, which asking again would not change. A
 /// server error or a dropped connection is not.
-fn is_lasting(error: &RequestError) -> bool {
+pub(super) fn is_lasting(error: &RequestError) -> bool {
     match error {
         RequestError::NotFound | RequestError::Forbidden(_) => true,
         RequestError::Http { status, .. } => *status == 200 || (400..500).contains(status),

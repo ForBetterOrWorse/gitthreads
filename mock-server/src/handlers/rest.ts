@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { delay, http, HttpResponse, type RequestHandler } from 'msw';
 import type { AccountName } from '../accounts';
 import { mockAvatarUrl } from '../data/avatar';
+import { deploymentRunsOf } from '../data/deployment-runs';
 import type { MockNotification, MockThread } from '../data/generate-inbox';
 import type { MockState } from '../mock-state';
 import { authenticate, tokenKind, tokenScopes } from './accepted-token';
@@ -378,6 +379,15 @@ export function createRestHandlers(state: MockState): RequestHandler[] {
           return HttpResponse.json({ message: 'Server Error' }, { status: 500 });
         }
         const url = new URL(request.url);
+        const actor = url.searchParams.get('actor');
+        // Only the lookup of a deployment review request filters by actor, and only it gets those runs.
+        if (actor !== null) {
+          const [from, to] = (url.searchParams.get('created') ?? '..').split('..');
+          const deployments = deploymentRunsOf(inbox.threads, fullName)
+            .filter(({ actor: login, run }) => login === actor && run.created_at >= from && run.created_at <= to)
+            .map(({ run }) => run);
+          return HttpResponse.json({ total_count: deployments.length, workflow_runs: deployments }, { headers: rateLimitHeaders(lastModified) });
+        }
         const branch = url.searchParams.get('branch');
         // A CI notification names its branch in the title, and the app asks for that branch's runs.
         const ciThread =
@@ -401,6 +411,10 @@ export function createRestHandlers(state: MockState): RequestHandler[] {
         const { inbox, lastModified } = state.accounts[account];
         const fullName = `${String(params.owner)}/${String(params.repo)}`;
         const runId = Number(params.run_id);
+        const deployment = deploymentRunsOf(inbox.threads, fullName).find(({ run }) => run.id === runId);
+        if (deployment) {
+          return HttpResponse.json({ total_count: deployment.jobs.length, jobs: deployment.jobs }, { headers: rateLimitHeaders(lastModified) });
+        }
         // The mock keeps only the latest attempt of a run.
         if (!inbox.workflowRuns.some((run) => run.id === runId && run.repository.full_name === fullName && run.run_attempt === Number(params.attempt_number))) {
           return notFound();
@@ -409,6 +423,20 @@ export function createRestHandlers(state: MockState): RequestHandler[] {
         const jobs = inbox.workflowJobs.filter((job) => job.run_id === runId);
         return HttpResponse.json({ total_count: jobs.length, jobs: jobs.slice(0, perPage) }, { headers: rateLimitHeaders(lastModified) });
       })
+    ),
+
+    ...(['pending_deployments', 'approvals'] as const).map((list) =>
+      http.get(
+        `/repos/:owner/:repo/actions/runs/:run_id/${list}`,
+        guarded(({ params }, { account }) => {
+          const { inbox, lastModified } = state.accounts[account];
+          const deployment = deploymentRunsOf(inbox.threads, `${String(params.owner)}/${String(params.repo)}`).find(({ run }) => run.id === Number(params.run_id));
+          if (!deployment) {
+            return notFound();
+          }
+          return HttpResponse.json(list === 'approvals' ? deployment.approvals : deployment.pendingDeployments, { headers: rateLimitHeaders(lastModified) });
+        })
+      )
     ),
   ];
 }

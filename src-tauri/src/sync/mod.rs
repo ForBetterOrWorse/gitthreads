@@ -5,4 +5,5 @@ pub mod auto_done;
 pub mod branch_check;
 pub mod check_status;
 pub mod ci_links;
+pub mod deployment_links;
 pub mod poller;

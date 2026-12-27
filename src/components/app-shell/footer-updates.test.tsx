@@ -29,6 +29,7 @@ function thread(id: string, title: string): Thread {
     attention: [],
     isAuthor: false,
     advisoryId: null,
+    deploymentRun: null,
     isFromViewerPr: false,
     ciOutcome: null,
     rowKey: id,

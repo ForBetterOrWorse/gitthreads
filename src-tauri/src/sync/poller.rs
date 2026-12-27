@@ -24,6 +24,7 @@ use super::apply::{PageOutcome, SyncContext, apply_done_page, apply_page, finish
 use super::branch_check::{self, run_branch_check};
 use super::check_status::{self, run_check_status};
 use super::ci_links::{LinkReport, run_links};
+use super::deployment_links::run_deployment_links;
 use crate::actions::{Clock, RecentlyDone, SyncTick};
 use crate::alerts::{self, AlertItem, AlertRules};
 use crate::auth::refresh::{Auth, AuthError, fresh_access_token, refresh_after_unauthorized};
@@ -525,6 +526,8 @@ struct Syncer {
     link_failures: CheckFailures,
     /// Failed advisory lookups of security advisory threads.
     advisory_failures: CheckFailures,
+    /// Failed lookups of deployment review requests.
+    deployment_failures: CheckFailures,
     /// The step that ran last, named in the log when it fails.
     stage: &'static str,
     streak: FailureStreak,
@@ -575,6 +578,7 @@ impl Syncer {
             check_failures: CheckFailures::default(),
             link_failures: CheckFailures::default(),
             advisory_failures: CheckFailures::default(),
+            deployment_failures: CheckFailures::default(),
             stage: Work::Launch.stage(),
             streak: FailureStreak::default(),
             backlog: CheckBacklog::default(),
@@ -847,7 +851,10 @@ impl Syncer {
         self.tolerate_other(branches)?;
         self.stage = "advisory_links";
         let advisories = self.link_advisories(token).await;
-        self.tolerate_other(advisories)
+        self.tolerate_other(advisories)?;
+        self.stage = "deployment_links";
+        let deployments = self.link_deployments(token).await;
+        self.tolerate_other(deployments)
     }
 
     /// A later stage that fails for another reason leaves its work queued for the next tick. The
@@ -962,6 +969,30 @@ impl Syncer {
             &self.shared.db,
             &self.stopped,
             &mut self.advisory_failures,
+            &mut changed,
+        )
+        .await;
+        if changed {
+            self.changes.mark_changed();
+        }
+        match result {
+            Ok(()) => Ok(()),
+            Err(CheckError::Request(error)) => Err(error.into()),
+            Err(CheckError::Store(_)) => Err(Failure::Other),
+            Err(CheckError::Stopped) => Err(Failure::Stopped),
+        }
+    }
+
+    /// Finds the environment and workflow run of each new deployment review request. It takes no
+    /// baseline, because what it stores changes an alert's title but never raises one.
+    async fn link_deployments(&mut self, token: &SecretString) -> Result<(), Failure> {
+        let mut changed = false;
+        let result = run_deployment_links(
+            &self.shared.github,
+            token,
+            &self.shared.db,
+            &self.stopped,
+            &mut self.deployment_failures,
             &mut changed,
         )
         .await;

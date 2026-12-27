@@ -71,6 +71,8 @@ describe('authentication', () => {
       ['GET', `/repos/${release.fullName}/releases/${release.conversation.id}`],
       ['GET', `/repos/${release.fullName}/actions/runs`],
       ['GET', `/repos/${release.fullName}/actions/runs/1/attempts/1/jobs`],
+      ['GET', `/repos/${release.fullName}/actions/runs/1/pending_deployments`],
+      ['GET', `/repos/${release.fullName}/actions/runs/1/approvals`],
     ];
 
     for (const [method, path] of paths) {

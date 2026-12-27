@@ -46,7 +46,7 @@
 }
 
 /* Moves to the next line whole when it doesn't fit beside the repository name. */
-.advisoryId {
+.reference {
   display: inline-block;
 }
 

@@ -21,6 +21,7 @@ function makeThread(id: string, overrides: Partial<Thread> = {}): Thread {
     attention: [],
     isAuthor: false,
     advisoryId: null,
+    deploymentRun: null,
     isFromViewerPr: false,
     ciOutcome: null,
     rowKey: id,

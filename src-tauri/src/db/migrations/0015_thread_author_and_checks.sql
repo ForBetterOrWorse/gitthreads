@@ -128,3 +128,11 @@ ALTER TABLE thread ADD COLUMN advisory_checked_for TEXT;
 -- 1 when a thread had never been read before this app marked it read. `unread_since` has no read time
 -- to keep then, so this is what lets Mark as unread bring back every update.
 ALTER TABLE thread ADD COLUMN never_read_before INTEGER NOT NULL DEFAULT 0;
+
+-- The environment and workflow run a deployment review request is about. NULL when the sync found none,
+-- and for every other thread. The run's page is `subject_html_url`. Derived from GitHub.
+ALTER TABLE thread ADD COLUMN deployment_environment TEXT;
+ALTER TABLE thread ADD COLUMN deployment_workflow TEXT;
+ALTER TABLE thread ADD COLUMN deployment_run_number INTEGER;
+-- The `updated_at` the last lookup of that deployment was for. What it found counts only while the two are equal.
+ALTER TABLE thread ADD COLUMN deployment_checked_for TEXT;
