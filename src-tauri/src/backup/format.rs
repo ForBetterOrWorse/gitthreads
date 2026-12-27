@@ -180,6 +180,9 @@ pub struct BackupThread {
     pub is_done: bool,
     pub subject_html_url: Option<String>,
     pub unread_since: Option<String>,
+    /// Missing in a backup made before the app stored it.
+    #[serde(default)]
+    pub never_read_before: bool,
     pub repo_owner_avatar_url: String,
     /// GitHub's `owner.type` as the database stores it (`User` or `Organization`).
     pub owner_type: String,

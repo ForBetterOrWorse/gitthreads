@@ -95,7 +95,7 @@ database_is_out_of_date() {
 }
 
 require_app_quit() {
-  if pgrep -f 'target/debug/(bundle/macos/GitThreads\.app/Contents/MacOS/GitThreads|gitthreads)' >/dev/null; then
+  if pgrep -f 'target/debug/(bundle/macos/GitThreads\.app/Contents/MacOS/GitThreads|GitThreads)' >/dev/null; then
     fail "GitThreads is running. Quit it, then run this step again."
   fi
 }

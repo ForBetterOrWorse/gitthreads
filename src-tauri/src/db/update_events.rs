@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use rusqlite::{Connection, params, params_from_iter, types::Type};
 
 use crate::db::attention_events;
-use crate::db::threads::{LOUD_RUN_SQL, THREAD_UNREAD_SQL};
+use crate::db::threads::{ANCHOR_SQL, LOUD_RUN_SQL, THREAD_UNREAD_SQL};
 use crate::dto::UpdateKind;
 
 /// A real update the activity check found.
@@ -64,8 +64,8 @@ pub fn for_ui(
              JOIN thread t ON t.id = u.thread_id
              LEFT JOIN action_queue q ON q.thread_id = t.id
              WHERE {unread}
-               AND (COALESCE(t.unread_since, t.last_read_at) IS NULL
-                    OR julianday(u.created_at) > julianday(COALESCE(t.unread_since, t.last_read_at))){id_filter}
+               AND ({ANCHOR_SQL} IS NULL
+                    OR julianday(u.created_at) > julianday({ANCHOR_SQL})){id_filter}
              UNION ALL
              SELECT t.id, '{workflow_failed}', t.activity_at
              FROM thread t

@@ -160,6 +160,7 @@ pub fn upsert_from_notification(
             unread_remote = ?12,
             local_unread = CASE WHEN ?15 AND NOT ?12 THEN 0 ELSE local_unread END,
             unread_since = CASE WHEN ?15 AND (NOT ?12 OR NOT local_unread) THEN NULL ELSE unread_since END,
+            never_read_before = CASE WHEN ?15 AND (NOT ?12 OR NOT local_unread) THEN 0 ELSE never_read_before END,
             updated_at = ?13, last_read_at = ?14, is_done = CASE WHEN ?19 THEN 0 ELSE is_done END,
             repo_owner_avatar_url = ?16,
             owner_type = ?17, is_author = is_author OR ?18,
@@ -274,6 +275,15 @@ macro_rules! settled_run_sql {
     };
 }
 
+/// The attention anchor of the thread row aliased `t`, as SQL (`attention_anchor`).
+macro_rules! anchor_sql {
+    () => {
+        "(CASE WHEN t.never_read_before THEN NULL
+            ELSE COALESCE(t.unread_since, t.last_read_at) END)"
+    };
+}
+pub(crate) const ANCHOR_SQL: &str = anchor_sql!();
+
 /// Whether the thread row aliased `t` is unread, as SQL: marked unread in the app, or unread on
 /// GitHub with a real update after the attention anchor (or never read). A notification GitHub raised
 /// for housekeeping alone, such as a label change, leaves a read thread read. A CI thread is unread
@@ -281,8 +291,12 @@ macro_rules! settled_run_sql {
 /// add its queued read themselves.
 pub(crate) const THREAD_UNREAD_SQL: &str = concat!(
     "(t.local_unread = 1 OR (t.unread_remote = 1 AND (
-        COALESCE(t.unread_since, t.last_read_at) IS NULL
-        OR julianday(t.activity_at) > julianday(COALESCE(t.unread_since, t.last_read_at)))
+        ",
+    anchor_sql!(),
+    " IS NULL
+        OR julianday(t.activity_at) > julianday(",
+    anchor_sql!(),
+    "))
       AND (t.subject_type <> 'CheckSuite' OR (",
     loud_run_sql!(),
     "
@@ -326,11 +340,11 @@ const LISTS_CHECK_STATUS_SQL: &str = concat!(
 );
 
 /// The "New since you last read" anchor: the read time saved before the app marked the thread read,
-/// else GitHub's last read time. `None` when the thread was never read. `Err(QueryReturnedNoRows)`
-/// when the thread is gone.
+/// else GitHub's last read time. `None` when the thread was never read, or was not before the app
+/// marked it read. `Err(QueryReturnedNoRows)` when the thread is gone.
 pub fn attention_anchor(conn: &Connection, id: &str) -> rusqlite::Result<Option<String>> {
     conn.query_row(
-        "SELECT COALESCE(unread_since, last_read_at) FROM thread WHERE id = ?1",
+        &format!("SELECT {ANCHOR_SQL} FROM thread t WHERE t.id = ?1"),
         params![id],
         |row| row.get(0),
     )
@@ -348,7 +362,7 @@ pub struct CheckBaseline {
 /// `Err(QueryReturnedNoRows)` when the thread is gone.
 pub fn check_baseline(conn: &Connection, id: &str) -> rusqlite::Result<CheckBaseline> {
     conn.query_row(
-        "SELECT COALESCE(unread_since, last_read_at), head_oid FROM thread WHERE id = ?1",
+        &format!("SELECT {ANCHOR_SQL}, t.head_oid FROM thread t WHERE t.id = ?1"),
         params![id],
         |row| {
             Ok(CheckBaseline {
@@ -817,9 +831,9 @@ pub fn requeue(conn: &Connection, id: &str) -> rusqlite::Result<()> {
 pub fn requeue_full_checks(conn: &Connection) -> rusqlite::Result<usize> {
     let tx = conn.unchecked_transaction()?;
     let ids: Vec<String> = {
-        let mut stmt = tx.prepare(
-            "SELECT id, updated_at, COALESCE(unread_since, last_read_at) FROM thread WHERE is_done = 0",
-        )?;
+        let mut stmt = tx.prepare(&format!(
+            "SELECT t.id, t.updated_at, {ANCHOR_SQL} FROM thread t WHERE t.is_done = 0"
+        ))?;
         let rows = stmt.query_map([], |row| {
             Ok((
                 row.get::<_, String>(0)?,
@@ -1016,7 +1030,7 @@ fn list_threads(
                 {SHOWN_TITLE_SQL}, {SHOWN_NUMBER_SQL}, t.reason, t.owner_type, t.is_author,
                 {unread},
                 t.updated_at, t.bookmarked, {done} AS done,
-                CASE WHEN {unread} THEN COALESCE(t.unread_since, t.last_read_at) END,
+                CASE WHEN {unread} THEN {ANCHOR_SQL} END,
                 t.repo_owner_avatar_url, t.subject_state, t.close_reason, t.is_draft,
                 COALESCE(q.want_ignored, t.unsubscribed),
                 q.want_read IS NOT NULL, {hidden},
@@ -1208,7 +1222,8 @@ pub fn set_local_unread(conn: &Connection, ids: &[String], unread: bool) -> rusq
 }
 
 /// Clears both unread flags and records `read_at` as the read time. A thread that was unread keeps the read time it
-/// had before, as `unread_since`, so the divider survives Mark as unread. A second read keeps the first marker.
+/// had before, as `unread_since`, or the fact that it had none, as `never_read_before`, so the divider and the update
+/// types survive Mark as unread. A second read keeps the first marker.
 pub fn mark_read_local(conn: &Connection, ids: &[String], read_at: &str) -> rusqlite::Result<()> {
     let tx = conn.unchecked_transaction()?;
     mark_read_in_tx(&tx, ids, read_at)?;
@@ -1219,8 +1234,10 @@ pub fn mark_read_local(conn: &Connection, ids: &[String], read_at: &str) -> rusq
 pub fn mark_read_in_tx(tx: &Transaction, ids: &[String], read_at: &str) -> rusqlite::Result<()> {
     let mut stmt = tx.prepare(
         "UPDATE thread SET
-            unread_since = CASE WHEN local_unread OR unread_remote
+            unread_since = CASE WHEN (local_unread OR unread_remote) AND NOT never_read_before
                 THEN COALESCE(unread_since, last_read_at) ELSE unread_since END,
+            never_read_before = never_read_before OR ((local_unread OR unread_remote)
+                AND COALESCE(unread_since, last_read_at) IS NULL),
             local_unread = 0, unread_remote = 0, last_read_at = ?2
          WHERE id = ?1",
     )?;
@@ -2397,6 +2414,45 @@ mod tests {
             Some("2026-11-16T06:00:00Z")
         );
         assert!(list_for_ui(&conn).unwrap()[0].updates.is_empty());
+    }
+
+    #[test]
+    fn should_restore_the_updates_of_a_first_read_thread_marked_unread_until_newer_activity() {
+        use crate::db::update_events::{self, NewUpdateEvent};
+        let (_dir, mut conn) = temp_db();
+        upsert(
+            &mut conn,
+            &notification("1", "2026-11-16T09:00:00Z", true),
+            None,
+        );
+        let add_update = |conn: &Connection, id: &str, kind, created_at: &str| {
+            let update = NewUpdateEvent {
+                event_id: id.to_owned(),
+                kind,
+                created_at: created_at.to_owned(),
+            };
+            update_events::insert_new(conn, "1", &[update]).unwrap();
+        };
+        add_update(&conn, "c1", UpdateKind::Commented, "2026-11-16T09:00:00Z");
+
+        for read_at in ["2026-11-16T10:00:00Z", "2026-11-16T11:00:00Z"] {
+            mark_read_local(&conn, &ids(&["1"]), read_at).unwrap();
+            assert!(list_for_ui(&conn).unwrap()[0].updates.is_empty());
+            set_local_unread(&conn, &ids(&["1"]), true).unwrap();
+            let listed = &list_for_ui(&conn).unwrap()[0];
+            assert_eq!(listed.updates, [UpdateKind::Commented], "{read_at}");
+            assert_eq!(listed.new_since, None, "{read_at}");
+        }
+
+        mark_read_local(&conn, &ids(&["1"]), "2026-11-16T12:00:00Z").unwrap();
+        let mut later = notification("1", "2026-11-16T13:00:00Z", true);
+        later.last_read_at = Some("2026-11-16T12:00:00Z".to_owned());
+        upsert(&mut conn, &later, None);
+        add_update(&conn, "push", UpdateKind::Pushed, "2026-11-16T13:00:00Z");
+        mark_checked(&conn, "1", "2026-11-16T13:00:00Z").unwrap();
+        let listed = &list_for_ui(&conn).unwrap()[0];
+        assert_eq!(listed.updates, [UpdateKind::Pushed]);
+        assert_eq!(listed.new_since.as_deref(), Some("2026-11-16T12:00:00Z"));
     }
 
     #[test]

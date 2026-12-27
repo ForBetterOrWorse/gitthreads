@@ -197,25 +197,15 @@ Each account's database holds only that account's rows. Sign-out closes the data
 
 ### Reset the mock database
 
-Do this when a change makes cached data stale, such as a new field in a cached conversation, or when an unreleased migration was edited. A database that already ran the migration never runs it again. Quit the app first, then move the mock accounts folder and the mock pointer file from the data folder (see "Local data") to the trash, so they can be restored. The commands skip whichever of the two is missing. The parentheses keep the `cd` inside the command, so the terminal stays in the folder you ran it from:
+Do this when a change makes cached data stale, such as a new field in a cached conversation, or when an unreleased migration was edited. A database that already ran the migration never runs it again. Quit the app first, then run:
 
 ```bash
-# macOS
-(cd "$HOME/Library/Application Support/com.forbetterorworse.gitthreads" && for item in accounts-mock active-account-mock; do if [ -e "$item" ]; then trash -v "$item"; fi; done)
-# Linux (GNOME and most other desktops)
-(cd "$HOME/.local/share/com.forbetterorworse.gitthreads" && gio trash --force accounts-mock active-account-mock)
+pnpm mock:reset-db
 ```
 
-On Windows, in PowerShell, this sends both to the Recycle Bin:
+It moves the mock accounts folder and the mock pointer file from the data folder (see "Local data") to the system trash, so they can be restored. Before moving anything, it checks that each path is mock data (directly in the data folder, with a name ending in `-mock`) and stops if one is not, so it cannot remove a real account's data. It also refuses to run while a debug copy of the app is open. An installed GitThreads can stay open.
 
-```powershell
-Add-Type -AssemblyName Microsoft.VisualBasic
-$data = "$env:APPDATA\com.forbetterorworse.gitthreads"
-if (Test-Path "$data\accounts-mock") { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory("$data\accounts-mock", 'OnlyErrorDialogs', 'SendToRecycleBin') }
-if (Test-Path "$data\active-account-mock") { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile("$data\active-account-mock", 'OnlyErrorDialogs', 'SendToRecycleBin') }
-```
-
-Start `pnpm dev:mock` again. With no pointer file, the app opens at the sign-in screen. Sign in with `ghp_mainuser`, `ghp_otheruser`, or `ghp_emptyuser` to create that account's folder and sync its mock inbox. The reset deletes every mock account's data. Leave `accounts` and `active-account` alone unless you mean to reset the real accounts' inboxes.
+Start `pnpm dev:mock` again. With no pointer file, the app opens at the sign-in screen. Sign in with `ghp_mainuser`, `ghp_otheruser`, or `ghp_emptyuser` to create that account's folder and sync its mock inbox. The reset deletes every mock account's data. The real accounts' data stays.
 
 The reset leaves each account's webview data store, which holds the theme, keyboard shortcuts toggle, panel widths, expanded sidebar rows, and cached avatars. An account keeps its settings after it signs in again. On macOS, the stores of `pnpm dev` and `pnpm dev:mock` live in `~/Library/WebKit/GitThreads/WebsiteDataStore/<uuid>/`, one folder per account and one for the sign-in screen (`docs/platform-notes.md`, "Webview data stores"). To reset them too, quit the app and move that `WebsiteDataStore` folder to the trash. It holds the stores of real and mock accounts alike. On Linux and Windows, each store is a folder in `webview/` (see "Local data"). Quit the app and move that folder to the trash instead. It holds the stores of real and mock accounts too.
 
@@ -283,6 +273,7 @@ In mock mode, both sign-in methods work with no real account. The token step acc
 | `pnpm debug:mock`                 | macOS only. One terminal: the mock server, a freshly built debug `.app` pointed at it, and single-key controls (see "Debug build against the mock server")                                                                                                                                              |
 | `pnpm debug:mock-app`             | macOS only. Build the debug `.app` and start it pointed at the mock server, for running the server in another terminal                                                                                                                                                                                  |
 | `pnpm mock:tick [kind] [account]` | Post a tick (default `new`) to one account, or to `mainuser` and `otheruser` when none is named. Also `scenario <name>`, `device-flow <outcome> [account]`, `oauth-lifetime <seconds>`, `oauth-expire`, `github-status <state>`, `offline`, `online`, and `reset`. It calls the control port every time |
+| `pnpm mock:reset-db`              | Move every mock account's data to the trash (see "Reset the mock database")                                                                                                                                                                                                                             |
 
 ### Single-key controls
 
