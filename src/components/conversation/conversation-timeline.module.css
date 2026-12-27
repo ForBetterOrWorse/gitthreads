@@ -310,6 +310,133 @@
   margin-block-end: 0;
 }
 
+/* Primer's markdown styles set no font for code, so the browser would use its own monospace font. */
+.markdown pre,
+.markdown code {
+  font-family: var(--fontStack-monospace);
+}
+
+/* GitHub marks each token in a code block with a `pl-*` class. Primer ships the colors but not the rules that use them, so these copy the rules in github.com's stylesheet, in an order that keeps its overrides. */
+.markdown :global(.pl-ba) {
+  color: var(--prettylights-syntax-bracketHighlighterAngle);
+}
+
+.markdown :global(.pl-bu) {
+  color: var(--prettylights-syntax-bracketHighlighterUnmatched);
+}
+
+.markdown :global(.pl-c) {
+  color: var(--prettylights-syntax-comment);
+}
+
+.markdown :global(.pl-c1),
+.markdown :global(.pl-s .pl-v) {
+  color: var(--prettylights-syntax-constant);
+}
+
+.markdown :global(.pl-c2) {
+  color: var(--prettylights-syntax-carriageReturn-text);
+  background-color: var(--prettylights-syntax-carriageReturn-bg);
+}
+
+.markdown :global(.pl-corl) {
+  color: var(--prettylights-syntax-constantOtherReferenceLink);
+  text-decoration: underline;
+}
+
+.markdown :global(.pl-e),
+.markdown :global(.pl-en) {
+  color: var(--prettylights-syntax-entity);
+}
+
+.markdown :global(.pl-ent) {
+  color: var(--prettylights-syntax-entityTag);
+}
+
+.markdown :global(.pl-ii) {
+  color: var(--prettylights-syntax-invalidIllegal-text);
+  background-color: var(--prettylights-syntax-invalidIllegal-bg);
+}
+
+.markdown :global(.pl-k) {
+  color: var(--prettylights-syntax-keyword);
+}
+
+.markdown :global(.pl-s),
+.markdown :global(.pl-pds),
+.markdown :global(.pl-s .pl-pse .pl-s1),
+.markdown :global(.pl-sr),
+.markdown :global(.pl-sr .pl-cce),
+.markdown :global(.pl-sr .pl-sre),
+.markdown :global(.pl-sr .pl-sra) {
+  color: var(--prettylights-syntax-string);
+}
+
+.markdown :global(.pl-v),
+.markdown :global(.pl-smw) {
+  color: var(--prettylights-syntax-variable);
+}
+
+.markdown :global(.pl-smi),
+.markdown :global(.pl-s .pl-s1) {
+  color: var(--prettylights-syntax-storageModifierImport);
+}
+
+.markdown :global(.pl-sr .pl-cce) {
+  color: var(--prettylights-syntax-stringRegexp);
+  font-weight: var(--base-text-weight-semibold);
+}
+
+.markdown :global(.pl-mb) {
+  color: var(--prettylights-syntax-markup-bold);
+  font-weight: var(--base-text-weight-semibold);
+}
+
+.markdown :global(.pl-mc) {
+  color: var(--prettylights-syntax-markup-changed-text);
+  background-color: var(--prettylights-syntax-markup-changed-bg);
+}
+
+.markdown :global(.pl-md) {
+  color: var(--prettylights-syntax-markup-deleted-text);
+  background-color: var(--prettylights-syntax-markup-deleted-bg);
+}
+
+.markdown :global(.pl-mdr) {
+  color: var(--prettylights-syntax-metaDiffRange);
+  font-weight: var(--base-text-weight-semibold);
+}
+
+.markdown :global(.pl-mh),
+.markdown :global(.pl-mh .pl-en),
+.markdown :global(.pl-ms) {
+  color: var(--prettylights-syntax-markup-heading);
+  font-weight: var(--base-text-weight-semibold);
+}
+
+.markdown :global(.pl-mi) {
+  color: var(--prettylights-syntax-markup-italic);
+  font-style: italic;
+}
+
+.markdown :global(.pl-mi1) {
+  color: var(--prettylights-syntax-markup-inserted-text);
+  background-color: var(--prettylights-syntax-markup-inserted-bg);
+}
+
+.markdown :global(.pl-mi2) {
+  color: var(--prettylights-syntax-markup-ignored-text);
+  background-color: var(--prettylights-syntax-markup-ignored-bg);
+}
+
+.markdown :global(.pl-ml) {
+  color: var(--prettylights-syntax-markup-list);
+}
+
+.markdown :global(.pl-sg) {
+  color: var(--prettylights-syntax-sublimeLinterGutterMark);
+}
+
 .markdown [data-mention] {
   font-weight: var(--base-text-weight-semibold);
   text-decoration: none;
