@@ -139,7 +139,7 @@ describe('FooterUpdates', () => {
 
   describe('on the news screen', () => {
     function post(guid: string, title: string, source: NewsPost['source'] = 'changelog'): NewsPost {
-      return { guid, source, title, url: `https://github.blog/changelog/${guid}`, publishedAt: new Date().toISOString(), kind: null, labels: [], read: false };
+      return { guid, source, title, url: `https://github.blog/changelog/${guid}`, publishedAt: new Date().toISOString(), kind: null, labels: [], read: false, bookmarked: false, done: false };
     }
 
     beforeEach(() => {

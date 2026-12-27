@@ -8,7 +8,7 @@ import { useViewStore } from '../../store/view-store';
 import { NewsNav } from './news-nav';
 
 function post(overrides: Partial<NewsPost>): NewsPost {
-  return { guid: 'g', source: 'changelog', title: 'A post', url: 'https://github.blog/changelog/a', publishedAt: new Date().toISOString(), kind: 'Improvement', labels: ['Actions'], read: false, ...overrides };
+  return { guid: 'g', source: 'changelog', title: 'A post', url: 'https://github.blog/changelog/a', publishedAt: new Date().toISOString(), kind: 'Improvement', labels: ['Actions'], read: false, bookmarked: false, done: false, ...overrides };
 }
 
 const POSTS = [post({ guid: 'c1', kind: 'Release' }), post({ guid: 'b1', source: 'blog', url: 'https://github.blog/security/b1', kind: 'Security', labels: [] })];

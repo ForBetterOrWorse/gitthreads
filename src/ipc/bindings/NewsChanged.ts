@@ -2,6 +2,6 @@
 import type { NewsChangeSource } from "./NewsChangeSource";
 
 /**
- * The payload of `news-changed`, sent after every news check.
+ * The payload of `news-changed`, sent after every news check and after a backup import.
  */
 export type NewsChanged = { source: NewsChangeSource, };

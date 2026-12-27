@@ -65,7 +65,7 @@ pub fn category_label(category: AttentionCategory) -> &'static str {
         AttentionCategory::TeamMention => "Mentioned your team",
         AttentionCategory::ReviewRequested => "Requested your review",
         AttentionCategory::TeamReviewRequested => "Requested your team's review",
-        AttentionCategory::Assign => "Assigned to you",
+        AttentionCategory::Assign => "Assigned you",
         AttentionCategory::ApprovalRequested => "Approval requested",
         AttentionCategory::SecurityAlert => "Security alert",
     }

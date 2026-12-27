@@ -1,4 +1,4 @@
-import { CheckIcon, DotFillIcon, LinkIcon, ReadIcon } from '@primer/octicons-react';
+import { LinkIcon } from '@primer/octicons-react';
 import { ActionBar, Label, Stack } from '@primer/react';
 import '@primer/css/dist/markdown.css';
 import { useCallback, useEffect, useId, useState } from 'react';
@@ -8,15 +8,13 @@ import type { NewsPost } from '../../ipc/bindings/NewsPost';
 import { useNewsStore } from '../../store/news-store';
 import { useViewStore } from '../../store/view-store';
 import { formatDate } from '../app-shell/format-time';
-import { OpenOnGithubButton } from '../external-button';
 import { MissingContent } from '../feedback/missing-content';
 import { LinkDelegation } from '../link-delegation';
 import { SanitizedHtml } from '../sanitized-html';
-import { ShortcutIconButton } from '../shortcut-icon-button';
-import { SHORTCUT_KEYS } from '../thread-list/row-actions';
 import { Title } from '../title';
 import { newsKind } from './news-kind';
 import styles from './news-post-pane.module.css';
+import { PostActionButtons } from './post-action-buttons';
 
 function PostBody({ guid }: { guid: string }) {
   const [html, setHtml] = useState<string | null>(null);
@@ -73,15 +71,7 @@ function PostHeader({ post, titleId }: { post: NewsPost; titleId: string }) {
         )}
         {post.labels.length === 0 ? null : <span>{post.labels.join(', ')}</span>}
         <ActionBar aria-label="News post actions" size="small" flush className={styles.actions}>
-          <ShortcutIconButton inActionBar icon={CheckIcon} aria-label="Mark as done" shortcut={SHORTCUT_KEYS.done} onClick={() => void useNewsStore.getState().markDone([post.guid])} />
-          <ShortcutIconButton
-            inActionBar
-            icon={post.read ? DotFillIcon : ReadIcon}
-            aria-label={post.read ? 'Mark as unread' : 'Mark as read'}
-            shortcut={SHORTCUT_KEYS[post.read ? 'unread' : 'read']}
-            onClick={() => void useNewsStore.getState().setRead([post.guid], !post.read)}
-          />
-          <OpenOnGithubButton inActionBar link={{ url: post.url }} />
+          <PostActionButtons post={post} inActionBar />
         </ActionBar>
       </Stack>
     </Stack>

@@ -130,6 +130,9 @@ pub struct NewsPost {
     pub kind: Option<String>,
     pub labels: Vec<String>,
     pub read: bool,
+    pub bookmarked: bool,
+    /// A done post is sent only while it is bookmarked.
+    pub done: bool,
 }
 
 /// One thread's uncleared attention events of one category.
@@ -1365,7 +1368,7 @@ pub struct News {
     pub last_check: Option<NewsCheck>,
 }
 
-/// The payload of `news-changed`, sent after every news check.
+/// The payload of `news-changed`, sent after every news check and after a backup import.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "../../src/ipc/bindings/")]
@@ -1373,8 +1376,8 @@ pub struct NewsChanged {
     pub source: NewsChangeSource,
 }
 
-/// What started a news check. `Refresh` is the check a Refresh press started, which the UI
-/// applies at once instead of holding.
+/// What changed the news posts. `Refresh` is a change the user asked for, with a Refresh press or a
+/// backup import, which the UI applies at once instead of holding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "../../src/ipc/bindings/")]

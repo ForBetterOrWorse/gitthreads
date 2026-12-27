@@ -56,6 +56,17 @@ pub async fn set_news_read(app: AppHandle, guids: Vec<String>, read: bool) -> Re
 }
 
 #[tauri::command]
+pub async fn set_news_bookmarked(
+    app: AppHandle,
+    guids: Vec<String>,
+    bookmarked: bool,
+) -> Result<(), AppError> {
+    with_conn(&app.state::<AppState>().db, |conn| {
+        Ok(news::set_bookmarked(conn, &guids, bookmarked)?)
+    })
+}
+
+#[tauri::command]
 pub async fn mark_news_done(app: AppHandle, guids: Vec<String>) -> Result<(), AppError> {
     with_conn(&app.state::<AppState>().db, |conn| {
         Ok(news::mark_done(conn, &guids)?)

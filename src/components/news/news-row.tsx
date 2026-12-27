@@ -1,15 +1,12 @@
-import { CheckIcon, DotFillIcon, ReadIcon } from '@primer/octicons-react';
 import { Label, Stack } from '@primer/react';
 import type { KeyboardEvent } from 'react';
 import type { NewsPost } from '../../ipc/bindings/NewsPost';
-import { OpenOnGithubButton } from '../external-button';
-import { ShortcutIconButton } from '../shortcut-icon-button';
-import { SHORTCUT_KEYS } from '../thread-list/row-actions';
 import { formatRelative } from '../thread-list/list-metrics';
 import { ListRow, type RowLayout } from '../thread-list/list-row';
 import styles from '../thread-list/list-row.module.css';
 import { newsKind, isKnownNewsKind } from './news-kind';
 import { NEWS_SOURCES } from './news-sources';
+import { PostActionButtons } from './post-action-buttons';
 
 type NewsRowProps = {
   post: NewsPost;
@@ -29,8 +26,6 @@ type NewsRowProps = {
   onOpen: (guid: string) => void;
   onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => void;
   onFocusRow: (guid: string) => void;
-  onDone: (post: NewsPost) => void;
-  onToggleRead: (post: NewsPost) => void;
   /** Rows slide to a new offset instead of jumping while the list changes. */
   sliding?: boolean;
   /** The row just joined the list and fades in. */
@@ -39,7 +34,7 @@ type NewsRowProps = {
   exiting?: boolean;
 };
 
-export function NewsRow({ post, showSource, index, offset, open, tabbable, selected, onToggleSelect, registerRow, onOpen, onKeyDown, onFocusRow, onDone, onToggleRead, sliding = false, entering = false, exiting = false }: NewsRowProps) {
+export function NewsRow({ post, showSource, index, offset, open, tabbable, selected, onToggleSelect, registerRow, onOpen, onKeyDown, onFocusRow, sliding = false, entering = false, exiting = false }: NewsRowProps) {
   const unread = !post.read;
   const labels = post.labels.join(', ');
   // GitHub's page shows the first label and how many more. The row's name and the post header list them all.
@@ -71,20 +66,9 @@ export function NewsRow({ post, showSource, index, offset, open, tabbable, selec
       icon={visual === null ? <span className={styles.icon} aria-hidden="true" /> : <visual.icon className={styles.icon} data-tone={visual.tone} aria-label={post.kind ?? undefined} />}
       actions={
         <Stack direction="horizontal" align="center" gap="tight">
-          <ShortcutIconButton icon={CheckIcon} aria-label="Mark as done" shortcut={SHORTCUT_KEYS.done} variant="invisible" size="small" tabIndex={-1} onClick={() => onDone(post)} />
-          <ShortcutIconButton
-            icon={unread ? ReadIcon : DotFillIcon}
-            aria-label={unread ? 'Mark as read' : 'Mark as unread'}
-            shortcut={SHORTCUT_KEYS[unread ? 'read' : 'unread']}
-            variant="invisible"
-            size="small"
-            tabIndex={-1}
-            onClick={() => onToggleRead(post)}
-          />
-          <OpenOnGithubButton link={{ url: post.url }} variant="invisible" size="small" tabIndex={-1} />
+          <PostActionButtons post={post} />
         </Stack>
       }
-      className={styles.threeActions}
       onToggleSelect={onToggleSelect}
       registerRow={registerRow}
       onOpen={onOpen}

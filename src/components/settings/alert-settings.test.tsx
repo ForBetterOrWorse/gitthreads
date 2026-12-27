@@ -94,7 +94,7 @@ describe('AlertSettings', () => {
     { page: 'bookmarked' as const, names: ['Bookmarked'] },
     {
       page: 'priority' as const,
-      names: ['Need attention', 'Mentioned you', 'Mentioned your team', 'Requested your review', 'Assigned', 'Approval requests', 'Security alerts', 'Your PRs', 'Your issues'],
+      names: ['Need attention', 'Mentioned you', 'Mentioned your team', 'Requested your review', 'Assigned you', 'Approval requests', 'Security alerts', 'Your PRs', 'Your issues'],
     },
     { page: 'viewer' as const, names: ['All your repositories'] },
     { page: 'organizations' as const, names: ['All organizations', 'acme'] },
@@ -215,7 +215,7 @@ describe('AlertSettings', () => {
     const user = userEvent.setup();
     render(<AlertSettings page="priority" />);
 
-    for (const name of ['Mentioned you', 'Mentioned your team', 'Requested your review', 'Assigned', 'Approval requests']) {
+    for (const name of ['Mentioned you', 'Mentioned your team', 'Requested your review', 'Assigned you', 'Approval requests']) {
       await user.click(await screen.findByRole('button', { name }));
       await waitFor(() => expect(screen.getByRole('button', { name })).toHaveAttribute('aria-pressed', 'false'));
     }

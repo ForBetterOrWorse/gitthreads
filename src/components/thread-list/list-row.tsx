@@ -37,8 +37,6 @@ type ListRowProps = {
   /** The title line and metadata, inside the content cell's text block. */
   children: ReactNode;
   actions: ReactNode;
-  /** Extra row class, such as `threeActions` for news. */
-  className?: string;
   /** `range` is true when Shift was held for the click. */
   onToggleSelect: (id: string, range: boolean) => void;
   registerRow: (id: string, element: HTMLElement | null) => void;
@@ -73,7 +71,6 @@ export function ListRow({
   icon,
   children,
   actions,
-  className,
   onToggleSelect,
   registerRow,
   onOpen,
@@ -119,19 +116,7 @@ export function ListRow({
       };
 
   return (
-    <div
-      {...interactive}
-      data-unread={unread}
-      data-due={due}
-      data-layout={layout}
-      data-tall={tall}
-      data-selected={selected}
-      data-sliding={sliding}
-      data-entering={entering}
-      data-exiting={exiting}
-      className={className === undefined ? styles.row : `${styles.row} ${className}`}
-      style={position}
-    >
+    <div {...interactive} data-unread={unread} data-due={due} data-layout={layout} data-tall={tall} data-selected={selected} data-sliding={sliding} data-entering={entering} data-exiting={exiting} className={styles.row} style={position}>
       <div role="gridcell" className={`${styles.cell} ${styles.leading}`}>
         <span className={styles.dot} data-testid={unread ? 'unread-dot' : undefined} aria-hidden="true" />
         <Checkbox aria-label={`Select ${title}`} checked={selected} onChange={handleSelectChange} tabIndex={-1} />

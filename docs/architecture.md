@@ -96,7 +96,7 @@ The database is SQLite through `rusqlite`, and the code is in `src-tauri/src/db/
 | `alert_rule`       | Only the switches the user changed. Defaults live in code                                                                     |
 | `auto_done_filter` | The user's Auto-done rules, On and Off, each with the time it counts activity from. A rule's conditions are one JSON document |
 | `conversation`     | A cache, keyed to the row's `updated_at` and the format it was written in                                                     |
-| `news_post`        | Public posts with the user's flags. Backups skip it, because GitHub's own pages keep every post                               |
+| `news_post`        | Public posts with the user's flags. Backups hold only the bookmarked ones                                                     |
 
 ### Migrations
 
@@ -287,9 +287,9 @@ A local log of what went wrong, for bug reports. `docs/diagnostic-log.md` lists 
 Posts come from GitHub's public RSS feeds for the changelog and the blog, not the GitHub API, so none of the token, rate-limit, or error code of "GitHub access" applies. The decisions are in `docs/adr/2026-12-15-github-changelog-feed.md`, which covers the changelog. The blog follows the same rules.
 
 - **Trust boundary.** A feed is untrusted input. An item without a valid id, title, date, or post URL on GitHub's blog hosts is skipped, and the rest is kept. A feed that has items and no valid one fails the check, so a format change doesn't pass for a feed with no news. Redirects stay on those hosts, and the body size is capped.
-- **Sanitizing.** Post bodies have their own allowlist, apart from the conversation one. It adds video from the blog's host only, with controls and no autoplay. A post body is a `SanitizedHtml` too (see "Conversations"), and a stored one is read back without cleaning it again.
+- **Sanitizing.** Post bodies have their own allowlist, apart from the conversation one. It adds video from the blog's host only, with controls and no autoplay. A post body is a `SanitizedHtml` too (see "Conversations"), and a stored one is read back without cleaning it again. A backup holds the bodies of bookmarked posts, and import cleans them, because anyone can edit the file (`docs/adr/2026-12-27-news-bookmark-backup.md`).
 - **Each source pages on its own rows.** A source decides whether it has a gap by looking only at its own stored posts. Otherwise the blog's first check would see the changelog's rows and load a pile of old blog posts as unread. One failing feed does not block the other.
-- **A done post's row outlives Done.** It stays until the feed can no longer list the post, so the post doesn't come back as new.
+- **A done post's row outlives Done.** It stays until the feed can no longer list the post, so the post doesn't come back as new. A bookmarked one stays for as long as it has the bookmark.
 - **Screen.** It renders inside `AppShell`, not in place of it, so the panel widths, the app banners, and the footer stay.
 
 ## GitHub status

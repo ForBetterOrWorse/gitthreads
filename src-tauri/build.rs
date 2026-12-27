@@ -12,6 +12,7 @@ const APP_COMMANDS: &[&str] = &[
     "get_news",
     "get_news_post_body",
     "set_news_read",
+    "set_news_bookmarked",
     "mark_news_seen",
     "mark_news_done",
     "refresh_news",

@@ -52,6 +52,7 @@ export type CommandTable = {
   get_news: { args: undefined; result: News };
   get_news_post_body: { args: { guid: string }; result: string };
   set_news_read: { args: { guids: string[]; read: boolean }; result: void };
+  set_news_bookmarked: { args: { guids: string[]; bookmarked: boolean }; result: void };
   mark_news_seen: { args: undefined; result: void };
   mark_news_done: { args: { guids: string[] }; result: void };
   refresh_news: { args: undefined; result: void };
@@ -278,6 +279,11 @@ export function getNewsPostBody(guid: string): Promise<string> {
 /** Rejects with the error message string. */
 export function setNewsRead(guids: string[], read: boolean): Promise<void> {
   return call('set_news_read', { guids, read });
+}
+
+/** Rejects with the error message string. */
+export function setNewsBookmarked(guids: string[], bookmarked: boolean): Promise<void> {
+  return call('set_news_bookmarked', { guids, bookmarked });
 }
 
 /** Rejects with the error message string. */

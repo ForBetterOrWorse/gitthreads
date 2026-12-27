@@ -30,5 +30,8 @@ export function isKnownNewsKind(kind: string): boolean {
 
 /** The name of a left-pane item. */
 export function newsScopeLabel(scope: NewsScope | null): string {
-  return scope === null ? 'All posts' : newsKind(scope.source, scope.kind).label;
+  if (scope === null) {
+    return 'All posts';
+  }
+  return scope === 'bookmarked' ? 'Bookmarked' : newsKind(scope.source, scope.kind).label;
 }

@@ -1,7 +1,7 @@
-import { CheckIcon, DotFillIcon, DotIcon, ReadIcon, TagIcon } from '@primer/octicons-react';
+import { BookmarkFillIcon, BookmarkIcon, CheckIcon, DotFillIcon, DotIcon, ReadIcon, TagIcon } from '@primer/octicons-react';
 import { ActionBar } from '@primer/react';
 import { useMemo } from 'react';
-import { labelsOf, selectPosts } from '../../news/select-posts';
+import { labelsOf, mixesSources, postsInScope, selectPosts } from '../../news/select-posts';
 import { sectionStartsOf } from '../../inbox/date-sections';
 import type { NewsPost } from '../../ipc/bindings/NewsPost';
 import { useNewsStore } from '../../store/news-store';
@@ -47,17 +47,37 @@ const SOURCE_GROUP: FilterGroup = {
 function filterGroups(posts: readonly NewsPost[], scope: NewsScope | null): FilterGroup[] {
   const labels = labelsOf(posts, scope);
   const labelGroup: FilterGroup = { id: 'labels', heading: 'Labels', options: labels.map((product) => ({ value: product, label: product, icon: TagIcon, tone: 'muted' })) };
-  return [...(scope === null ? [SOURCE_GROUP] : []), READ_GROUP, ...(labels.length === 0 ? [] : [labelGroup])];
+  return [...(mixesSources(scope) ? [SOURCE_GROUP] : []), READ_GROUP, ...(labels.length === 0 ? [] : [labelGroup])];
 }
 
-type BulkAction = 'done' | 'read' | 'unread';
+type BulkAction = 'done' | 'read' | 'unread' | 'bookmark' | 'unbookmark';
 
-function BulkBar({ onAction }: { onAction: (action: BulkAction) => void }) {
+type BulkBarProps = {
+  /** The selected posts in view. */
+  selected: NewsPost[];
+  onAction: (action: BulkAction) => void;
+};
+
+/** Marking applies to the selected posts that aren't Done, so it is offered only when there is one. The bookmark button removes bookmarks only when every selected post has one. */
+function BulkBar({ selected, onAction }: BulkBarProps) {
+  const canMark = selected.some((post) => !post.done);
+  const removes = selected.every((post) => post.bookmarked);
   return (
     <ActionBar aria-label="Bulk actions" size="small" flush>
-      <ShortcutIconButton inActionBar icon={CheckIcon} aria-label="Mark as done" shortcut={SHORTCUT_KEYS.done} onClick={() => onAction('done')} />
-      <ShortcutIconButton inActionBar icon={ReadIcon} aria-label="Mark as read" shortcut={SHORTCUT_KEYS.read} onClick={() => onAction('read')} />
-      <ShortcutIconButton inActionBar icon={DotFillIcon} aria-label="Mark as unread" shortcut={SHORTCUT_KEYS.unread} onClick={() => onAction('unread')} />
+      {canMark ? (
+        <>
+          <ShortcutIconButton inActionBar icon={CheckIcon} aria-label="Mark as done" shortcut={SHORTCUT_KEYS.done} onClick={() => onAction('done')} />
+          <ShortcutIconButton inActionBar icon={ReadIcon} aria-label="Mark as read" shortcut={SHORTCUT_KEYS.read} onClick={() => onAction('read')} />
+          <ShortcutIconButton inActionBar icon={DotFillIcon} aria-label="Mark as unread" shortcut={SHORTCUT_KEYS.unread} onClick={() => onAction('unread')} />
+        </>
+      ) : null}
+      <ShortcutIconButton
+        inActionBar
+        icon={removes ? BookmarkFillIcon : BookmarkIcon}
+        aria-label={removes ? 'Remove bookmark' : 'Bookmark'}
+        shortcut={SHORTCUT_KEYS[removes ? 'unbookmark' : 'bookmark']}
+        onClick={() => onAction(removes ? 'unbookmark' : 'bookmark')}
+      />
     </ActionBar>
   );
 }
@@ -103,20 +123,25 @@ export function NewsList() {
     const { selection: selected } = useViewStore.getState().news;
     const guids = ids.filter((id) => selected.has(id));
     const store = useNewsStore.getState();
-    void (action === 'done' ? store.markDone(guids) : store.setRead(guids, action === 'read'));
-  }
-
-  function handleDone(post: NewsPost) {
-    void useNewsStore.getState().markDone([post.guid]);
-  }
-
-  function handleToggleRead(post: NewsPost) {
-    void useNewsStore.getState().setRead([post.guid], !post.read);
+    switch (action) {
+      case 'done':
+        void store.markDone(guids);
+        break;
+      case 'read':
+      case 'unread':
+        void store.setRead(guids, action === 'read');
+        break;
+      case 'bookmark':
+      case 'unbookmark':
+        void store.setBookmarked(guids, action === 'bookmark');
+        break;
+    }
   }
 
   function renderEmpty() {
     const view = useViewStore.getState();
-    if (posts.length === 0) {
+    // Bookmarked closes with its last post, so an empty one is always narrowed.
+    if (scope !== 'bookmarked' && postsInScope(posts, null).length === 0) {
       if (lastCheck?.ok === false) {
         const { title, description, icon } = describeNewsLoadFailure({ offline, nextCheckAt: lastCheck.nextAt });
         return (
@@ -157,7 +182,7 @@ export function NewsList() {
           return (
             <NewsRow
               post={post}
-              showSource={scope === null}
+              showSource={mixesSources(scope)}
               index={index}
               offset={offset}
               open={post.guid === openId}
@@ -168,8 +193,6 @@ export function NewsList() {
               onKeyDown={handleKeyDown}
               onOpen={(guid) => openPost(guid, 'pointer')}
               onFocusRow={handleFocusRow}
-              onDone={handleDone}
-              onToggleRead={handleToggleRead}
               sliding={sliding}
               entering={entering.has(post.guid)}
             />
@@ -179,7 +202,7 @@ export function NewsList() {
         renderExitingRow={(post, offset) => (
           <NewsRow
             post={post}
-            showSource={scope === null}
+            showSource={mixesSources(scope)}
             index={0}
             offset={offset}
             open={false}
@@ -191,8 +214,6 @@ export function NewsList() {
             onKeyDown={handleKeyDown}
             onOpen={() => undefined}
             onFocusRow={() => undefined}
-            onDone={handleDone}
-            onToggleRead={handleToggleRead}
           />
         )}
       />
@@ -209,7 +230,7 @@ export function NewsList() {
         onExit={focusList}
         trailing={<FilterMenu groups={groups} selection={filters} onSelectionChange={(value) => useViewStore.getState().setNewsFilters(value)} />}
       />
-      <ThreadListToolbar selectedCount={countInView(selection)} allSelected={allSelected} onToggleAll={handleToggleAll} noun="post" bulkActions={<BulkBar onAction={handleBulkAction} />} />
+      <ThreadListToolbar selectedCount={countInView(selection)} allSelected={allSelected} onToggleAll={handleToggleAll} noun="post" bulkActions={<BulkBar selected={items.filter((post) => selection.has(post.guid))} onAction={handleBulkAction} />} />
       <div ref={scrollerRef} className={listStyles.scroller} data-testid="news-list-scroller">
         {renderBody()}
       </div>
