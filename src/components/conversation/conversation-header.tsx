@@ -58,6 +58,7 @@ export function ConversationHeader({ thread, attention = null, conversation, una
   const state = conversation ? currentState(thread, conversation) : null;
   const status = conversation ? stateStatus(conversation, state) : null;
   const labels = conversation?.labels ?? [];
+  const [owner, repoName] = thread.repoFullName.split('/');
 
   return (
     <Stack as="header" justify="center" gap="condensed" padding="normal" className={styles.header}>
@@ -72,19 +73,30 @@ export function ConversationHeader({ thread, attention = null, conversation, una
           )}
         </Title>
       </Stack>
-      <Stack direction="horizontal" wrap="wrap" align="center" gap="condensed">
-        <div className={styles.meta}>
-          {status && state ? <StateLabel status={status}>{STATE_TEXT[state]}</StateLabel> : null}
-          <span className={styles.repo}>{thread.repoFullName}</span>
+      <Stack direction="horizontal" wrap="wrap" align="end" gap="condensed">
+        <Stack direction="horizontal" wrap="wrap" align="center" gap="condensed" className={styles.meta}>
+          <Stack direction="horizontal" align="start" gap="condensed" className={styles.source}>
+            {status && state ? <StateLabel status={status}>{STATE_TEXT[state]}</StateLabel> : null}
+            <span className={styles.repo}>
+              {`${owner}/`}
+              <span className={styles.repoName}>{repoName}</span>
+            </span>
+          </Stack>
           {labels.length > 0 ? (
-            // LabelGroup measures only the labels it first renders, so another set of labels needs a new group.
-            <LabelGroup key={`${thread.id} ${labels.map(({ name }) => name).join()}`} visibleChildCount="auto" className={styles.labels}>
-              {labels.map((label) => (
-                <RepositoryLabel key={label.name} label={label} />
-              ))}
-            </LabelGroup>
+            <div className={styles.labels}>
+              {/* An unseen copy of the first label. Its width decides whether the labels fit beside the repository name. */}
+              <span className={labels.length > 1 ? `${styles.firstLabelWidth} ${styles.withMoreButton}` : styles.firstLabelWidth} aria-hidden="true">
+                <RepositoryLabel label={labels[0]} />
+              </span>
+              {/* LabelGroup measures only the labels it first renders, so another set of labels needs a new group. */}
+              <LabelGroup key={`${thread.id} ${labels.map(({ name }) => name).join()}`} visibleChildCount="auto" className={styles.labelGroup}>
+                {labels.map((label) => (
+                  <RepositoryLabel key={label.name} label={label} />
+                ))}
+              </LabelGroup>
+            </div>
           ) : null}
-        </div>
+        </Stack>
         <Stack direction="horizontal" wrap="wrap" align="center" justify="end" gap="condensed" className={styles.actions}>
           <ActionBar aria-label="Thread actions" size="small" flush>
             <ThreadActionButtons thread={thread} attention={attention} unavailableReason={unavailableReason} onAction={(kind, key) => runTriageAction(kind, [key])} limit={5} inActionBar />

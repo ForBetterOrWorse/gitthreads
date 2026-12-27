@@ -16,36 +16,66 @@
   font-weight: var(--base-text-weight-normal);
 }
 
-/* The labels give way first, down to their "+N" button, then the repository name. The state label never does. */
+/* The state and repository name always show in full. The labels take the room left beside them, or a line of their own. */
 .meta {
-  display: flex;
   flex: 1 1 20rem;
-  align-items: center;
-  gap: var(--stack-gap-condensed);
   min-inline-size: 0;
-  overflow: hidden;
   color: var(--fgColor-muted);
   font: var(--text-body-shorthand-medium);
 }
 
-.meta > * {
+.source {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.source > * {
   flex-shrink: 0;
 }
 
-.meta > .repo {
+/* The margin makes one line as tall as the state label, so the first line of a wrapped name stays level with it. */
+.source > .repo {
   flex-shrink: 1;
   min-inline-size: 0;
+  margin-block: calc((var(--control-medium-size) - 1lh) / 2);
+  overflow-wrap: anywhere;
+}
+
+/* A box of its own, so a long name wraps after the slash before it wraps at a hyphen. */
+.repoName {
+  display: inline-block;
+}
+
+/* The padding makes the labels as tall as the state label, so the buttons center on either as the last line. */
+.labels {
+  flex: 1 1 auto;
+  padding-block: var(--base-size-2);
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.firstLabelWidth {
+  display: block;
+  block-size: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
+  visibility: hidden;
   white-space: nowrap;
 }
 
-.meta > .labels {
-  flex: 1 1 0;
-  min-inline-size: 3rem;
+/* The room for the "+N" button, which a single label never needs. */
+.withMoreButton {
+  padding-inline-end: 3rem;
 }
 
+/* The group's own width is that of all its labels together. Leaving it out lets the first label alone decide the wrapping. */
+.labels > .labelGroup {
+  inline-size: 0;
+  min-inline-size: 100%;
+}
+
+/* The buttons sit on the last line. The margin centers them on it, because each line is as tall as the state label. The extra 1px makes up for the negative margin of Primer's ActionBar. */
 .actions {
   flex-shrink: 0;
+  margin-block-end: calc(var(--base-size-2) + 1px);
   margin-inline-start: auto;
 }

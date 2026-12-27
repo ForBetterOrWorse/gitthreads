@@ -152,7 +152,7 @@ A row for an issue, pull request, or discussion shows who opened it, so the user
 
 The header of an issue, pull request, or discussion shows its labels after the repository name, in the colors the repository chose, so the user recognizes them from GitHub. The state and repository name stay where GitHub shows them.
 
-- **Labels never make the header taller.** It shows the ones that fit and a "+N" button, which opens a panel with all of them. In a narrow pane only the button may fit.
+- **The title and repository name always show in full, and labels give way.** A "+N" button opens a panel with every label, but cut text has no such way back that also works from the keyboard. The labels follow the repository name while the first one fits there, and otherwise take one line of their own. The header then grows, because a "+N" button with no label beside it tells the user nothing. The action buttons sit on the last line, whatever it holds.
 - **Labels are information, not links.** They can't be clicked, in the header or in the panel.
 - **Known gap: labels can be out of date.** They load with the conversation, and a label change alone notifies no one, so the header keeps the old ones until the conversation loads again.
 

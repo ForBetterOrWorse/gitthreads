@@ -46,7 +46,7 @@ describe('ConversationHeader', () => {
     render(<ConversationHeader thread={makeThread()} conversation={null} unavailableReason={null} />);
 
     expect(screen.getByRole('heading', { name: 'Fix the flaky test #42' })).toBeInTheDocument();
-    expect(screen.getByText('acme/frontend')).toBeInTheDocument();
+    expect(screen.getByRole('banner')).toHaveTextContent('acme/frontend');
     expect(screen.queryByText('Open')).not.toBeInTheDocument();
   });
 
