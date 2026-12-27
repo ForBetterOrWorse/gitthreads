@@ -31,6 +31,7 @@ struct Existing {
 }
 
 /// How long a reminder stays after the user has seen it.
+/// The Reminders info message (`REMINDERS_INFO` in `thread-list.tsx`) states this number of days.
 pub(crate) const SEEN_REMINDER_LIFETIME: SignedDuration = SignedDuration::from_hours(7 * 24);
 
 pub(crate) fn is_newer(incoming: &str, stored: &str) -> bool {

@@ -90,6 +90,7 @@ The Done list shows where a thread went after the user or an Auto-done rule mark
 - **A thread can't be moved back to Inbox.** GitHub's documented API marks a thread Done and can't undo it (checked 2026-12-26). New activity still brings the thread back. A Done thread therefore offers only Open on GitHub, the reminder, Bookmark, and Copy link, and the keys for Done, Read, and Subscribe do nothing on it.
 - **Searching all repositories from Done leaves out Done threads,** as it does from any other list.
 - **The app reads it only while it is open,** apart from the other lists, so months of Done threads don't slow every update and can't enter another list or count.
+- **An info button above the list says what it holds and how long threads stay.** Threads leave on their own (see "Data"), and nothing on a row says so or that a bookmark keeps one. The message says "up to 3 months" because GitHub sets the limit. Reminders has the same button for its own cleanup. The message opens on click, so it takes no room from the list and can be read without a mouse.
 
 ### Focus
 
