@@ -269,7 +269,8 @@ The mock server has three accounts, each with its own user id, avatar, and inbox
 
 - `mainuser` and `otheruser` each get a generated inbox, so switching between them shows different threads. Use them to check that one account's actions and data removal leave the other alone. `mainuser` also holds the mock cases (see "Mock cases").
   - Many of the issues, pull requests, and discussions have random labels, and some have more than the conversation header fits. The labels are the same on every start with the same `MOCK_SEED`.
-  - After a change to the generated labels, reset the mock database (see "Reset the mock database"). A new label alone doesn't refresh a conversation the app has already saved.
+  - Most generated pull requests have a review that approves, comments, or requests changes (`REVIEWED_PULL_REQUEST_SHARE` in `mock-server/src/data/generate-inbox.ts`). The mock cases don't count toward that share.
+  - After a change to the generated conversations, such as their labels or reviews, reset the mock database (see "Reset the mock database"). New content alone doesn't refresh a conversation the app has already saved.
 - `emptyuser` starts with no notifications, like an account that just signed up. Use it to see the empty states. Ticks that name no account skip it, so it stays empty until a tick names it, and a reset empties it again.
 
 The accounts share the organization and team names (`mock-org/frontend` and others), and nothing else. Mutations, ticks, and tokens act on one account.

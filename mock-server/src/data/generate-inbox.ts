@@ -3619,6 +3619,35 @@ function addCiPullRequests(ctx: Context, inbox: Pick<MockInbox, 'threads' | 'wor
   return [{ repository, conversation }];
 }
 
+/** Offsets the seed of the stream `addReviews` draws from, so it never repeats another stream. */
+const REVIEWS_SEED_OFFSET = 982_451_653;
+const REVIEWED_PULL_REQUEST_SHARE = 0.7;
+const addedReviewStates: readonly MockReviewState[] = ['APPROVED', 'CHANGES_REQUESTED', 'COMMENTED'];
+
+/**
+ * Adds a review to enough pull requests that `REVIEWED_PULL_REQUEST_SHARE` of them have one, taking each state in turn.
+ * Each review goes before the first comment, so the newest activity stays the same. A pull request with no comments gets none.
+ * It draws from its own random stream and runs after every pass that draws or takes ids, so the rest of the inbox stays the same for a seed.
+ */
+function addReviews(r: Random, ctx: Context, threads: MockThread[]) {
+  const reviewCtx: Context = { ...ctx, r };
+  const pullRequests = threads.flatMap(({ conversation }) => (conversation.kind === 'pullRequest' ? [conversation] : []));
+  const unreviewed = pullRequests.filter(({ timeline }) => !timeline.some(({ type }) => type === 'review'));
+  const candidates = unreviewed.filter(({ timeline }) => timeline.some(({ type }) => type === 'comment'));
+  const missing = Math.ceil(pullRequests.length * REVIEWED_PULL_REQUEST_SHARE) - (pullRequests.length - unreviewed.length);
+  distinct(r, candidates, Math.min(Math.max(missing, 0), candidates.length)).forEach((conversation, index) => {
+    const { timeline } = conversation;
+    const slot = timeline.findIndex(({ type }) => type === 'comment');
+    const previousAt = slot > 0 ? timeline[slot - 1].createdAt : conversation.createdAt;
+    const createdAtMs = between(Date.parse(previousAt), Date.parse(timeline[slot].createdAt), 0.5);
+    // GitHub does not let an author approve or request changes on their own pull request.
+    const reviewer = toAuthor(r.pick(ctx.users.filter(({ login }) => login !== conversation.author.login)));
+    const comment = buildComment(reviewCtx, paragraph(r.pick(genericBodies)), createdAtMs, reviewer);
+    const comments = buildReviewComments(reviewCtx, reviewer, createdAtMs, r.int(1, 4), null);
+    timeline.splice(slot, 0, { type: 'review', ...comment, state: addedReviewStates[index % addedReviewStates.length], comments });
+  });
+}
+
 export function generateInbox({ seed = 1, threadCount = 200, login, userId, teams = ['mock-org/frontend', 'mock-org/backend', 'mock-org/platform'], mockCases: withMockCases = false }: GenerateInboxOptions): MockInbox {
   const r = createRandom(seed);
   const repos = buildRepositories(r, login);
@@ -3647,6 +3676,7 @@ export function generateInbox({ seed = 1, threadCount = 200, login, userId, team
   if (threadCount > 0) {
     addBotActivity(ctx, threads);
     unlistedPullRequests = addCiPullRequests(ctx, { threads, workflowRuns, workflowJobs }, failing);
+    addReviews(createRandom(seed + REVIEWS_SEED_OFFSET), ctx, threads);
   }
 
   // Added last: the seeded passes walk `threads` and `ctx.repos` and draw as they go, so a case placed earlier would change the

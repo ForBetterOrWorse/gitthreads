@@ -148,6 +148,19 @@ describe('generateInbox', () => {
     expect(hasCommentedReview).toBe(true);
   });
 
+  it.each([
+    ['mainuser', { login: 'mainuser', userId: 1001, seed: 1 }],
+    ['otheruser', { login: 'otheruser', userId: 1002, seed: 1001 }],
+  ])('should give most pull requests a review, with every review state common, for %s', (_name, options) => {
+    const reviewStates = pullRequests(inboxFor(options).threads).map(({ timeline }) => timeline.flatMap((item) => (item.type === 'review' ? [item.state] : [])));
+    const shareWith = (matches: (states: string[]) => boolean) => reviewStates.filter(matches).length / reviewStates.length;
+
+    expect(shareWith((states) => states.length > 0)).toBeGreaterThanOrEqual(0.7);
+    for (const state of ['APPROVED', 'CHANGES_REQUESTED', 'COMMENTED']) {
+      expect(shareWith((states) => states.includes(state))).toBeGreaterThan(0.15);
+    }
+  });
+
   it.each(classifyReasons)('should include the %s reason at the default size', (reason) => {
     const reasons = inboxFor().threads.map(({ notification }) => notification.reason);
     expect(reasons).toContain(reason);
