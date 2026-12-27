@@ -28,8 +28,3 @@
     color: var(--repo-label-text);
   }
 }
-
-/* LabelGroup makes its panel of all labels as wide as the header's label area, which fits one label a line. The panel has no class prop, so this finds it by its labels. */
-div:has(> div > .label) {
-  min-inline-size: min(24rem, calc(100vw - 2rem));
-}

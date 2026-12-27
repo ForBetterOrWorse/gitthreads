@@ -152,7 +152,18 @@ A row for an issue, pull request, or discussion shows who opened it, so the user
 
 The header of an issue, pull request, or discussion shows its labels after the repository name, in the colors the repository chose, so the user recognizes them from GitHub. The state and repository name stay where GitHub shows them.
 
-- **The title and repository name always show in full, and labels give way.** A "+N" button opens a panel with every label, but cut text has no such way back that also works from the keyboard. The labels follow the repository name while the first one fits there, and otherwise take one line of their own. The header then grows, because a "+N" button with no label beside it tells the user nothing. The action buttons sit on the last line, whatever it holds.
+The title has the first row to itself. Below it come the state, the repository name, the labels, and the action buttons, placed by the first of these that fits:
+
+1. **All of them fit:** they share one row.
+2. **All but the buttons fit:** the buttons move to a new row.
+3. **Only the state and repository name fit:** the labels and buttons move to a new row together.
+
+A thread without labels follows the same steps, so its buttons sit beside the repository name or on a new row.
+
+- **"The labels fit" means the first label and the "+N" button fit,** not all of them. The labels take one row at most, and the rest are behind "+N". They also need enough width for the panel that opens over them (`.withLabels` in `conversation-header.module.css`), or it would be too narrow to read.
+- **The title and repository name are never cut, and labels give way.** "+N" opens a panel with every label, but cut text has no such way back that also works from the keyboard. A long repository name uses the full width of the pane, and wraps only when it is wider than that.
+- **There are never more than three rows,** because the header takes its height from the conversation. A title or name that wraps still counts as one row. In a narrow pane, a long first label can leave only "+N" beside the buttons.
+- **The panel unfolds over the labels.** Its first label sits where the header has it, so no label shows twice, and it covers the buttons rather than the repository name or the thread list.
 - **Labels are information, not links.** They can't be clicked, in the header or in the panel.
 - **Known gap: labels can be out of date.** They load with the conversation, and a label change alone notifies no one, so the header keeps the old ones until the conversation loads again.
 

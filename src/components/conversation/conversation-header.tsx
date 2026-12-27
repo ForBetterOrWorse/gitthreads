@@ -1,4 +1,4 @@
-import { ActionBar, LabelGroup, Stack, StateLabel } from '@primer/react';
+import { ActionBar, Stack, StateLabel } from '@primer/react';
 import type { Conversation } from '../../ipc/bindings/Conversation';
 import type { Thread } from '../../ipc/bindings/Thread';
 import type { ThreadAttention } from '../../ipc/bindings/ThreadAttention';
@@ -7,6 +7,7 @@ import { ThreadActionButtons } from '../thread-list/row-actions';
 import { Title } from '../title';
 import { CiRunTitle } from './ci-run-view';
 import { RepositoryLabel } from './repository-label';
+import { RepositoryLabels } from './repository-labels';
 import styles from './conversation-header.module.css';
 
 type ConversationHeaderProps = {
@@ -73,34 +74,29 @@ export function ConversationHeader({ thread, attention = null, conversation, una
           )}
         </Title>
       </Stack>
-      <Stack direction="horizontal" wrap="wrap" align="end" gap="condensed">
-        <Stack direction="horizontal" wrap="wrap" align="center" gap="condensed" className={styles.meta}>
-          <Stack direction="horizontal" align="start" gap="condensed" className={styles.source}>
-            {status && state ? <StateLabel status={status}>{STATE_TEXT[state]}</StateLabel> : null}
-            <span className={styles.repo}>
-              {`${owner}/`}
-              <span className={styles.repoName}>{repoName}</span>
-            </span>
-          </Stack>
+      <Stack direction="horizontal" wrap="wrap" align="start" gap="condensed" className={styles.meta}>
+        <Stack direction="horizontal" align="start" gap="condensed" className={styles.source}>
+          {status && state ? <StateLabel status={status}>{STATE_TEXT[state]}</StateLabel> : null}
+          <span className={styles.repo}>
+            {`${owner}/`}
+            <span className={styles.repoName}>{repoName}</span>
+          </span>
+        </Stack>
+        <Stack direction="horizontal" wrap="wrap" align="end" gap="condensed" className={labels.length > 0 ? `${styles.end} ${styles.withLabels}` : styles.end}>
           {labels.length > 0 ? (
             <div className={styles.labels}>
               {/* An unseen copy of the first label. Its width decides whether the labels fit beside the repository name. */}
               <span className={labels.length > 1 ? `${styles.firstLabelWidth} ${styles.withMoreButton}` : styles.firstLabelWidth} aria-hidden="true">
                 <RepositoryLabel label={labels[0]} />
               </span>
-              {/* LabelGroup measures only the labels it first renders, so another set of labels needs a new group. */}
-              <LabelGroup key={`${thread.id} ${labels.map(({ name }) => name).join()}`} visibleChildCount="auto" className={styles.labelGroup}>
-                {labels.map((label) => (
-                  <RepositoryLabel key={label.name} label={label} />
-                ))}
-              </LabelGroup>
+              <RepositoryLabels key={thread.id} labels={labels} />
             </div>
           ) : null}
-        </Stack>
-        <Stack direction="horizontal" wrap="wrap" align="center" justify="end" gap="condensed" className={styles.actions}>
-          <ActionBar aria-label="Thread actions" size="small" flush>
-            <ThreadActionButtons thread={thread} attention={attention} unavailableReason={unavailableReason} onAction={(kind, key) => runTriageAction(kind, [key])} limit={5} inActionBar />
-          </ActionBar>
+          <Stack direction="horizontal" wrap="wrap" align="center" justify="end" gap="condensed" className={styles.actions}>
+            <ActionBar aria-label="Thread actions" size="small" flush>
+              <ThreadActionButtons thread={thread} attention={attention} unavailableReason={unavailableReason} onAction={(kind, key) => runTriageAction(kind, [key])} limit={5} inActionBar />
+            </ActionBar>
+          </Stack>
         </Stack>
       </Stack>
     </Stack>
