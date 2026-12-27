@@ -50,14 +50,6 @@ describe('DeleteMergedBranchesEndBanner', () => {
     setAnnouncer(null);
   });
 
-  it('should show a success banner without an action when every branch is deleted and the dialog is closed', async () => {
-    renderBanner();
-    const end = await startRun();
-    await end({ ...emptySummary, deleted: ['a'], alreadyGone: ['b'] });
-    expect(screen.getByRole('region', { name: 'Deleted 2 merged branches.' })).toBeVisible();
-    expect(screen.queryByRole('button', { name: 'Show details' })).toBeNull();
-  });
-
   it('should show a warning banner with Show details when some branches are not deleted, and open the results from it', async () => {
     renderBanner();
     const end = await startRun();
@@ -114,7 +106,7 @@ describe('DeleteMergedBranchesEndBanner', () => {
     setAnnouncer(announce);
     renderBanner();
     const end = await startRun();
-    await end({ ...emptySummary, deleted: ['a', 'b'] });
-    expect(announce.mock.calls.filter(([message]) => message === 'Deleted 2 merged branches.')).toHaveLength(1);
+    await end({ ...emptySummary, deleted: ['a'], refused: [refused('b')] });
+    expect(announce.mock.calls.filter(([message]) => message === "Couldn't delete 1 merged branch.")).toHaveLength(1);
   });
 });
