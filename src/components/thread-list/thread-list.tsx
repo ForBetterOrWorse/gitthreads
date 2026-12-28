@@ -277,8 +277,8 @@ export function ThreadList() {
         viewActions={
           <>
             <DeleteMergedBranchesButton action={mergedBranches} />
-            {inDone ? <InfoPopupButton key="done" icon={InfoIcon} label="About" popupLabel={`About ${viewName(nav)}`} paragraphs={DONE_INFO} /> : null}
-            {inReminders ? <InfoPopupButton key="reminders" icon={InfoIcon} label="About" popupLabel={`About ${viewName(nav)}`} paragraphs={REMINDERS_INFO} /> : null}
+            {inDone ? <InfoPopupButton key="done" icon={InfoIcon} label="About Done" paragraphs={DONE_INFO} /> : null}
+            {inReminders ? <InfoPopupButton key="reminders" icon={InfoIcon} label="About Reminders" paragraphs={REMINDERS_INFO} /> : null}
           </>
         }
         bulkActions={

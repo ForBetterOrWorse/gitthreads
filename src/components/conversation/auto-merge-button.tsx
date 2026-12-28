@@ -9,5 +9,5 @@ export function AutoMergeButton({ others }: { others: number }) {
     others === 0
       ? 'This pull request will automatically merge when it meets the merge requirements.'
       : `This pull request and ${others} ${others === 1 ? 'other' : 'others'} in the stack will automatically merge when they all meet the merge requirements.`;
-  return <InfoPopupButton icon={ClockIcon} label={LABEL} popupLabel={LABEL} title={LABEL} paragraphs={[text]} placement="before" />;
+  return <InfoPopupButton icon={ClockIcon} label={LABEL} title={LABEL} paragraphs={[text]} placement="before" />;
 }

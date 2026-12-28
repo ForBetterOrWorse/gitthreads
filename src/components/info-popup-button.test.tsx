@@ -1,21 +1,63 @@
 import { InfoIcon } from '@primer/octicons-react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { InfoPopupButton } from './info-popup-button';
+import { LiveRegion } from './live-region/live-region';
+
+const TEXT = 'Kept for 30 days.';
+
+function renderPopupButton() {
+  render(
+    <>
+      <InfoPopupButton icon={InfoIcon} label="About Done" paragraphs={[TEXT]} />
+      <button type="button">Next</button>
+      <LiveRegion />
+    </>
+  );
+}
+
+const infoButton = () => screen.getByRole('button', { name: 'About Done' });
+
+/** The popup's own text, not the copy in the live region. */
+const popupText = () => screen.queryByText(TEXT, { selector: 'p' });
 
 describe('InfoPopupButton', () => {
-  it('should move focus into the popup, then close on Escape and return focus to the button', async () => {
-    render(<InfoPopupButton icon={InfoIcon} label="About" popupLabel="About Done" paragraphs={['Kept for 30 days.']} />);
-    const button = screen.getByRole('button', { name: 'About' });
+  it.each(['{Enter}', ' '])('should keep focus on the button and announce the text when opened with "%s"', async (key) => {
+    renderPopupButton();
+    const button = infoButton();
+    await userEvent.tab();
+
+    await userEvent.keyboard(key);
+
+    expect(popupText()).toBeInTheDocument();
+    expect(button).toHaveFocus();
+    expect(button).toHaveAttribute('aria-expanded', 'true');
+    expect(button).toHaveAccessibleName('About Done');
+    expect(await screen.findByText(TEXT, { selector: '[aria-live]' })).toBeInTheDocument();
+  });
+
+  it('should close on Tab and move focus to the next control', async () => {
+    renderPopupButton();
+    const button = infoButton();
     await userEvent.click(button);
-    const popup = await screen.findByRole('dialog', { name: 'About Done' });
-    // eslint-disable-next-line testing-library/no-node-access -- the focused element is plain text, which no query finds by its focus.
-    await waitFor(() => expect(popup).toContainElement(document.activeElement as HTMLElement | null));
+
+    await userEvent.tab();
+
+    expect(popupText()).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Next' })).toHaveFocus();
+  });
+
+  it('should close on Escape and return focus to the button after a click on the text', async () => {
+    renderPopupButton();
+    const button = infoButton();
+    await userEvent.click(button);
+    await userEvent.click(popupText()!);
+    expect(popupText()).toBeInTheDocument();
 
     await userEvent.keyboard('{Escape}');
 
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(popupText()).not.toBeInTheDocument();
     expect(button).toHaveFocus();
   });
 });

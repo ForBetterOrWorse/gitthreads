@@ -103,7 +103,7 @@ describe('StackBox', () => {
 
     await userEvent.click(within(topRow).getByRole('button', { name: 'Auto-merge enabled' }));
 
-    expect(await screen.findByRole('dialog', { name: 'Auto-merge enabled' })).toHaveAccessibleDescription('This pull request and 2 others in the stack will automatically merge when they all meet the merge requirements.');
+    expect(await screen.findByText('This pull request and 2 others in the stack will automatically merge when they all meet the merge requirements.')).toBeInTheDocument();
   });
 
   // `findByRole` fails when the stack shows twice.
