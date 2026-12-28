@@ -107,17 +107,21 @@ function ChecksBox({ checks }: { checks: PullRequestChecks }) {
               </span>
               {expanded ? <ChevronDownIcon size={16} className={styles.chevron} /> : <ChevronRightIcon size={16} className={styles.chevron} />}
             </button>
-            <div id={bodyId} ref={bodyRef} hidden={!expanded} className={styles.body}>
-              <ul className={styles.list}>
-                {checks.checks.map((check, index) => (
-                  <CheckRow key={index} check={check} />
-                ))}
-              </ul>
-              {hidden > 0 && (
-                <p className={styles.more}>
-                  Showing {checks.checks.length} of {checks.totalCount} checks. <ExternalLink url={checks.checksUrl}>See all checks on GitHub</ExternalLink>
-                </p>
-              )}
+            <div id={bodyId} ref={bodyRef} data-expanded={expanded} aria-hidden={!expanded} inert={!expanded} className={styles.body}>
+              <div className={styles.bodyClip}>
+                <div className={styles.bodyContent}>
+                  <ul className={styles.list}>
+                    {checks.checks.map((check, index) => (
+                      <CheckRow key={index} check={check} />
+                    ))}
+                  </ul>
+                  {hidden > 0 && (
+                    <p className={styles.more}>
+                      Showing {checks.checks.length} of {checks.totalCount} checks. <ExternalLink url={checks.checksUrl}>See all checks on GitHub</ExternalLink>
+                    </p>
+                  )}
+                </div>
+              </div>
             </div>
           </>
         )}

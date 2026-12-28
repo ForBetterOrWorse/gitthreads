@@ -95,10 +95,39 @@
 }
 
 .body {
+  display: grid;
+  grid-template-rows: 0fr;
+  visibility: hidden;
+  transition:
+    grid-template-rows var(--motion-duration-short) var(--motion-easing-exit),
+    visibility 0s linear var(--motion-duration-short);
+}
+
+.body[data-expanded='true'] {
+  grid-template-rows: 1fr;
+  visibility: visible;
+  transition:
+    grid-template-rows var(--motion-duration-short) var(--motion-easing-enter),
+    visibility 0s linear 0s;
+}
+
+.bodyClip {
+  min-block-size: 0;
+  overflow: hidden;
+}
+
+.bodyContent {
   padding-block: var(--base-size-8);
   padding-inline: var(--base-size-24);
   border-block-start: var(--borderWidth-thin) solid var(--borderColor-default);
   background-color: var(--bgColor-inset);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .body,
+  .body[data-expanded='true'] {
+    transition: none;
+  }
 }
 
 .list {
