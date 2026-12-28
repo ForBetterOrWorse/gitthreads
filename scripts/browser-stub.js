@@ -275,7 +275,7 @@
     get_alert_rules: () => structuredClone(state.alertRules),
     get_cached_conversation: () => null,
     fetch_conversation: ({ threadId }) => ({ kind: 'full', conversation: conversation(threadId) }),
-    fetch_pr_checks: () => ({ state: null, headRefOid: '0'.repeat(40), mergeConflicts: false, checks: [], totalCount: 0, checksUrl: '', conversationOutdated: false }),
+    fetch_pr_checks: () => ({ state: null, headRefOid: '0'.repeat(40), mergeConflicts: false, checks: [], totalCount: 0, checksUrl: '', conversationOutdated: false, stack: null }),
     get_read_project_changes: () => ({ enabled: false, turnedOffByApp: false, scopeStatus: 'missing' }),
     get_auto_done_rules: () => structuredClone(state.autoDoneRules),
     get_auto_done_choices: () => ({ labels: [], repositories: [], authors: [] }),

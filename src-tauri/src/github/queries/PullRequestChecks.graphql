@@ -10,16 +10,25 @@ query PullRequestChecks($owner: String!, $name: String!, $number: Int!) {
       headRefOid
       updatedAt
       baseRef {
-        refUpdateRule {
-          requiredStatusCheckContexts
-        }
-        rules(first: 100) {
+        ...BaseRefRequiredChecks
+      }
+      stack {
+        number
+        baseRefName
+        entries(first: 100) {
           nodes {
-            parameters {
-              ... on RequiredStatusChecksParameters {
-                requiredStatusChecks {
-                  context
-                }
+            position
+            pullRequest {
+              number
+              title
+              state
+              isDraft
+              headRefName
+              statusCheckRollup {
+                state
+              }
+              baseRef {
+                ...BaseRefRequiredChecks
               }
             }
           }
@@ -55,6 +64,23 @@ query PullRequestChecks($owner: String!, $name: String!, $number: Int!) {
               createdAt
               isRequired(pullRequestNumber: $number)
             }
+          }
+        }
+      }
+    }
+  }
+}
+
+fragment BaseRefRequiredChecks on Ref {
+  refUpdateRule {
+    requiredStatusCheckContexts
+  }
+  rules(first: 100) {
+    nodes {
+      parameters {
+        ... on RequiredStatusChecksParameters {
+          requiredStatusChecks {
+            context
           }
         }
       }

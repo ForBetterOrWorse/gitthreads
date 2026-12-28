@@ -2,6 +2,8 @@
 //! stored: a check finishes without moving the thread's `updated_at`, so a cached copy would go
 //! stale unnoticed.
 
+use std::cmp::Reverse;
+
 use secrecy::SecretString;
 use serde::Deserialize;
 use serde_json::json;
@@ -13,9 +15,9 @@ use super::fetch::{
 use crate::db::conversations::FetchThread;
 use crate::dto::{
     Check, CheckConclusion, CheckRollupState, CheckStatus, ConversationError, PullRequestChecks,
-    SubjectType,
+    PullRequestStack, StackEntry, SubjectState, SubjectType,
 };
-use crate::github::graphql::PULL_REQUEST_CHECKS;
+use crate::github::graphql::{CheckStatusRollup, PULL_REQUEST_CHECKS, issue_state};
 use crate::links::require_github;
 
 #[derive(Debug, Deserialize)]
@@ -42,6 +44,38 @@ struct RawChecksPullRequest {
     /// `None` when the base branch was deleted.
     #[serde(rename = "baseRef")]
     base_ref: Option<RawBaseRef>,
+    stack: Option<RawStack>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawStack {
+    number: i64,
+    base_ref_name: String,
+    entries: RawStackEntries,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawStackEntries {
+    nodes: Option<Vec<Option<RawStackEntry>>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawStackEntry {
+    position: i64,
+    pull_request: Option<RawStackPullRequest>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawStackPullRequest {
+    number: i64,
+    title: String,
+    state: String,
+    is_draft: bool,
+    head_ref_name: String,
+    status_check_rollup: Option<CheckStatusRollup>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -273,8 +307,53 @@ fn pull_request(data: ChecksData) -> Result<RawChecksPullRequest, ConversationEr
         .ok_or(ConversationError::NotFound)
 }
 
+fn parse_stack_entry(
+    entry: RawStackPullRequest,
+    repo_url: &str,
+    current_number: i64,
+) -> Option<StackEntry> {
+    let (state, _, is_draft) = issue_state(&entry.state, None, entry.is_draft);
+    let state = state?;
+    Some(StackEntry {
+        number: entry.number,
+        title: entry.title,
+        url: format!("{repo_url}/pull/{}", entry.number),
+        head_ref_name: entry.head_ref_name,
+        state,
+        is_draft,
+        check_status: entry
+            .status_check_rollup
+            .filter(|_| state == SubjectState::Open)
+            .map(CheckStatusRollup::status),
+        is_current: entry.number == current_number,
+    })
+}
+
+fn parse_stack(stack: RawStack, repo_url: &str, current_number: i64) -> PullRequestStack {
+    let mut entries: Vec<RawStackEntry> = stack
+        .entries
+        .nodes
+        .into_iter()
+        .flatten()
+        .flatten()
+        .collect();
+    entries.sort_by_key(|entry| Reverse(entry.position));
+    PullRequestStack {
+        number: stack.number,
+        url: format!("{repo_url}/stack/{}", stack.number),
+        base_ref_name: stack.base_ref_name,
+        entries: entries
+            .into_iter()
+            .filter_map(|entry| entry.pull_request)
+            .filter_map(|entry| parse_stack_entry(entry, repo_url, current_number))
+            .collect(),
+    }
+}
+
 fn parse(
     pull_request: RawChecksPullRequest,
+    repo_url: &str,
+    number: i64,
     checks_url: String,
     conversation_outdated: bool,
 ) -> PullRequestChecks {
@@ -320,6 +399,9 @@ fn parse(
         total_count,
         checks_url,
         conversation_outdated,
+        stack: pull_request
+            .stack
+            .map(|stack| parse_stack(stack, repo_url, number)),
     }
 }
 
@@ -331,7 +413,7 @@ async fn fetch_with_token(
 ) -> Result<RawChecksPullRequest, ConversationError> {
     let data: ChecksData = env
         .github
-        .graphql(
+        .graphql_checks(
             "PullRequestChecks",
             PULL_REQUEST_CHECKS,
             json!({
@@ -370,7 +452,13 @@ pub async fn fetch_pr_checks(
     })
     .await?;
     let conversation_outdated = drop_outdated_copy(env, thread_id, &pull_request.updated_at);
-    Ok(parse(pull_request, checks_url, conversation_outdated))
+    Ok(parse(
+        pull_request,
+        thread.repo_html_url.trim_end_matches('/'),
+        number,
+        checks_url,
+        conversation_outdated,
+    ))
 }
 
 #[cfg(test)]
@@ -378,14 +466,17 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
+    use crate::dto::ThreadCheckStatus;
 
+    const REPO_URL: &str = "https://github.com/o/r";
     const CHECKS_URL: &str = "https://github.com/o/r/pull/7/checks";
     const UPDATED_AT: &str = "2026-12-05T10:00:00Z";
     const HEAD_OID: &str = "1a2b3c4d5e6f7a8b9c0d1a2b3c4d5e6f7a8b9c0d";
 
     fn parsed(data: &Value) -> PullRequestChecks {
         let data: ChecksData = serde_json::from_value(data.clone()).unwrap();
-        parse(pull_request(data).unwrap(), CHECKS_URL.to_owned(), false)
+        let pull_request = pull_request(data).unwrap();
+        parse(pull_request, REPO_URL, 7, CHECKS_URL.to_owned(), false)
     }
 
     fn rollup(state: &str, total: i64, nodes: Value) -> Value {
@@ -465,6 +556,7 @@ mod tests {
         assert_eq!(checks.total_count, 3);
         assert_eq!(checks.head_ref_oid, HEAD_OID);
         assert_eq!(checks.checks_url, CHECKS_URL);
+        assert_eq!(checks.stack, None);
         assert_eq!(
             checks.checks,
             vec![
@@ -691,6 +783,112 @@ mod tests {
             );
             assert_eq!(checks.total_count, total);
         }
+    }
+
+    fn stack_entry(position: i64, number: i64, overrides: Value) -> Value {
+        let mut pull_request = json!({
+            "number": number,
+            "title": format!("Part {position}"),
+            "state": "OPEN",
+            "isDraft": false,
+            "headRefName": format!("part-{position}"),
+            "statusCheckRollup": null,
+        });
+        for (key, value) in overrides.as_object().unwrap() {
+            pull_request[key] = value.clone();
+        }
+        json!({"position": position, "pullRequest": pull_request})
+    }
+
+    fn with_stack(entries: Value) -> Value {
+        let mut data = rollup("SUCCESS", 0, json!([]));
+        data["repository"]["pullRequest"]["stack"] = json!({
+            "number": 3,
+            "baseRefName": "main",
+            "entries": {"nodes": entries},
+        });
+        data
+    }
+
+    fn entry(position: i64, number: i64) -> StackEntry {
+        StackEntry {
+            number,
+            title: format!("Part {position}"),
+            url: format!("https://github.com/o/r/pull/{number}"),
+            head_ref_name: format!("part-{position}"),
+            state: SubjectState::Open,
+            is_draft: false,
+            check_status: None,
+            is_current: false,
+        }
+    }
+
+    #[test]
+    fn should_list_a_stack_from_the_top_with_each_entry_state_and_checks() {
+        let data = with_stack(json!([
+            stack_entry(
+                1,
+                5,
+                json!({"state": "MERGED", "isDraft": true, "statusCheckRollup": {"state": "FAILURE"}})
+            ),
+            stack_entry(2, 6, json!({"statusCheckRollup": {"state": "SUCCESS"}})),
+            stack_entry(3, 7, json!({"statusCheckRollup": {"state": "FAILURE"}})),
+            stack_entry(4, 9, json!({"statusCheckRollup": {"state": "PENDING"}})),
+            stack_entry(5, 8, json!({"isDraft": true})),
+        ]));
+
+        let stack = parsed(&data).stack.unwrap();
+
+        assert_eq!(
+            stack,
+            PullRequestStack {
+                number: 3,
+                url: "https://github.com/o/r/stack/3".to_owned(),
+                base_ref_name: "main".to_owned(),
+                entries: vec![
+                    StackEntry {
+                        is_draft: true,
+                        ..entry(5, 8)
+                    },
+                    StackEntry {
+                        check_status: Some(ThreadCheckStatus::Running),
+                        ..entry(4, 9)
+                    },
+                    StackEntry {
+                        check_status: Some(ThreadCheckStatus::Failing),
+                        is_current: true,
+                        ..entry(3, 7)
+                    },
+                    StackEntry {
+                        check_status: Some(ThreadCheckStatus::Passing),
+                        ..entry(2, 6)
+                    },
+                    StackEntry {
+                        state: SubjectState::Merged,
+                        ..entry(1, 5)
+                    },
+                ],
+            }
+        );
+    }
+
+    #[test]
+    fn should_skip_a_stack_entry_without_a_pull_request() {
+        let data = with_stack(json!([
+            stack_entry(1, 7, json!({})),
+            {"position": 2, "pullRequest": null},
+            null,
+        ]));
+
+        let stack = parsed(&data).stack.unwrap();
+
+        assert_eq!(
+            stack.entries,
+            [StackEntry {
+                is_current: true,
+                ..entry(1, 7)
+            }]
+        );
     }
 
     #[test]

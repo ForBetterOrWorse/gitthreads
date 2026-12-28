@@ -23,7 +23,7 @@ async function answerFetchConversation(result: Conversation | ConversationAnswer
 const DEFAULT_HANDLERS: Partial<CommandTableImpl> = {
   first_screen_rendered: () => undefined,
   set_window_hidden: () => undefined,
-  fetch_pr_checks: () => ({ state: null, headRefOid: '0000000000000000000000000000000000000000', mergeConflicts: false, checks: [], totalCount: 0, checksUrl: '', conversationOutdated: false }),
+  fetch_pr_checks: () => ({ state: null, headRefOid: '0000000000000000000000000000000000000000', mergeConflicts: false, checks: [], totalCount: 0, checksUrl: '', conversationOutdated: false, stack: null }),
   get_app_update: () => ({ currentVersion: '0.1.0', ready: null }),
   get_auto_done_rules: () => [],
 };

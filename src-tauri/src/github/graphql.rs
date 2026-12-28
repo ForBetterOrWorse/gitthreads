@@ -243,6 +243,20 @@ fn errors_are_below_subject(response: &GraphQlResponse) -> bool {
     })
 }
 
+/// Whether the response holds data and every error is at or below the pull request's `stack`.
+fn errors_are_in_stack(response: &GraphQlResponse) -> bool {
+    response.data.is_some()
+        && response.errors.iter().all(|error| {
+            matches!(
+                error.path.as_deref(),
+                Some([repository, pull_request, stack, ..])
+                    if repository.as_str() == Some("repository")
+                        && pull_request.as_str() == Some("pullRequest")
+                        && stack.as_str() == Some("stack")
+            )
+        })
+}
+
 /// Whether a batched thread is an issue or pull request, or a discussion.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActivityKind {
@@ -591,11 +605,7 @@ fn alias_check_status(
         .nodes
         .into_iter()
         .find_map(|node| node.commit.status_check_rollup)
-        .map(|rollup| match rollup.state {
-            RollupState::Success => ThreadCheckStatus::Passing,
-            RollupState::Failure | RollupState::Error => ThreadCheckStatus::Failing,
-            RollupState::Pending | RollupState::Expected => ThreadCheckStatus::Running,
-        });
+        .map(CheckStatusRollup::status);
     let (state, _, _) = issue_state(&node.state, None, node.is_draft);
     Ok(PullRequestStatus {
         state,
@@ -753,16 +763,8 @@ impl GitHubClient {
         variables: Value,
         token: &SecretString,
     ) -> Result<T, RequestError> {
-        let response = self
-            .send_graphql(operation, query, variables, token)
-            .await?;
-        if !response.errors.is_empty() {
-            let error = map_errors(response.errors);
-            record_failure(LoggedApi::Graphql, operation, &error, Some(200));
-            return Err(error);
-        }
-        let data = response.data.ok_or_else(unexpected_body)?;
-        decode_value(operation, data)
+        self.graphql_keeping(operation, query, variables, token, |_| false, false)
+            .await
     }
 
     /// Like `graphql`, for a conversation query. GitHub answers with partial data and an error
@@ -778,13 +780,61 @@ impl GitHubClient {
         variables: Value,
         token: &SecretString,
     ) -> Result<T, RequestError> {
-        let response = self
+        self.graphql_keeping(
+            operation,
+            query,
+            variables,
+            token,
+            errors_are_below_subject,
+            false,
+        )
+        .await
+    }
+
+    /// Like `graphql`, for a pull request's checks. The data is kept when every error is at or
+    /// below `repository.pullRequest.stack`, so a stack GitHub refuses leaves the checks readable.
+    /// The refusal is still recorded in the diagnostic log.
+    pub(crate) async fn graphql_checks<T: DeserializeOwned>(
+        &self,
+        operation: &'static str,
+        query: &'static str,
+        variables: Value,
+        token: &SecretString,
+    ) -> Result<T, RequestError> {
+        self.graphql_keeping(
+            operation,
+            query,
+            variables,
+            token,
+            errors_are_in_stack,
+            true,
+        )
+        .await
+    }
+
+    /// Sends a GraphQL request and reads its data. A response with errors fails unless `keeps`
+    /// accepts it, and is recorded when it fails or `record_kept` is set.
+    async fn graphql_keeping<T: DeserializeOwned>(
+        &self,
+        operation: &'static str,
+        query: &str,
+        variables: Value,
+        token: &SecretString,
+        keeps: fn(&GraphQlResponse) -> bool,
+        record_kept: bool,
+    ) -> Result<T, RequestError> {
+        let mut response = self
             .send_graphql(operation, query, variables, token)
             .await?;
-        if !response.errors.is_empty() && !errors_are_below_subject(&response) {
-            let error = map_errors(response.errors);
-            record_failure(LoggedApi::Graphql, operation, &error, Some(200));
-            return Err(error);
+        if !response.errors.is_empty() {
+            let kept = keeps(&response);
+            if !kept || record_kept {
+                let error = map_errors(std::mem::take(&mut response.errors));
+                record_failure(LoggedApi::Graphql, operation, &error, Some(200));
+                if !kept {
+                    return Err(error);
+                }
+            }
         }
         let data = response.data.ok_or_else(unexpected_body)?;
         decode_value(operation, data)
@@ -1115,8 +1165,18 @@ struct CheckStatusCommit {
 }
 
 #[derive(Debug, Deserialize)]
-struct CheckStatusRollup {
+pub(crate) struct CheckStatusRollup {
     state: RollupState,
+}
+
+impl CheckStatusRollup {
+    pub(crate) fn status(self) -> ThreadCheckStatus {
+        match self.state {
+            RollupState::Success => ThreadCheckStatus::Passing,
+            RollupState::Failure | RollupState::Error => ThreadCheckStatus::Failing,
+            RollupState::Pending | RollupState::Expected => ThreadCheckStatus::Running,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -1738,7 +1798,7 @@ fn facts(
 
 /// The state, close reason, and draft flag of an issue or pull request. Only a closed subject has a
 /// close reason, and only an open one is a draft: GitHub keeps `isDraft` on a closed pull request.
-fn issue_state(
+pub(crate) fn issue_state(
     state: &str,
     state_reason: Option<&str>,
     is_draft: bool,
@@ -2159,6 +2219,76 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(viewer.viewer.login, "mockuser");
+    }
+
+    #[test]
+    fn should_keep_checks_data_only_when_every_error_is_in_the_stack() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let at = |path: Value| json!({"message": "No access", "type": "FORBIDDEN", "path": path});
+        let stack = at(json!(["repository", "pullRequest", "stack"]));
+        let below = at(json!([
+            "repository",
+            "pullRequest",
+            "stack",
+            "entries",
+            "nodes",
+            0,
+            "pullRequest"
+        ]));
+        let rollup = at(json!(["repository", "pullRequest", "statusCheckRollup"]));
+        let pathless = json!({"message": "No access", "type": "FORBIDDEN"});
+        let data = json!({"viewer": {"login": "mockuser"}});
+        let cases = [
+            (json!([stack]), data.clone(), true),
+            (json!([stack, below]), data.clone(), true),
+            (json!([stack, rollup]), data.clone(), false),
+            (json!([rollup]), data.clone(), false),
+            (json!([pathless]), data, false),
+            (json!([stack]), Value::Null, false),
+        ];
+        for (errors, data, kept) in cases {
+            let server = runtime.block_on(MockServer::start());
+            runtime.block_on(
+                Mock::given(method("POST"))
+                    .respond_with(
+                        ResponseTemplate::new(200)
+                            .set_body_json(json!({"data": data, "errors": errors})),
+                    )
+                    .mount(&server),
+            );
+            let client = mock_client(&server.uri());
+            let token = SecretString::from("ghp_mock");
+            let mut answer = None;
+
+            let lines = crate::diagnostics::test_log::lines_on_this_thread(|| {
+                let request = client.graphql_checks::<Viewer>("Viewer", QUERY, json!({}), &token);
+                answer = Some(runtime.block_on(request));
+            });
+
+            let failures: Vec<&String> = lines
+                .iter()
+                .filter(|line| line.contains("request.failed"))
+                .collect();
+            assert_eq!(failures.len(), 1, "{errors}");
+            assert!(
+                failures[0]
+                    .ends_with("request.failed api=graphql op=Viewer kind=forbidden status=200"),
+                "{failures:?}"
+            );
+            let answer = answer.unwrap();
+            if kept {
+                assert_eq!(answer.unwrap().viewer.login, "mockuser", "{errors}");
+            } else {
+                assert_eq!(
+                    answer.unwrap_err(),
+                    RequestError::Forbidden("No access".to_owned()),
+                    "{errors}"
+                );
+            }
+        }
     }
 
     #[tokio::test]

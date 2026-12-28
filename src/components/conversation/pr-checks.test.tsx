@@ -29,6 +29,7 @@ function checks(overrides: Partial<PullRequestChecks> = {}): PullRequestChecks {
     totalCount: overrides.checks?.length ?? 0,
     checksUrl: 'https://github.com/acme/frontend/pull/42/checks',
     conversationOutdated: false,
+    stack: null,
     ...overrides,
   };
 }
