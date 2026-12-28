@@ -33,7 +33,6 @@
 
 .statusIcon {
   display: inline-grid;
-  flex: none;
   align-self: start;
   inline-size: 2rem;
   block-size: 2rem;
@@ -56,7 +55,6 @@
 
 .summary {
   display: flex;
-  flex: 1;
   flex-direction: column;
   min-inline-size: 0;
 }
@@ -81,7 +79,7 @@
 }
 
 .header:focus-visible {
-  outline: var(--borderWidth-thick) solid var(--borderColor-accent-emphasis);
+  outline: var(--borderWidth-thick) solid var(--focus-outlineColor);
   outline-offset: calc(-1 * var(--borderWidth-thick));
 }
 

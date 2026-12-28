@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Check } from '../../ipc/bindings/Check';
@@ -58,12 +58,37 @@ describe('PrChecks', () => {
     installTauriMocks({ fetch_pr_checks: () => mixed });
     render(<PrChecks threadId="t1" updatedAt={UPDATED_AT} checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} onHeadCommit={() => undefined} onConversationOutdated={() => undefined} statedAbove={[]} />);
 
-    const toggle = await screen.findByRole('button', { name: 'PR checks details' });
+    const toggle = await screen.findByRole('button', { name: 'Some checks were not successful' });
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(toggle).toHaveAccessibleDescription('1 failing, 1 skipped, 1 successful checks');
     await userEvent.click(toggle);
 
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
     expect(screen.queryByRole('link', { name: 'CI / boom (pull_request)' })).not.toBeInTheDocument();
+  });
+
+  it('should scroll the reopened list into view once it has opened', async () => {
+    installTauriMocks({ fetch_pr_checks: () => mixed });
+    render(<PrChecks threadId="t1" updatedAt={UPDATED_AT} checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} onHeadCommit={() => undefined} onConversationOutdated={() => undefined} statedAbove={[]} />);
+    const toggle = await screen.findByRole('button', { name: 'Some checks were not successful' });
+    await userEvent.click(toggle);
+    await userEvent.click(toggle);
+
+    // jsdom does no layout: the opened box ends 60px below the bottom of the pane.
+    const layout = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      return (this === document.body ? { top: 0, bottom: 500 } : { top: 300, bottom: 560 }) as DOMRect;
+    });
+    try {
+      const list = screen.getByRole('list');
+      const ended = createEvent.transitionEnd(list);
+      Object.defineProperty(ended, 'propertyName', { value: 'grid-template-rows' });
+      fireEvent(list, ended);
+
+      expect(document.body.scrollTop).toBe(60);
+    } finally {
+      layout.mockRestore();
+      document.body.scrollTop = 0;
+    }
   });
 
   it('should not render a check without a url as a link', async () => {
@@ -93,7 +118,7 @@ describe('PrChecks', () => {
     installTauriMocks({ fetch_pr_checks: () => ({ ...mixed, mergeConflicts: true }) });
     render(<PrChecks threadId="t1" updatedAt={UPDATED_AT} checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} onHeadCommit={() => undefined} onConversationOutdated={() => undefined} statedAbove={[]} />);
 
-    await userEvent.click(await screen.findByRole('button', { name: 'PR checks details' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Some checks were not successful' }));
 
     expect(screen.getByText('This branch has conflicts that must be resolved')).toBeVisible();
   });

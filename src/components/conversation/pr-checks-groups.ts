@@ -3,8 +3,8 @@ import type { CheckRollupState } from '../../ipc/bindings/CheckRollupState';
 
 export type CheckCategory = 'failing' | 'cancelled' | 'inProgress' | 'skipped' | 'neutral' | 'successful';
 
-/** The order categories appear in the counts line. */
-export const CATEGORY_ORDER: readonly CheckCategory[] = ['failing', 'cancelled', 'inProgress', 'skipped', 'neutral', 'successful'];
+/** The order categories appear in the counts line and the list, failures first. */
+const CATEGORY_ORDER: readonly CheckCategory[] = ['failing', 'cancelled', 'inProgress', 'skipped', 'neutral', 'successful'];
 
 const CATEGORY_WORD: Record<CheckCategory, string> = {
   failing: 'failing',
@@ -36,7 +36,12 @@ export function categoryOf(check: Check): CheckCategory {
   }
 }
 
-export function categoryCounts(checks: Check[]): { category: CheckCategory; count: number }[] {
+/** Failures first, so one is never buried under passing checks. Checks in the same category keep GitHub's order. */
+export function inDisplayOrder(checks: Check[]): Check[] {
+  return [...checks].sort((a, b) => CATEGORY_ORDER.indexOf(categoryOf(a)) - CATEGORY_ORDER.indexOf(categoryOf(b)));
+}
+
+function categoryCounts(checks: Check[]): { category: CheckCategory; count: number }[] {
   return CATEGORY_ORDER.flatMap((category) => {
     const count = checks.filter((check) => categoryOf(check) === category).length;
     return count === 0 ? [] : [{ category, count }];
@@ -49,15 +54,24 @@ export function countsLine(checks: Check[]): string {
   return `${parts.join(', ')} ${checks.length === 1 ? 'check' : 'checks'}`;
 }
 
-/** A passing rollup says so. Any failure other than a cancellation is unsuccessful. Anything else is still waiting on checks. */
-export function summaryHeading(state: CheckRollupState | null, checks: Check[]): string {
+export type OverallResult = 'passed' | 'failing' | 'pending';
+
+/** GitHub's rollup decides a pass. Any failure other than a cancellation is failing. Anything else is still waiting on checks. */
+export function overallResult(state: CheckRollupState | null, checks: Check[]): OverallResult {
   if (state === 'success') {
-    return 'All checks have passed';
+    return 'passed';
   }
-  if (checks.some((check) => categoryOf(check) === 'failing')) {
-    return 'Some checks were not successful';
-  }
-  return "Some checks haven't completed yet";
+  return checks.some((check) => categoryOf(check) === 'failing') ? 'failing' : 'pending';
+}
+
+const SUMMARY_HEADING: Record<OverallResult, string> = {
+  passed: 'All checks have passed',
+  failing: 'Some checks were not successful',
+  pending: "Some checks haven't completed yet",
+};
+
+export function summaryHeading(result: OverallResult): string {
+  return SUMMARY_HEADING[result];
 }
 
 /** "59s", "1m", "1h": the largest whole unit. `null` when a time is missing or the end is before the start. */

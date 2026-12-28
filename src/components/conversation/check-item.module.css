@@ -12,7 +12,7 @@
   inset-block: 0;
   inset-inline: calc(-1 * var(--base-size-8));
   border-radius: var(--borderRadius-medium);
-  background-color: var(--bgColor-muted);
+  background-color: var(--control-transparent-bgColor-hover);
   content: '';
 }
 

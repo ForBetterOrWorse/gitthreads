@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Check } from '../../ipc/bindings/Check';
-import { categoryOf, checkLabel, compactDuration, countsLine, resultText, summaryHeading } from './pr-checks-groups';
+import { categoryOf, checkLabel, compactDuration, countsLine, inDisplayOrder, overallResult, resultText, summaryHeading } from './pr-checks-groups';
 
 function check(overrides: Partial<Check> = {}): Check {
   return { name: 'lint', workflowName: 'CI', event: 'pull_request', status: 'completed', conclusion: 'success', startedAt: null, completedAt: null, url: null, isRequired: false, ...overrides };
@@ -27,20 +27,36 @@ describe('countsLine', () => {
   });
 });
 
+describe('inDisplayOrder', () => {
+  it("should put failing checks first and keep GitHub's order within a category", () => {
+    const checks = [
+      check({ name: 'ok-1' }),
+      check({ name: 'skip', conclusion: 'skipped' }),
+      check({ name: 'running', status: 'inProgress', conclusion: null }),
+      check({ name: 'cancel', conclusion: 'cancelled' }),
+      check({ name: 'ok-2' }),
+      check({ name: 'boom-1', conclusion: 'failure' }),
+      check({ name: 'boom-2', conclusion: 'timedOut' }),
+    ];
+
+    expect(inDisplayOrder(checks).map((item) => item.name)).toEqual(['boom-1', 'boom-2', 'cancel', 'running', 'skip', 'ok-1', 'ok-2']);
+  });
+});
+
 describe('summaryHeading', () => {
   it('should say all passed for a success rollup', () => {
-    expect(summaryHeading('success', [check()])).toBe('All checks have passed');
+    expect(summaryHeading(overallResult('success', [check()]))).toBe('All checks have passed');
   });
 
   it('should say not successful when a failing check is not cancelled', () => {
-    expect(summaryHeading('failure', [check({ conclusion: 'cancelled' }), check({ conclusion: 'timedOut' })])).toBe('Some checks were not successful');
+    expect(summaryHeading(overallResult('failure', [check({ conclusion: 'cancelled' }), check({ conclusion: 'timedOut' })]))).toBe('Some checks were not successful');
   });
 
   it.each([
     ['pending', [check({ status: 'inProgress', conclusion: null }), check()]],
     ['failure', [check({ conclusion: 'cancelled' }), check()]],
   ] as const)('should say checks have not completed for a %s rollup with only pending or cancelled checks', (state, checks) => {
-    expect(summaryHeading(state, [...checks])).toBe("Some checks haven't completed yet");
+    expect(summaryHeading(overallResult(state, [...checks]))).toBe("Some checks haven't completed yet");
   });
 });
 

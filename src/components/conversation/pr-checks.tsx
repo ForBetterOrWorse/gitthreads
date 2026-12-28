@@ -3,7 +3,7 @@ import type { Icon } from '@primer/octicons-react';
 import { Label, Stack, VisuallyHidden } from '@primer/react';
 import { SkeletonText } from '@primer/react/experimental';
 import { useEffect, useId, useRef, useState } from 'react';
-import type { RefObject } from 'react';
+import type { TransitionEvent } from 'react';
 import type { Check } from '../../ipc/bindings/Check';
 import type { PullRequestChecks } from '../../ipc/bindings/PullRequestChecks';
 import { type FetchError, useGithubFetch } from '../../hooks/use-github-fetch';
@@ -18,8 +18,8 @@ import { NewDivider } from './conversation-timeline';
 import type { Tone } from './check-item';
 import type { HeadCommit } from './conversation-timeline';
 import { ExternalLink } from './external-link';
-import { categoryOf, checkLabel, countsLine, resultText, summaryHeading } from './pr-checks-groups';
-import type { CheckCategory } from './pr-checks-groups';
+import { categoryOf, checkLabel, countsLine, inDisplayOrder, overallResult, resultText, summaryHeading } from './pr-checks-groups';
+import type { CheckCategory, OverallResult } from './pr-checks-groups';
 import styles from './pr-checks.module.css';
 import { revealInScrollParent } from './reveal-in-scroll-parent';
 
@@ -32,27 +32,11 @@ const APPEARANCE: Record<CheckCategory, { Icon: Icon; tone: Tone }> = {
   successful: { Icon: CheckIcon, tone: 'success' },
 };
 
-function StatusIcon({ state, checks }: { state: PullRequestChecks['state']; checks: Check[] }) {
-  if (state === 'success') {
-    return (
-      <span className={`${styles.statusIcon} ${styles.statusSuccess}`} aria-hidden="true">
-        <CheckIcon size={16} />
-      </span>
-    );
-  }
-  if (checks.some((check) => categoryOf(check) === 'failing')) {
-    return (
-      <span className={`${styles.statusIcon} ${styles.statusDanger}`} aria-hidden="true">
-        <XCircleFillIcon size={16} />
-      </span>
-    );
-  }
-  return (
-    <span className={`${styles.statusIcon} ${styles.statusAttention}`} aria-hidden="true">
-      <DotFillIcon size={16} />
-    </span>
-  );
-}
+const RESULT_APPEARANCE: Record<OverallResult, { Icon: Icon; className: string }> = {
+  passed: { Icon: CheckIcon, className: styles.statusSuccess },
+  failing: { Icon: XCircleFillIcon, className: styles.statusDanger },
+  pending: { Icon: DotFillIcon, className: styles.statusAttention },
+};
 
 /** The result beside the title ("Failing after 2m") says the same in words, so the icon is decoration. */
 function CheckRow({ check }: { check: Check }) {
@@ -68,50 +52,62 @@ function CheckRow({ check }: { check: Check }) {
   );
 }
 
-/** When the user opens a section, scrolls just enough to show it down to the bottom of the checks box. Does nothing if it already fits, and skips the first render. */
-function useRevealOnExpand<T extends HTMLElement>(expanded: boolean, boxRef: RefObject<HTMLDivElement | null>) {
-  const ref = useRef<T>(null);
-  const wasExpanded = useRef(expanded);
-  useEffect(() => {
-    if (expanded && !wasExpanded.current) {
-      revealInScrollParent(ref.current!, boxRef.current!);
-    }
-    wasExpanded.current = expanded;
-  }, [expanded, boxRef]);
-  return ref;
-}
-
 function ChecksBox({ checks }: { checks: PullRequestChecks }) {
   const [expanded, setExpanded] = useState(true);
   const bodyId = useId();
+  const headingId = useId();
+  const countsId = useId();
   const boxRef = useRef<HTMLDivElement>(null);
-  const bodyRef = useRevealOnExpand<HTMLDivElement>(expanded, boxRef);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const wasExpanded = useRef(expanded);
   const hidden = checks.totalCount - checks.checks.length;
   const hasChecks = checks.checks.length > 0;
-  const tone = checks.state === 'success' ? styles.statusSuccess : checks.checks.some((check) => categoryOf(check) === 'failing') ? styles.statusDanger : styles.statusAttention;
+  const result = overallResult(checks.state, checks.checks);
+  const { Icon: ResultIcon, className: resultClass } = RESULT_APPEARANCE[result];
+
+  // With reduced motion the body opens at once and no transition ends, so this reveals it. Otherwise the body has no height yet, and handleTransitionEnd reveals it.
+  useEffect(() => {
+    if (expanded && !wasExpanded.current) {
+      revealInScrollParent(bodyRef.current!, boxRef.current!);
+    }
+    wasExpanded.current = expanded;
+  }, [expanded]);
+
+  function handleTransitionEnd(event: TransitionEvent<HTMLDivElement>) {
+    if (expanded && event.propertyName === 'grid-template-rows') {
+      revealInScrollParent(bodyRef.current!, boxRef.current!);
+    }
+  }
+
   return (
     <div className={styles.boxWrapper}>
       {hasChecks && (
-        <span className={`${styles.tile} ${tone}`} aria-hidden="true">
+        <span className={`${styles.tile} ${resultClass}`} aria-hidden="true">
           <GitMergeIcon size={24} />
         </span>
       )}
-      <div ref={boxRef} className={`${styles.box} ${hasChecks && checks.state === 'success' ? styles.boxSuccess : ''}`}>
+      <div ref={boxRef} className={`${styles.box} ${hasChecks && result === 'passed' ? styles.boxSuccess : ''}`}>
         {hasChecks && (
           <>
-            <button type="button" aria-label="PR checks details" aria-expanded={expanded} aria-controls={bodyId} onClick={() => setExpanded(!expanded)} className={styles.header}>
-              <StatusIcon state={checks.state} checks={checks.checks} />
+            <button type="button" aria-labelledby={headingId} aria-describedby={countsId} aria-expanded={expanded} aria-controls={bodyId} onClick={() => setExpanded(!expanded)} className={styles.header}>
+              <span className={`${styles.statusIcon} ${resultClass}`} aria-hidden="true">
+                <ResultIcon size={16} />
+              </span>
               <span className={styles.summary}>
-                <span className={styles.heading}>{summaryHeading(checks.state, checks.checks)}</span>
-                <span className={styles.counts}>{countsLine(checks.checks)}</span>
+                <span id={headingId} className={styles.heading}>
+                  {summaryHeading(result)}
+                </span>
+                <span id={countsId} className={styles.counts}>
+                  {countsLine(checks.checks)}
+                </span>
               </span>
               {expanded ? <ChevronDownIcon size={16} className={styles.chevron} /> : <ChevronRightIcon size={16} className={styles.chevron} />}
             </button>
-            <div id={bodyId} ref={bodyRef} data-expanded={expanded} aria-hidden={!expanded} inert={!expanded} className={styles.body}>
+            <div id={bodyId} ref={bodyRef} data-expanded={expanded} aria-hidden={!expanded} inert={!expanded} onTransitionEnd={handleTransitionEnd} className={styles.body}>
               <div className={styles.bodyClip}>
                 <div className={styles.bodyContent}>
                   <ul className={styles.list}>
-                    {checks.checks.map((check, index) => (
+                    {inDisplayOrder(checks.checks).map((check, index) => (
                       <CheckRow key={index} check={check} />
                     ))}
                   </ul>

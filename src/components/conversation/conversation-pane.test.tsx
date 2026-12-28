@@ -1339,7 +1339,7 @@ describe('ConversationPane', () => {
       open([makeThread({ unread: newSince !== null, newSince: newSince === null ? null : { time: newSince, headOid: null } })]);
       render(<ConversationPane />);
       await screen.findByText('Hello');
-      await screen.findByRole('button', { name: 'PR checks details' });
+      await screen.findByRole('button', { name: 'All checks have passed' });
 
       expect(screen.queryAllByRole('separator').map((separator) => separator.getAttribute('aria-label'))).toEqual(expected);
     });
