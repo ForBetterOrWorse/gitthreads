@@ -63,6 +63,7 @@ struct RawStackEntries {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RawStackEntry {
+    /// 1 is the pull request closest to the stack's base branch.
     position: i64,
     pull_request: Option<RawStackPullRequest>,
 }
@@ -76,6 +77,24 @@ struct RawStackPullRequest {
     is_draft: bool,
     head_ref_name: String,
     status_check_rollup: Option<CheckStatusRollup>,
+    base_ref: Option<RawBaseRef>,
+}
+
+impl RawStack {
+    /// Takes the base branch of the bottom pull request. GitHub applies its merge requirements to
+    /// every pull request in the stack.
+    fn take_base_ref(&mut self) -> Option<RawBaseRef> {
+        self.entries
+            .nodes
+            .iter_mut()
+            .flatten()
+            .flatten()
+            .find(|entry| entry.position == 1)?
+            .pull_request
+            .as_mut()?
+            .base_ref
+            .take()
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -378,12 +397,14 @@ fn parse(
         })
         .collect();
     let mut total_count = reported;
+    let mut stack = pull_request.stack;
     // With checks left unread, a required one that seems missing may be among them.
     if pull_request.state == "OPEN" && all_read {
-        let required = pull_request
-            .base_ref
-            .map(RawBaseRef::required_checks)
-            .unwrap_or_default();
+        let stack_base = stack.as_mut().and_then(RawStack::take_base_ref);
+        let required = [pull_request.base_ref, stack_base]
+            .into_iter()
+            .flatten()
+            .flat_map(RawBaseRef::required_checks);
         for name in required {
             if !checks.iter().any(|check| check.name == name) {
                 checks.push(expected_check(name));
@@ -399,9 +420,7 @@ fn parse(
         total_count,
         checks_url,
         conversation_outdated,
-        stack: pull_request
-            .stack
-            .map(|stack| parse_stack(stack, repo_url, number)),
+        stack: stack.map(|stack| parse_stack(stack, repo_url, number)),
     }
 }
 
@@ -765,6 +784,27 @@ mod tests {
                 ("unit-tests", CheckStatus::Expected),
             ]
         );
+    }
+
+    #[test]
+    fn should_expect_the_checks_that_the_base_branch_of_the_stack_requires() {
+        let requires = |names: Value| json!({"refUpdateRule": {"requiredStatusCheckContexts": names}, "rules": null});
+        let mut data = with_stack(json!([
+            stack_entry(2, 7, json!({"baseRef": requires(json!(["feature-only"]))})),
+            stack_entry(1, 6, json!({"baseRef": requires(json!(["build", "lint"]))})),
+        ]));
+        data["repository"]["pullRequest"]["baseRef"] = requires(json!(["build"]));
+
+        let checks = parsed(&data);
+
+        assert_eq!(
+            names_and_statuses(&checks),
+            [
+                ("build", CheckStatus::Expected),
+                ("lint", CheckStatus::Expected),
+            ]
+        );
+        assert_eq!(checks.total_count, 2);
     }
 
     #[test]
