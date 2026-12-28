@@ -1,22 +1,25 @@
 import type { Check } from '../../ipc/bindings/Check';
 import type { CheckRollupState } from '../../ipc/bindings/CheckRollupState';
 
-export type CheckCategory = 'failing' | 'cancelled' | 'inProgress' | 'skipped' | 'neutral' | 'successful';
-export type GroupId = 'failing' | 'pending' | 'skipped' | 'successful';
+export type CheckCategory = 'failing' | 'cancelled' | 'inProgress' | 'expected' | 'skipped' | 'neutral' | 'successful';
 
-/** The order categories appear in the counts line and the status ring. A group's categories sit together. */
-export const CATEGORY_ORDER: readonly CheckCategory[] = ['failing', 'cancelled', 'inProgress', 'skipped', 'neutral', 'successful'];
+/** The order categories appear in the counts line and the list, failures first. */
+const CATEGORY_ORDER: readonly CheckCategory[] = ['failing', 'cancelled', 'inProgress', 'expected', 'skipped', 'neutral', 'successful'];
 
 const CATEGORY_WORD: Record<CheckCategory, string> = {
   failing: 'failing',
   cancelled: 'cancelled',
   inProgress: 'in progress',
+  expected: 'expected',
   skipped: 'skipped',
   neutral: 'neutral',
   successful: 'successful',
 };
 
 export function categoryOf(check: Check): CheckCategory {
+  if (check.status === 'expected') {
+    return 'expected';
+  }
   if (check.status !== 'completed') {
     return 'inProgress';
   }
@@ -37,69 +40,40 @@ export function categoryOf(check: Check): CheckCategory {
   }
 }
 
-function groupOf(category: CheckCategory): GroupId {
-  switch (category) {
-    case 'failing':
-    case 'cancelled':
-      return 'failing';
-    case 'inProgress':
-      return 'pending';
-    case 'skipped':
-    case 'neutral':
-      return 'skipped';
-    case 'successful':
-      return 'successful';
-  }
-}
+export type CheckGroup = { category: CheckCategory; checks: Check[] };
 
-export type CheckGroup = { id: GroupId; title: string; checks: Check[] };
-
-function groupTitle(id: GroupId, checks: Check[]): string {
-  const noun = checks.length === 1 ? 'check' : 'checks';
-  switch (id) {
-    case 'failing':
-      return `${checks.length} failing ${noun}`;
-    case 'pending':
-      return `${checks.length} in progress ${noun}`;
-    case 'skipped':
-      return `${checks.length} ${checks.every((check) => categoryOf(check) === 'neutral') ? 'neutral' : 'skipped'} ${noun}`;
-    case 'successful':
-      return `${checks.length} successful ${noun}`;
-  }
-}
-
-const GROUP_ORDER: readonly GroupId[] = ['failing', 'pending', 'skipped', 'successful'];
-
-/** The non-empty groups in GitHub's order, each keeping the checks' own order. */
+/** One group for each category that has checks. Failures come first, so one is never buried under passing checks. Checks in a group keep GitHub's order. */
 export function groupChecks(checks: Check[]): CheckGroup[] {
-  return GROUP_ORDER.flatMap((id) => {
-    const members = checks.filter((check) => groupOf(categoryOf(check)) === id);
-    return members.length === 0 ? [] : [{ id, title: groupTitle(id, members), checks: members }];
-  });
-}
-
-export function categoryCounts(checks: Check[]): { category: CheckCategory; count: number }[] {
   return CATEGORY_ORDER.flatMap((category) => {
-    const count = checks.filter((check) => categoryOf(check) === category).length;
-    return count === 0 ? [] : [{ category, count }];
+    const members = checks.filter((check) => categoryOf(check) === category);
+    return members.length === 0 ? [] : [{ category, checks: members }];
   });
 }
 
 /** "1 cancelled, 4 successful checks". */
 export function countsLine(checks: Check[]): string {
-  const parts = categoryCounts(checks).map(({ category, count }) => `${count} ${CATEGORY_WORD[category]}`);
+  const parts = groupChecks(checks).map((group) => `${group.checks.length} ${CATEGORY_WORD[group.category]}`);
   return `${parts.join(', ')} ${checks.length === 1 ? 'check' : 'checks'}`;
 }
 
-/** A passing rollup says so. Any failure other than a cancellation is unsuccessful. Anything else is still waiting on checks. */
-export function summaryHeading(state: CheckRollupState | null, checks: Check[]): string {
-  if (state === 'success') {
-    return 'All checks have passed';
+export type OverallResult = 'passed' | 'failing' | 'pending';
+
+/** GitHub's rollup decides a pass, but it leaves out required checks that haven't reported. Any failure other than a cancellation is failing. Anything else is still waiting on checks. */
+export function overallResult(state: CheckRollupState | null, checks: Check[]): OverallResult {
+  if (state === 'success' && !checks.some((check) => categoryOf(check) === 'expected')) {
+    return 'passed';
   }
-  if (checks.some((check) => categoryOf(check) === 'failing')) {
-    return 'Some checks were not successful';
-  }
-  return "Some checks haven't completed yet";
+  return checks.some((check) => categoryOf(check) === 'failing') ? 'failing' : 'pending';
+}
+
+const SUMMARY_HEADING: Record<OverallResult, string> = {
+  passed: 'All checks have passed',
+  failing: 'Some checks were not successful',
+  pending: "Some checks haven't completed yet",
+};
+
+export function summaryHeading(result: OverallResult): string {
+  return SUMMARY_HEADING[result];
 }
 
 /** "59s", "1m", "1h": the largest whole unit. `null` when a time is missing or the end is before the start. */
@@ -135,6 +109,8 @@ function withDuration(word: string, joiner: string, check: Check): string {
 export function resultText(check: Check): string {
   if (check.status !== 'completed') {
     switch (check.status) {
+      case 'expected':
+        return 'Expected — Waiting for status to be reported';
       case 'inProgress':
         return 'In progress';
       case 'queued':

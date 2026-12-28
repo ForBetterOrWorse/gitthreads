@@ -539,6 +539,8 @@ export interface MockPullRequestConversation {
   /** Unset until something changes the pull request apart from its notification: it is then the notification's `updated_at`. */
   updatedAt?: string;
   checks?: MockPullRequestChecks | null;
+  /** The checks that a ruleset on the base branch requires. */
+  requiredChecks?: readonly string[];
   mergeConflicts?: boolean;
 }
 
@@ -3047,10 +3049,14 @@ interface MockCase {
   unreadableReference?: true;
   /** A merged pull request by the user whose branch deletes without trouble, so a bulk run has pull requests to work through. */
   deletable?: true;
+  /** A pull request by the user that was closed without merging and whose branch deletes without trouble. */
+  closedUnmerged?: true;
   /** The labels on an issue or a discussion that loads without trouble. */
   labels?: readonly string[];
   /** An issue that loads without trouble and whose post holds code blocks. */
   codeBlocks?: true;
+  /** Checks that the base branch requires on a pull request where nothing has reported. */
+  unreportedChecks?: readonly string[];
 }
 
 /** The workflow run branch of the CI run case. The workflow runs request names it, which is how the mock finds the case. */
@@ -3113,6 +3119,8 @@ const mockCases: readonly MockCase[] = [
   { number: 46, title: 'Conversation: more labels than the header fits', type: 'Issue', labels: manyLabels },
   { number: 47, title: 'Conversation: discussion with labels', type: 'Discussion', labels: ['documentation', 'needs triage'] },
   { number: 48, title: 'Conversation: code blocks in several languages', type: 'Issue', codeBlocks: true },
+  { number: 49, title: 'PR checks: required checks not started', type: 'PullRequest', unreportedChecks: ['build', 'lint', 'type-check', 'unit-tests'] },
+  { number: 50, title: 'Delete branch: closed without merging', type: 'PullRequest', closedUnmerged: true },
 ];
 
 /** Outside the range of drawn repository ids, so it never matches a generated one. */
@@ -3132,7 +3140,13 @@ const protectionDescriptions: Record<MockBranchProtection, string> = {
   ruleset: "A ruleset forbids deleting this merged pull request's branch, so the app offers no Delete branch.",
 };
 
-function mockCaseDescription({ failure, branchChange, protection, unreadableReference, deletable, labels, codeBlocks: hasCodeBlocks }: MockCase): string {
+function mockCaseDescription({ failure, branchChange, protection, unreadableReference, deletable, closedUnmerged, labels, codeBlocks: hasCodeBlocks, unreportedChecks }: MockCase): string {
+  if (closedUnmerged) {
+    return 'A pull request closed without merging, whose head branch can be deleted. Deleting it works, and a mock reset brings the branch back.';
+  }
+  if (unreportedChecks) {
+    return 'The base branch requires checks, and none has reported yet.';
+  }
   if (hasCodeBlocks) {
     return 'The conversation loads, and this post has code blocks in several languages.';
   }
@@ -3180,9 +3194,9 @@ function referenceComment(position: string, author: MockAuthor, createdAt: strin
   return { type: 'comment', id: `IC_mock_case_${position}`, author, createdAt, ...paragraph(`The ${position} comment, next to the hidden cross-reference.`) };
 }
 
-/** The pull request of a case. A Delete branch case is merged, by the user, with a head branch that still exists and is not the default branch: when the app offers Delete branch. */
+/** The pull request of a case. A Delete branch case is merged (or closed, in the one for that), by the user, with a head branch that still exists and is not the default branch: when the app offers Delete branch. */
 function mockCasePullRequest(mockCase: MockCase, { repo, self, other, createdAt, description }: MockCaseContext): MockPullRequestConversation {
-  const { number, title, failure, branchChange, protection, unreadableReference, deletable } = mockCase;
+  const { number, title, failure, branchChange, protection, unreadableReference, deletable, closedUnmerged, unreportedChecks } = mockCase;
   const merged = failure?.operation === 'deleteRef' || branchChange !== undefined || protection !== undefined || deletable === true;
   const headRefName = `fix/mock-case-${number}`;
   const headRefOid = String(number).padStart(40, '0');
@@ -3190,12 +3204,12 @@ function mockCasePullRequest(mockCase: MockCase, { repo, self, other, createdAt,
     kind: 'pullRequest',
     title,
     number,
-    state: merged ? 'MERGED' : 'OPEN',
+    state: merged ? 'MERGED' : closedUnmerged ? 'CLOSED' : 'OPEN',
     isDraft: false,
     merged,
     htmlUrl: `${repo.html_url}/pull/${number}`,
     ...paragraph(description),
-    author: merged ? self : other,
+    author: merged || closedUnmerged ? self : other,
     createdAt,
     headRefName,
     headRefOid,
@@ -3208,23 +3222,26 @@ function mockCasePullRequest(mockCase: MockCase, { repo, self, other, createdAt,
     },
     headRepository: { nameWithOwner: repo.full_name, viewerPermission: 'WRITE', defaultBranchRef: { name: 'main' } },
     timeline: unreadableReference ? [referenceComment('first', other, createdAt), referenceComment('second', other, createdAt)] : [],
-    checks: {
-      state: 'SUCCESS',
-      contexts: [
-        {
-          __typename: 'CheckRun',
-          name: 'test',
-          status: 'COMPLETED',
-          conclusion: 'SUCCESS',
-          startedAt: createdAt,
-          completedAt: createdAt,
-          detailsUrl: null,
-          isRequired: false,
-          workflow: { name: 'CI', event: 'pull_request' },
-          appName: 'GitHub Actions',
+    requiredChecks: unreportedChecks,
+    checks: unreportedChecks
+      ? null
+      : {
+          state: 'SUCCESS',
+          contexts: [
+            {
+              __typename: 'CheckRun',
+              name: 'test',
+              status: 'COMPLETED',
+              conclusion: 'SUCCESS',
+              startedAt: createdAt,
+              completedAt: createdAt,
+              detailsUrl: null,
+              isRequired: false,
+              workflow: { name: 'CI', event: 'pull_request' },
+              appName: 'GitHub Actions',
+            },
+          ],
         },
-      ],
-    },
   };
 }
 
@@ -3281,11 +3298,11 @@ function mockCaseSubject(mockCase: MockCase, context: MockCaseContext): { conver
   }
 }
 
-function mockCaseReason({ type, failure, branchChange, protection, deletable }: MockCase): string {
+function mockCaseReason({ type, failure, branchChange, protection, deletable, closedUnmerged }: MockCase): string {
   if (type === 'CheckSuite') {
     return 'ci_activity';
   }
-  return failure?.operation === 'deleteRef' || branchChange !== undefined || protection !== undefined || deletable === true ? 'author' : 'subscribed';
+  return failure?.operation === 'deleteRef' || branchChange !== undefined || protection !== undefined || deletable === true || closedUnmerged === true ? 'author' : 'subscribed';
 }
 
 /**

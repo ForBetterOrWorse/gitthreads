@@ -14,9 +14,10 @@
 
 .list {
   margin: 0;
-  padding-block: var(--base-size-4);
+  padding-block: var(--base-size-8);
   padding-inline: var(--base-size-16);
   border-block-start: var(--borderWidth-thin) solid var(--borderColor-default);
+  background-color: var(--bgColor-inset);
   list-style: none;
   font: var(--text-body-shorthand-medium);
 }

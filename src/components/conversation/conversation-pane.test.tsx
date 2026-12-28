@@ -1310,6 +1310,27 @@ describe('ConversationPane', () => {
     });
   });
 
+  describe('the box that ends a finished pull request', () => {
+    const MERGED = 'Pull request successfully merged and closed';
+    const CLOSED = 'Closed with unmerged commits';
+    const branch = { name: 'feature', refId: 'ref-1', repoNameWithOwner: 'acme/frontend' };
+
+    it.each([
+      { name: 'the merged box when no branch is left to delete', state: 'merged', title: MERGED, branch: null, deleteButtons: 0 },
+      { name: 'only the Delete branch box while a merged branch exists', state: 'merged', title: MERGED, branch, deleteButtons: 1 },
+      { name: 'the closed box when no branch is left to delete', state: 'closed', title: CLOSED, branch: null, deleteButtons: 0 },
+      { name: 'only the Delete branch box while a closed branch exists', state: 'closed', title: CLOSED, branch, deleteButtons: 1 },
+    ] as const)('should show $name', async ({ state, title, branch, deleteButtons }) => {
+      installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => makeConversation({ state, branch }), fetch_pr_checks: () => Promise.reject({ kind: 'other', message: 'boom' } satisfies ConversationError) });
+      open([makeThread({ subjectState: state })]);
+      render(<ConversationPane />);
+
+      expect(await screen.findAllByRole('heading', { name: title })).toHaveLength(1);
+      expect(screen.queryAllByRole('button', { name: 'Delete branch feature' })).toHaveLength(deleteButtons);
+      expect(screen.queryByRole('region', { name: 'PR checks' })).not.toBeInTheDocument();
+    });
+  });
+
   describe('the divider', () => {
     const ANCHOR = '2026-06-01T12:00:00Z';
     const OLD = '2026-06-01T11:00:00Z';
@@ -1339,7 +1360,7 @@ describe('ConversationPane', () => {
       open([makeThread({ unread: newSince !== null, newSince: newSince === null ? null : { time: newSince, headOid: null } })]);
       render(<ConversationPane />);
       await screen.findByText('Hello');
-      await screen.findByRole('button', { name: 'PR checks details' });
+      await screen.findByRole('button', { name: 'All checks have passed' });
 
       expect(screen.queryAllByRole('separator').map((separator) => separator.getAttribute('aria-label'))).toEqual(expected);
     });

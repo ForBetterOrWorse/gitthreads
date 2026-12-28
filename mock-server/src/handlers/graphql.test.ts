@@ -514,6 +514,7 @@ describe('PullRequestHead', () => {
     expect(body.errors).toBeUndefined();
     expect(body.data?.repository.pullRequest).toEqual({
       url: conversation.htmlUrl,
+      state: conversation.state,
       merged: conversation.merged,
       headRefOid: conversation.headRefOid,
       headRef: { id: conversation.headRef?.id, name: conversation.headRef?.name, target: { oid: conversation.headRef?.target.oid }, refUpdateRule: null, rules: { nodes: [] } },

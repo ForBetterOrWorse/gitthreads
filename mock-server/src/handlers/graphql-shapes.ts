@@ -629,10 +629,11 @@ export function pullRequestReviewThreadsShape(pullRequest: MockPullRequestConver
   };
 }
 
-/** What `PullRequestHead` reads from a pull request: its merge state and head branch, without the timeline. */
+/** What `PullRequestHead` reads from a pull request: its state and head branch, without the timeline. */
 export function pullRequestHeadShape(pullRequest: MockPullRequestConversation) {
   return {
     url: pullRequest.htmlUrl,
+    state: pullRequest.state,
     merged: pullRequest.merged,
     headRefOid: pullRequest.headRefOid,
     headRef: headRefShape(pullRequest),
@@ -643,10 +644,12 @@ export function pullRequestHeadShape(pullRequest: MockPullRequestConversation) {
 /** The checks page size of the `PullRequestChecks` query. */
 const CHECKS_PAGE_SIZE = 100;
 
-/** What `PullRequestChecks` reads from a pull request: its state, whether it conflicts, its head commit, and the status check rollup, which is `null` when the head commit has no checks. */
+/** What `PullRequestChecks` reads from a pull request: its state, whether it conflicts, its head commit, the checks its base branch requires, and the status check rollup, which is `null` when the head commit has no checks. */
 export function pullRequestChecksShape(pullRequest: MockPullRequestConversation) {
   const { checks } = pullRequest;
-  const mergeState = { state: pullRequest.state, mergeable: pullRequest.mergeConflicts === true ? 'CONFLICTING' : 'MERGEABLE', headRefOid: pullRequest.headRefOid };
+  const required = (pullRequest.requiredChecks ?? []).map((context) => ({ context }));
+  const baseRef = { refUpdateRule: null, rules: { nodes: required.length === 0 ? [] : [{ parameters: { requiredStatusChecks: required } }] } };
+  const mergeState = { state: pullRequest.state, mergeable: pullRequest.mergeConflicts === true ? 'CONFLICTING' : 'MERGEABLE', headRefOid: pullRequest.headRefOid, baseRef };
   if (!checks) {
     return { ...mergeState, statusCheckRollup: null };
   }

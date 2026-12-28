@@ -26,9 +26,13 @@ A conversation shows a thread's GitHub project events, such as being added to a 
 
 ### Pull request checks
 
-A pull request conversation ends with the PR checks section: the current result of every check on the pull request's head commit, grouped the way GitHub's pull request page groups them. It answers "can this merge, and if not, what failed?" without leaving the app.
+The conversation of an open or draft pull request ends with the PR checks section: the current result of every check on the pull request's head commit, grouped by result with failing checks first. It answers "can this merge, and if not, what failed?" without leaving the app.
+
+A merged or closed pull request shows no PR checks section, whatever the results were, because they can no longer block anything. A box that says how the pull request ended closes the conversation instead. While the user can still delete the branch, that message is in the Delete branch box at the top, where the user sees the button without scrolling, and nothing takes the section's place at the bottom. The checks request still runs, because it also reports lost access, changes to the pull request, and the newest commit's result.
 
 The section shows current state, not history. The data comes from the pull request itself, not from CI notifications, and the app fetches it on open and again when the open pull request updates, and never stores it (`docs/adr/2026-12-05-pr-checks.md`). The overall result is GitHub's own rollup for the commit, not a count of the rows, because GitHub can weigh a check, such as a cancelled required one, differently.
+
+A check that the base branch requires but that hasn't started, such as one whose workflow waits for a maintainer's approval, shows as expected on an open pull request. GitHub leaves these out of the rollup, so the app reads their names from the branch's rules. While one is missing, the section never says that all checks passed.
 
 The checks request also says when the pull request last changed, so a saved conversation that is behind loads again. That catches a change no notification announces.
 
@@ -40,7 +44,7 @@ The checks request also says when the pull request last changed, so a saved conv
 Known gaps:
 
 - The section needs a connection. Offline, a cached conversation shows without it.
-- The app reads only the first page of checks. A pull request with more shows a link to the rest on GitHub.
+- The app reads only the first page of checks. A pull request with more shows a link to the rest on GitHub, and no expected checks, because one that seems missing may be on a later page.
 - The section loads when the pull request opens and when its thread updates. A check that finishes while the pull request stays open does neither, so the row's icon can be newer than the section. Opening the pull request again refreshes it. Following the icon would cost a request for each change.
 - The check marks on older commits in the timeline come from the saved conversation and can be out of date. So can the newest one in a view that shows only an item's events, which has no PR checks section.
 

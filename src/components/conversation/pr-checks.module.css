@@ -1,3 +1,25 @@
+.boxWrapper {
+  position: relative;
+}
+
+.tile {
+  display: none;
+}
+
+@container (min-width: 768px) {
+  .tile {
+    display: grid;
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-end: calc(100% + var(--base-size-16));
+    inline-size: var(--base-size-40);
+    block-size: var(--base-size-40);
+    place-items: center;
+    border-radius: var(--borderRadius-medium);
+    color: var(--fgColor-onEmphasis);
+  }
+}
+
 .box {
   overflow: hidden;
   border: var(--borderWidth-thin) solid var(--borderColor-default);
@@ -5,38 +27,66 @@
   background-color: var(--bgColor-default);
 }
 
-.ring {
-  flex: none;
+.statusIcon {
+  display: inline-grid;
+  align-self: start;
+  box-sizing: border-box;
   inline-size: 2rem;
   block-size: 2rem;
+  place-items: center;
+  border-radius: var(--borderRadius-full);
+  color: var(--fgColor-onEmphasis);
 }
 
-.arc {
-  fill: none;
-  stroke-width: 4;
+.statusSuccess {
+  background-color: var(--bgColor-success-emphasis);
 }
 
-.ringDanger {
-  stroke: var(--fgColor-danger);
+.statusDanger {
+  background-color: var(--bgColor-danger-emphasis);
 }
 
-.ringAttention {
-  stroke: var(--fgColor-attention);
+.statusPending {
+  border: var(--base-size-4) solid var(--fgColor-attention);
 }
 
-.ringMuted {
-  stroke: var(--fgColor-muted);
-}
-
-.ringSuccess {
-  stroke: var(--fgColor-success);
+.tileNeutral {
+  background-color: var(--bgColor-neutral-emphasis);
 }
 
 .summary {
   display: flex;
-  flex: 1;
   flex-direction: column;
   min-inline-size: 0;
+}
+
+.header {
+  display: grid;
+  grid-template-columns: 2rem minmax(0, 1fr) 1.25rem;
+  align-items: center;
+  gap: var(--base-size-8);
+  inline-size: 100%;
+  padding: var(--base-size-16);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--fgColor-default);
+  text-align: start;
+  cursor: pointer;
+}
+
+.header:hover {
+  background-color: var(--bgColor-muted);
+}
+
+.header:focus-visible {
+  outline: var(--borderWidth-thick) solid var(--focus-outlineColor);
+  outline-offset: calc(-1 * var(--borderWidth-thick));
+}
+
+.chevron {
+  align-self: start;
+  color: var(--fgColor-muted);
 }
 
 .heading {
@@ -49,25 +99,64 @@
 }
 
 .body {
-  padding-block: var(--base-size-12);
-  padding-inline: var(--base-size-16);
+  display: grid;
+  grid-template-rows: 0fr;
+  visibility: hidden;
+  transition:
+    grid-template-rows var(--motion-duration-short) var(--motion-easing-exit),
+    visibility 0s linear var(--motion-duration-short);
+}
+
+.body[data-expanded='true'] {
+  grid-template-rows: 1fr;
+  visibility: visible;
+  transition:
+    grid-template-rows var(--motion-duration-short) var(--motion-easing-enter),
+    visibility 0s linear 0s;
+}
+
+.bodyClip {
+  min-block-size: 0;
+  overflow: hidden;
+}
+
+.bodyContent {
+  padding-block: var(--base-size-8);
+  padding-inline: var(--base-size-24);
   border-block-start: var(--borderWidth-thin) solid var(--borderColor-default);
   background-color: var(--bgColor-inset);
 }
 
-.group + .group {
-  margin-block-start: var(--base-size-4);
+@media (prefers-reduced-motion: reduce) {
+  .body,
+  .body[data-expanded='true'] {
+    transition: none;
+  }
 }
 
-.group > button {
+.groupHeader {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--base-size-4);
+  min-block-size: var(--base-size-32);
+  /* Starts the text left of the rows' icons, so the rows read as nested under it. */
   margin-inline-start: calc(-1 * var(--base-size-8));
+  padding: 0;
+  border: 0;
+  border-radius: var(--borderRadius-small);
+  background: transparent;
   color: var(--fgColor-muted);
-  font-weight: var(--base-text-weight-semibold);
+  font: var(--text-body-shorthand-small);
+  font-weight: var(--base-text-weight-medium);
+  cursor: pointer;
 }
 
-/* Primer fills an invisible button while aria-expanded is true; GitHub's group toggles show the fill only on hover. */
-.group > button[aria-expanded='true']:not(:hover) {
-  background-color: transparent;
+.groupHeader:hover {
+  color: var(--fgColor-default);
+}
+
+.groupHeader:focus-visible {
+  outline: var(--borderWidth-thick) solid var(--focus-outlineColor);
 }
 
 .list {
