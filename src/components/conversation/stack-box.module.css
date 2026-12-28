@@ -112,6 +112,11 @@
   border-radius: var(--borderRadius-full);
 }
 
+/* Puts the clock button flush with the row's end, with half the row's gap before it. */
+.row > button {
+  margin-inline: calc(-1 * var(--base-size-8));
+}
+
 /* The status drops below the text when the pane is too narrow for both. */
 .content {
   display: flex;

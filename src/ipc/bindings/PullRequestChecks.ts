@@ -21,6 +21,11 @@ headRefOid: string,
  */
 mergeConflicts: boolean, 
 /**
+ * Whether auto-merge was turned on for this open pull request itself. In a stack, each entry
+ * says whether auto-merge covers it.
+ */
+autoMerge: boolean, 
+/**
  * The first 100 reported checks, then the required ones that have not reported.
  */
 checks: Array<Check>, 

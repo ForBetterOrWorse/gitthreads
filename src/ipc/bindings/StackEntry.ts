@@ -27,4 +27,8 @@ isCurrent: boolean,
  * Whether this open pull request is ready for review but can't merge, because one below it in
  * the stack is a draft. `false` doesn't mean that it can merge.
  */
-blockedByDraft: boolean, };
+blockedByDraft: boolean, 
+/**
+ * Whether auto-merge covers this open pull request, turned on for it or for one above it.
+ */
+autoMerge: boolean, };

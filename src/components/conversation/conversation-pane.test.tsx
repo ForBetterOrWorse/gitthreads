@@ -309,7 +309,7 @@ describe('ConversationPane', () => {
   });
 
   describe('when the checks answer says the conversation is out of date', () => {
-    const checks = (conversationOutdated: boolean): PullRequestChecks => ({ state: null, headRefOid: 'abc', mergeConflicts: false, checks: [], totalCount: 0, checksUrl: '', conversationOutdated, stack: null });
+    const checks = (conversationOutdated: boolean): PullRequestChecks => ({ state: null, headRefOid: 'abc', mergeConflicts: false, autoMerge: false, checks: [], totalCount: 0, checksUrl: '', conversationOutdated, stack: null });
 
     it('should fetch the conversation once more and keep the old one on screen until it arrives', async () => {
       const newer = deferred<Conversation>();
@@ -354,6 +354,7 @@ describe('ConversationPane', () => {
       state,
       headRefOid: 'abcdef0123456789abcdef0123456789abcdef01',
       mergeConflicts: false,
+      autoMerge: false,
       totalCount: 1,
       checksUrl: 'https://github.com/acme/frontend/pull/42/checks',
       conversationOutdated: false,
@@ -392,6 +393,7 @@ describe('ConversationPane', () => {
       state,
       headRefOid: HEAD_OID,
       mergeConflicts: false,
+      autoMerge: false,
       checks: [],
       totalCount: 0,
       checksUrl: 'https://github.com/acme/frontend/pull/42/checks',
@@ -1341,6 +1343,7 @@ describe('ConversationPane', () => {
       state: 'success',
       headRefOid: 'abcdef0123456789abcdef0123456789abcdef01',
       mergeConflicts: false,
+      autoMerge: false,
       totalCount: 1,
       checksUrl: 'https://github.com/acme/frontend/pull/42/checks',
       conversationOutdated: false,

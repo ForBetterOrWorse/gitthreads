@@ -44,8 +44,15 @@ struct RawChecksPullRequest {
     /// `None` when the base branch was deleted.
     #[serde(rename = "baseRef")]
     base_ref: Option<RawBaseRef>,
+    /// Set when auto-merge was turned on for this pull request itself.
+    #[serde(rename = "autoMergeRequest")]
+    auto_merge_request: Option<RawAutoMergeRequest>,
     stack: Option<RawStack>,
 }
+
+/// Only its presence matters.
+#[derive(Debug, Deserialize)]
+struct RawAutoMergeRequest {}
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -78,6 +85,8 @@ struct RawStackPullRequest {
     head_ref_name: String,
     status_check_rollup: Option<CheckStatusRollup>,
     base_ref: Option<RawBaseRef>,
+    /// Set when auto-merge was turned on for this pull request or for one above it.
+    auto_merge_request: Option<RawAutoMergeRequest>,
 }
 
 impl RawStack {
@@ -346,6 +355,7 @@ fn parse_stack_entry(
             .map(CheckStatusRollup::status),
         is_current: entry.number == current_number,
         blocked_by_draft: false,
+        auto_merge: state == SubjectState::Open && entry.auto_merge_request.is_some(),
     })
 }
 
@@ -391,6 +401,7 @@ fn parse(
 ) -> PullRequestChecks {
     // GitHub keeps computing mergeability after a pull request closes, but shows conflicts only while it is open.
     let merge_conflicts = pull_request.state == "OPEN" && pull_request.mergeable == "CONFLICTING";
+    let auto_merge = pull_request.state == "OPEN" && pull_request.auto_merge_request.is_some();
     let (state, contexts, reported) = match pull_request.status_check_rollup {
         Some(RawRollup { state, contexts }) => (
             Some(rollup_state(&state)),
@@ -429,6 +440,7 @@ fn parse(
         state,
         head_ref_oid: pull_request.head_ref_oid,
         merge_conflicts,
+        auto_merge,
         checks,
         total_count,
         checks_url,
@@ -880,6 +892,7 @@ mod tests {
             check_status: None,
             is_current: false,
             blocked_by_draft: false,
+            auto_merge: false,
         }
     }
 
@@ -954,6 +967,27 @@ mod tests {
             .collect();
 
         assert_eq!(blocked, [7, 4]);
+    }
+
+    #[test]
+    fn should_report_auto_merge_only_while_a_pull_request_is_open() {
+        let on = json!({"enabledAt": UPDATED_AT});
+        for (state, request, expected) in [
+            ("OPEN", &on, true),
+            ("OPEN", &Value::Null, false),
+            ("MERGED", &on, false),
+        ] {
+            let fields = json!({"state": state, "autoMergeRequest": request});
+            let mut data = with_stack(json!([stack_entry(1, 7, fields)]));
+            data["repository"]["pullRequest"]["state"] = json!(state);
+            data["repository"]["pullRequest"]["autoMergeRequest"] = request.clone();
+
+            let checks = parsed(&data);
+
+            assert_eq!(checks.auto_merge, expected, "{state} {request}");
+            let entry = &checks.stack.unwrap().entries[0];
+            assert_eq!(entry.auto_merge, expected, "stack: {state} {request}");
+        }
     }
 
     #[test]

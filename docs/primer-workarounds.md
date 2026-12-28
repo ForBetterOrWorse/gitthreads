@@ -52,6 +52,28 @@ Each entry has a kind:
 - **Recheck:** change `onKeyDownCapture` to `onKeyDown`, then run "should move past a menu button with the arrows, open it with Right, and leave with Tab" in `src/components/nav-strip/nav-strip.test.tsx`.
 - **If changed:** keep the handler, which moves focus in the toolbar, but use `onKeyDown` and drop `stopPropagation`.
 
+### `AnchoredOverlay` treats every popup as a menu or dialog
+
+- **Primer:** `AnchoredOverlay` traps focus in the popup, marks its button with `aria-haspopup="true"`, and opens on Up and Down.
+- **Without the workaround:** in a popup that holds only text, Tab lands on the trap's empty, unnamed `span`. A screen reader announces a menu that isn't there.
+- **Workaround:** `InfoPopupButton` in `src/components/info-popup-button.tsx` turns the trap and Primer's focus moves off through props, clears `aria-haspopup`, and replaces the button's key handler.
+- **Kind:** intentional design. Primer has no component for a toggletip, a button that shows a short text.
+- **Confirmed:** 38.49.0, 2026-12-29.
+- **Upstream:** not searched.
+- **Recheck:** look for a toggletip in Primer's components.
+- **If changed:** build `InfoPopupButton` from it.
+
+### A button's tooltip stays over the popup it opened
+
+- **Primer:** `IconButton` stops its tooltip from opening while its popup is open, but only with `aria-haspopup="true"`, and it never hides a tooltip that already shows.
+- **Without the workaround:** focus an info button with Tab and press Enter. The name tooltip covers part of the popup.
+- **Workaround:** `InfoPopupButton` wraps its `IconButton` in a `Tooltip` whose text is empty while the popup is open, and gives the button an `aria-label` for that time.
+- **Kind:** missing option.
+- **Confirmed:** 38.49.0, 2026-12-29, in Chromium and Playwright's WebKit.
+- **Upstream:** not searched.
+- **Recheck:** remove the `Tooltip`, give the `IconButton` its `aria-label` at all times, then open the popup with Tab and Enter in a browser. No test covers it.
+- **If fixed:** remove the `Tooltip` and the switch of `aria-label`.
+
 ### The menu anchor overrides `tabIndex`
 
 - **Primer:** `ActionMenu.Anchor` sets `tabIndex={0}` on its button, even when the button has its own value.

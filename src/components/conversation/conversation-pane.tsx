@@ -26,8 +26,8 @@ import { MergedPrompt } from './merged-prompt';
 import { NewUpdatesBanner } from './new-updates-banner';
 import { NothingOpen } from './nothing-open';
 import { PrChecks } from './pr-checks';
-import type { StackReport } from './pr-checks';
 import { StackBox, StackSection } from './stack-box';
+import type { StackReport } from './stack-box';
 import { useAttentionExpansion } from './use-attention-expansion';
 import { useConversation } from './use-conversation';
 import type { FetchError } from '../../hooks/use-github-fetch';
@@ -301,7 +301,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
             />
           )}
           {showsFinishedPrompt && <div className={conversation.state === 'merged' ? styles.mergedPrompt : styles.endBox}>{conversation.state === 'merged' ? <MergedPrompt footer={stackFooter} /> : <ClosedPrompt footer={stackFooter} />}</div>}
-          {shownStack !== null && !showsFinishedPrompt && <StackBox className={`${styles.endBox} ${styles.stackBox}`} stack={shownStack.stack} result={shownStack.result} />}
+          {shownStack !== null && !showsFinishedPrompt && <StackBox className={styles.endBox} stack={shownStack.stack} result={shownStack.result} />}
         </>
       );
   } else if (missing) {

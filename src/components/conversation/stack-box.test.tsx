@@ -1,4 +1,5 @@
 import { act, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { PullRequestChecks } from '../../ipc/bindings/PullRequestChecks';
 import type { PullRequestStack } from '../../ipc/bindings/PullRequestStack';
@@ -10,7 +11,7 @@ import { makeConversation, makeThread } from './conversation-fixtures';
 import { ConversationPane } from './conversation-pane';
 
 function entry(number: number, title: string, overrides: Partial<StackEntry> = {}): StackEntry {
-  return { number, title, url: `https://github.com/acme/frontend/pull/${number}`, headRefName: `branch-${number}`, state: 'open', isDraft: false, checkStatus: null, isCurrent: false, blockedByDraft: false, ...overrides };
+  return { number, title, url: `https://github.com/acme/frontend/pull/${number}`, headRefName: `branch-${number}`, state: 'open', isDraft: false, checkStatus: null, isCurrent: false, blockedByDraft: false, autoMerge: false, ...overrides };
 }
 
 const stack: PullRequestStack = {
@@ -24,6 +25,7 @@ const checks: PullRequestChecks = {
   state: 'success',
   headRefOid: 'abcdef0123456789abcdef0123456789abcdef01',
   mergeConflicts: false,
+  autoMerge: false,
   checks: [{ name: 'scan', workflowName: null, event: null, status: 'expected', conclusion: null, startedAt: null, completedAt: null, url: null, isRequired: true }],
   totalCount: 1,
   checksUrl: 'https://github.com/acme/frontend/pull/42/checks',
@@ -81,6 +83,27 @@ describe('StackBox', () => {
 
     expect(within(current).getByText('Blocked downstack')).toBeVisible();
     expect(within(screen.getByRole('region', { name: 'PR checks' })).getByText('A pull request below it in the stack is still a draft.')).toBeVisible();
+  });
+
+  it('should mark only the pull requests that auto-merge covers', async () => {
+    const autoMergeStack = { ...stack, entries: [entry(43, 'Top change'), entry(42, 'Middle change', { isCurrent: true, autoMerge: true }), entry(41, 'Bottom change', { autoMerge: true }), entry(40, 'Merged change', { state: 'merged' })] };
+    installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => makeConversation(), fetch_pr_checks: () => ({ ...checks, autoMerge: true, stack: autoMergeStack }) });
+    render(<ConversationPane />);
+
+    const rows = within(await stackBox()).getAllByRole('listitem');
+
+    expect(rows.filter((row) => within(row).queryByRole('button', { name: 'Auto-merge enabled' }) !== null)).toEqual([rows[1], rows[2]]);
+  });
+
+  it('should explain auto-merge from the clock of a pull request other than the current one', async () => {
+    const autoMergeStack = { ...stack, entries: [entry(43, 'Top change', { autoMerge: true }), entry(42, 'Middle change', { autoMerge: true }), entry(41, 'Current change', { isCurrent: true, autoMerge: true })] };
+    installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => makeConversation(), fetch_pr_checks: () => ({ ...checks, autoMerge: true, stack: autoMergeStack }) });
+    render(<ConversationPane />);
+    const [topRow] = within(await stackBox()).getAllByRole('listitem');
+
+    await userEvent.click(within(topRow).getByRole('button', { name: 'Auto-merge enabled' }));
+
+    expect(await screen.findByText('This pull request and 2 others in the stack will automatically merge when they all meet the merge requirements.')).toBeInTheDocument();
   });
 
   // `findByRole` fails when the stack shows twice.

@@ -2371,6 +2371,9 @@ pub struct PullRequestChecks {
     pub head_ref_oid: String,
     /// Whether GitHub reports that the pull request has merge conflicts.
     pub merge_conflicts: bool,
+    /// Whether auto-merge was turned on for this open pull request itself. In a stack, each entry
+    /// says whether auto-merge covers it.
+    pub auto_merge: bool,
     /// The first 100 reported checks, then the required ones that have not reported.
     pub checks: Vec<Check>,
     /// How many checks the pull request has, which exceeds `checks` past 100.
@@ -2423,6 +2426,8 @@ pub struct StackEntry {
     /// Whether this open pull request is ready for review but can't merge, because one below it in
     /// the stack is a draft. `false` doesn't mean that it can merge.
     pub blocked_by_draft: bool,
+    /// Whether auto-merge covers this open pull request, turned on for it or for one above it.
+    pub auto_merge: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, thiserror::Error, TS)]

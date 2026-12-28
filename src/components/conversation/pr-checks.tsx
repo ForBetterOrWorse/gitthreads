@@ -1,4 +1,4 @@
-import { AlertFillIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, DotFillIcon, GitMergeIcon, GitPullRequestDraftIcon, SkipIcon, StackRemoveIcon, StopIcon, XCircleFillIcon, XIcon } from '@primer/octicons-react';
+import { AlertFillIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, ClockIcon, DotFillIcon, GitMergeIcon, GitPullRequestDraftIcon, SkipIcon, StackRemoveIcon, StopIcon, XCircleFillIcon, XIcon } from '@primer/octicons-react';
 import type { Icon } from '@primer/octicons-react';
 import { Label, Stack, VisuallyHidden } from '@primer/react';
 import { SkeletonText } from '@primer/react/experimental';
@@ -6,7 +6,6 @@ import { useEffect, useId, useRef, useState } from 'react';
 import type { TransitionEvent } from 'react';
 import type { Check } from '../../ipc/bindings/Check';
 import type { PullRequestChecks } from '../../ipc/bindings/PullRequestChecks';
-import type { PullRequestStack } from '../../ipc/bindings/PullRequestStack';
 import { type FetchError, useGithubFetch } from '../../hooks/use-github-fetch';
 import { useRevisionWhileVisible } from '../../hooks/use-revision-while-visible';
 import { fetchPrChecks } from '../../ipc/commands';
@@ -23,6 +22,8 @@ import { categoryOf, checkLabel, countsLine, groupChecks, overallResult, resultT
 import type { CheckCategory, CheckGroup, OverallResult } from './pr-checks-groups';
 import styles from './pr-checks.module.css';
 import { revealInScrollParent } from './reveal-in-scroll-parent';
+import { StackSection } from './stack-box';
+import type { StackReport } from './stack-box';
 
 const APPEARANCE: Record<CheckCategory, { Icon: Icon; tone: Tone }> = {
   failing: { Icon: XCircleFillIcon, tone: 'danger' },
@@ -98,7 +99,7 @@ function CheckGroups({ groups }: { groups: CheckGroup[] }) {
   return groups.map(({ category, checks }) => <CollapsibleGroup key={category} checks={checks} />);
 }
 
-/** Something other than a check that keeps the pull request from merging. */
+/** Something other than a check that decides whether or when the pull request merges. */
 function MergeNotice({ icon: NoticeIcon, title, description }: { icon: Icon; title: string; description?: string }) {
   return (
     <Stack direction="horizontal" align={description === undefined ? 'center' : 'start'} gap="condensed" padding="normal" className={styles.notice}>
@@ -118,6 +119,7 @@ function isBlockedByDraft(checks: PullRequestChecks, isDraft: boolean): boolean 
   return !isDraft && checks.stack !== null && checks.stack.entries.some((entry) => entry.isCurrent && entry.blockedByDraft);
 }
 
+/** Everything that decides whether the pull request can merge, in one box: its checks, what blocks it, and its stack or, outside a stack, its auto-merge. A stack marks auto-merge on its own rows. */
 function ChecksBox({ checks, isDraft }: { checks: PullRequestChecks; isDraft: boolean }) {
   const [expanded, setExpanded] = useState(true);
   const bodyId = useId();
@@ -187,6 +189,12 @@ function ChecksBox({ checks, isDraft }: { checks: PullRequestChecks; isDraft: bo
         {checks.mergeConflicts && <MergeNotice icon={AlertFillIcon} title="This branch has conflicts that must be resolved" />}
         {isDraft && <MergeNotice icon={GitPullRequestDraftIcon} title="This pull request is still a work in progress" description="Draft pull requests can't be merged." />}
         {blockedByDraft && <MergeNotice icon={StackRemoveIcon} title="This pull request can't be merged yet" description="A pull request below it in the stack is still a draft." />}
+        {checks.stack !== null && (
+          <div className={styles.stack}>
+            <StackSection stack={checks.stack} result={hasChecks ? result : null} />
+          </div>
+        )}
+        {checks.stack === null && checks.autoMerge && <MergeNotice icon={ClockIcon} title="Auto-merge enabled" description="This pull request will automatically merge when it meets the merge requirements." />}
       </div>
     </div>
   );
@@ -197,9 +205,6 @@ const CHECKS_CHANGED_TEXT = 'PR checks changed since you last read';
 function isLaterThan(time: string | null, since: string): boolean {
   return time !== null && Date.parse(time) > Date.parse(since);
 }
-
-/** A pull request's stack, with the overall result of its own checks, or `null` when it has none. */
-export type StackReport = { stack: PullRequestStack; result: OverallResult | null };
 
 type PrChecksProps = {
   className?: string;
@@ -218,7 +223,7 @@ type PrChecksProps = {
   onPullRequestError: (error: FetchError | null) => void;
   /** Called with the head commit and its overall result once the checks answer, and with `null` when they fail. Must stay the same function while the thread is open. */
   onHeadCommit: (headCommit: HeadCommit | null) => void;
-  /** Called with the pull request's stack once the checks answer, and with `null` when they fail. Must stay the same function while the thread is open. */
+  /** Called with the stack of a merged or closed pull request, whose section isn't shown, once the checks answer, and with `null` when they fail. Must stay the same function while the thread is open. */
   onStack: (report: StackReport | null) => void;
   /** Called with the thread's id when the checks answer says that its conversation changed since it was fetched. It may come after another thread opened. */
   onConversationOutdated: (threadId: string) => void;
@@ -271,12 +276,12 @@ export function PrChecks({ className, shown, isDraft = false, threadId, updatedA
   const stack = answered?.stack ?? null;
   const result = answered === null || answered.checks.length === 0 ? null : overallResult(answered.state, answered.checks);
   useEffect(() => {
-    if (stack === null) {
+    if (stack === null || shown) {
       return;
     }
     onStack({ stack, result });
     return () => onStack(null);
-  }, [stack, result, onStack]);
+  }, [stack, result, shown, onStack]);
 
   const entry =
     sectionError === null ? null : describeGithubError(sectionError, { target: 'prChecks', itemType: 'PullRequest' }, { authMethod: null, contentShown: false, savedCopy: false, autoRetryAt, retriesUsedUp, canUseToken: false, statedAbove });
@@ -311,8 +316,8 @@ export function PrChecks({ className, shown, isDraft = false, threadId, updatedA
     }
   }
 
-  // A pull request that has no checks and no conflicts, is no draft, and isn't blocked by one, has nothing to show.
-  if (!shown || pullRequestError !== null || (entry === null && !loading && data !== null && data.checks.length === 0 && !data.mergeConflicts && !isDraft && !isBlockedByDraft(data, isDraft))) {
+  // An open pull request that has no checks, conflicts, stack, or auto-merge has nothing to show.
+  if (!shown || pullRequestError !== null || (entry === null && !loading && data !== null && data.checks.length === 0 && !data.mergeConflicts && !data.autoMerge && data.stack === null && !isDraft)) {
     return null;
   }
 

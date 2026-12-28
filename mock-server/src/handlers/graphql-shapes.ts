@@ -650,25 +650,34 @@ function baseRefShape(requiredChecks: readonly string[] = []) {
   return { refUpdateRule: null, rules: { nodes: required.length === 0 ? [] : [{ parameters: { requiredStatusChecks: required } }] } };
 }
 
+const autoMergeShape = (on: boolean | undefined) => (on === true ? { enabledAt: '2026-01-01T00:00:00Z' } : null);
+
 /** The pull request's stack, with its own entry read from its conversation, or `null` when it is in none. */
 function stackShape(pullRequest: MockPullRequestConversation) {
-  const { stack, number, title, state, isDraft, headRefName, requiredChecks } = pullRequest;
+  const { stack, number, title, state, isDraft, headRefName, requiredChecks, autoMerge } = pullRequest;
   if (!stack) {
     return null;
   }
-  const current: MockStackEntry = { number, title, state, isDraft, headRefName, checkState: pullRequest.checks?.state ?? null, requiredChecks };
-  const nodes = [...stack.below, current, ...stack.above].map(({ checkState, requiredChecks: required, ...entry }, index) => ({
+  const current: MockStackEntry = { number, title, state, isDraft, headRefName, checkState: pullRequest.checks?.state ?? null, requiredChecks, autoMerge };
+  const nodes = [...stack.below, current, ...stack.above].map(({ checkState, requiredChecks: required, autoMerge: covered, ...entry }, index) => ({
     position: index + 1,
-    pullRequest: { ...entry, statusCheckRollup: checkState === null ? null : { state: checkState }, baseRef: baseRefShape(required) },
+    pullRequest: { ...entry, autoMergeRequest: autoMergeShape(covered), statusCheckRollup: checkState === null ? null : { state: checkState }, baseRef: baseRefShape(required) },
   }));
   return { number: stack.number, baseRefName: stack.baseRefName, entries: { nodes } };
 }
 
-/** What `PullRequestChecks` reads from a pull request: its state, whether it conflicts, its head commit, the checks its base branch requires, its stack, and the status check rollup, which is `null` when the head commit has no checks. */
+/** What `PullRequestChecks` reads from a pull request: its state, whether it conflicts, its head commit, whether auto-merge is on, the checks its base branch requires, its stack, and the status check rollup, which is `null` when the head commit has no checks. */
 export function pullRequestChecksShape(pullRequest: MockPullRequestConversation) {
   const { checks } = pullRequest;
   const baseRef = baseRefShape(pullRequest.requiredChecks);
-  const mergeState = { state: pullRequest.state, mergeable: pullRequest.mergeConflicts === true ? 'CONFLICTING' : 'MERGEABLE', headRefOid: pullRequest.headRefOid, baseRef, stack: stackShape(pullRequest) };
+  const mergeState = {
+    state: pullRequest.state,
+    mergeable: pullRequest.mergeConflicts === true ? 'CONFLICTING' : 'MERGEABLE',
+    headRefOid: pullRequest.headRefOid,
+    autoMergeRequest: autoMergeShape(pullRequest.autoMerge),
+    baseRef,
+    stack: stackShape(pullRequest),
+  };
   if (!checks) {
     return { ...mergeState, statusCheckRollup: null };
   }

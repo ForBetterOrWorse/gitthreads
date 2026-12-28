@@ -1,5 +1,7 @@
+import { InfoIcon } from '@primer/octicons-react';
 import { SkeletonText } from '@primer/react/experimental';
 import { useEffect, useMemo, useRef } from 'react';
+import { InfoPopupButton } from '../info-popup-button';
 import { openItemsOnGithub } from '../conversation/open-on-github';
 import { useStartOfToday } from '../../hooks/use-start-of-today';
 import { ATTENTION_LABELS } from '../../inbox/build-nav-tree';
@@ -23,7 +25,6 @@ import { ThreadListToolbar } from './thread-list-toolbar';
 import { DeleteMergedBranchesButton } from './delete-merged-branches';
 import { deletableYourPrs, useDeleteMergedBranches } from './use-delete-merged-branches';
 import { EmptyList } from './empty-list';
-import { ListInfoButton } from './list-info-button';
 import { rowHeight } from './list-metrics';
 import { ThreadRow } from './thread-row';
 import { useAnnounceResults } from './use-announce-results';
@@ -276,8 +277,8 @@ export function ThreadList() {
         viewActions={
           <>
             <DeleteMergedBranchesButton action={mergedBranches} />
-            {inDone ? <ListInfoButton key="done" name={viewName(nav)} paragraphs={DONE_INFO} /> : null}
-            {inReminders ? <ListInfoButton key="reminders" name={viewName(nav)} paragraphs={REMINDERS_INFO} /> : null}
+            {inDone ? <InfoPopupButton key="done" icon={InfoIcon} label="About Done" paragraphs={DONE_INFO} /> : null}
+            {inReminders ? <InfoPopupButton key="reminders" icon={InfoIcon} label="About Reminders" paragraphs={REMINDERS_INFO} /> : null}
           </>
         }
         bulkActions={
