@@ -510,6 +510,24 @@ After an update, the empty conversation pane announces the new version and offer
 
 When a newer GitThreads saved the local data, the app opens on an out-of-date screen that offers the update directly (`docs/adr/2026-11-23-out-of-date-launch.md`).
 
+## Tips
+
+A tip teaches something the screen doesn't show, in space that is otherwise empty. A control can be in plain view and still need one: the clock icon shows that reminders exist, not when they help. There are two places:
+
+- **The empty conversation pane shows a daily tip,** from a fixed list. A tip is left out when it can't help this user, such as a shortcut while shortcuts are off, or Auto-done for a user who has a rule.
+- **A search of all repositories that finds nothing suggests the command palette,** because the palette finds the Done threads that list search leaves out. With shortcuts off nothing opens the palette, so there is no suggestion.
+
+Decisions:
+
+- **One new tip a day.** A desktop inbox stays open for days, so a new tip per launch could be too rare, and a new one each time the pane empties would draw the eye. The date picks the tip, so nothing is stored.
+- **Only the failed search picks a tip by situation.** It shows clearly what the user wants. Any other event would need guessing.
+- **One tip on screen at most.** The failed search's tip replaces the daily one, and so does the announcement of a new version.
+- **A tip offers and doesn't explain.** It names the key, the control, or the Settings page in a sentence or two. A feature that needs an explanation gets no tip, which is why bookmarks have none.
+- **No tip for a single action key,** such as `e` for Done. One alone would look arbitrary, and a tip for each would crowd out the rest. The tip for the Keyboard shortcuts dialog covers them all.
+- **About half the tips don't need shortcuts,** so a user who turns shortcuts off still gets a different tip each day.
+- **No tips in other empty lists or in GitHub news.** Several empty lists already offer a button, such as Clear filters, and a tip would compete with it.
+- **No setting turns tips off.** One quiet line a day in unused space doesn't need one.
+
 ## Data
 
 GitThreads keeps a thread for as long as GitHub lists it, Done or not. Once GitHub drops the thread, the app deletes it too, so the local data doesn't grow without end. GitHub keeps notifications for 3 months unless the user saves them there ([About notifications](https://docs.github.com/en/subscriptions-and-notifications/concepts/about-notifications), checked 2026-12-25). A bookmarked thread, or one with a reminder, is never deleted this way, because the bookmark or reminder is the user's own choice to keep it. It leaves Inbox and stays in Bookmarked or Reminders, and the app deletes it once it has neither. Done also deletes a thread's cached conversation, unless the thread is bookmarked or has a reminder.
