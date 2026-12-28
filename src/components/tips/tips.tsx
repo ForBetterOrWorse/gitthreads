@@ -20,11 +20,6 @@ type Tip = {
   content: ReactNode;
 };
 
-/** A key inside a tip's sentence. */
-export function TipKey({ keys }: { keys: string }) {
-  return <KeybindingHint keys={keys} format="full" size="small" />;
-}
-
 function SettingsLink({ section, children }: { section: SettingsSection; children: string }) {
   return (
     <Link underline as="button" type="button" onClick={() => useViewStore.getState().openSettings(section)}>
@@ -39,7 +34,7 @@ const DAILY_TIPS: readonly Tip[] = [
     appliesWhen: ({ shortcutsOn }) => shortcutsOn,
     content: (
       <>
-        You can press <TipKey keys="Mod+K" /> to open the command palette and search all your threads.
+        You can press <KeybindingHint keys="Mod+K" /> to open the command palette and search all your threads.
       </>
     ),
   },
@@ -49,7 +44,7 @@ const DAILY_TIPS: readonly Tip[] = [
     appliesWhen: ({ shortcutsOn, sidebarOpen }) => shortcutsOn && sidebarOpen,
     content: (
       <>
-        You can tuck the sidebar away with <TipKey keys="Mod+Shift+S" />.
+        You can tuck the sidebar away with <KeybindingHint keys="Mod+Shift+S" />.
       </>
     ),
   },
@@ -67,7 +62,7 @@ const DAILY_TIPS: readonly Tip[] = [
     appliesWhen: ({ shortcutsOn }) => shortcutsOn,
     content: (
       <>
-        You can press <TipKey keys="?" /> anytime to see all the keyboard shortcuts.
+        You can press <KeybindingHint keys="?" /> anytime to see all the keyboard shortcuts.
       </>
     ),
   },
@@ -75,7 +70,7 @@ const DAILY_TIPS: readonly Tip[] = [
     id: 'select-range',
     content: (
       <>
-        To select several threads in a row, check the first one, then hold <TipKey keys="Shift" /> and check the last one.
+        To select several threads in a row, check the first one, then hold <KeybindingHint keys="Shift" /> and check the last one.
       </>
     ),
   },
@@ -84,7 +79,7 @@ const DAILY_TIPS: readonly Tip[] = [
     appliesWhen: ({ shortcutsOn }) => shortcutsOn,
     content: (
       <>
-        <TipKey keys="Mod+1" />, <TipKey keys="Mod+2" />, and <TipKey keys="Mod+3" /> take you straight to each pane.
+        <KeybindingHint keys="Mod+1" />, <KeybindingHint keys="Mod+2" />, and <KeybindingHint keys="Mod+3" /> take you straight to each pane.
       </>
     ),
   },
@@ -102,7 +97,7 @@ const DAILY_TIPS: readonly Tip[] = [
     id: 'close-thread',
     content: (
       <>
-        When you&apos;re finished with a thread, <TipKey keys="Escape" /> closes it.
+        When you&apos;re finished with a thread, <KeybindingHint keys="Escape" /> closes it.
       </>
     ),
   },

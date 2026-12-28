@@ -1,7 +1,7 @@
+import { KeybindingHint } from '@primer/react/experimental';
 import { useLayoutEffect } from 'react';
 import { useTipsStore } from '../../store/tips-store';
 import { Tip } from './tip';
-import { TipKey } from './tips';
 
 /** For a search of every repository that finds nothing. List search leaves out most Done threads, and the command palette finds them. */
 export function SearchTip() {
@@ -14,7 +14,7 @@ export function SearchTip() {
 
   return (
     <Tip>
-      It might be a done thread. You can search those with <TipKey keys="Mod+K" />.
+      It might be a done thread. You can search those with <KeybindingHint keys="Mod+K" />.
     </Tip>
   );
 }
