@@ -96,7 +96,7 @@ function ChecksBox({ checks }: { checks: PullRequestChecks }) {
           <GitMergeIcon size={24} />
         </span>
       )}
-      <div ref={boxRef} className={styles.box}>
+      <div ref={boxRef} className={`${styles.box} ${hasChecks && checks.state === 'success' ? styles.boxSuccess : ''}`}>
         {hasChecks && (
           <>
             <button type="button" aria-label="PR checks details" aria-expanded={expanded} aria-controls={bodyId} onClick={() => setExpanded(!expanded)} className={styles.header}>

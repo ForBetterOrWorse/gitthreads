@@ -27,9 +27,14 @@
   background-color: var(--bgColor-default);
 }
 
+.boxSuccess {
+  border-color: var(--borderColor-success-emphasis);
+}
+
 .statusIcon {
   display: inline-grid;
   flex: none;
+  align-self: start;
   inline-size: 2rem;
   block-size: 2rem;
   place-items: center;
