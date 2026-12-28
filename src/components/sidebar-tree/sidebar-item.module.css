@@ -1,4 +1,0 @@
-/* Fills the icon's width and gap (24px), less Primer's 8px nesting indent, so a nested label starts where its parent's does. */
-.withoutIcon {
-  padding-inline-start: var(--base-size-16);
-}

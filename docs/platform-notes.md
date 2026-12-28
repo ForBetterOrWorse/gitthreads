@@ -25,6 +25,10 @@ The reminder dialog's custom date and time is a React Aria `DateField` (`src/com
 - **Order of the parts.** React Aria takes it from `navigator.language`. WebKit fills that from the user's preferred languages, not from the region or the date format setting (WebKit source, read 2026-12-26). So a user with US English and a day-first region sees the month first.
 - **Rule:** show the month as a name, so that order can't be misread.
 
+## Screen readers
+
+- **WebKit drops a tree that holds an unexpected element.** Between a `tree` and its rows, it accepts only the roles `group` and `presentation`, not `none`, although the two mean the same. Otherwise the tree loses its role and VoiceOver reads every row as a group (WebKit source, read 2026-12-28). `SidebarGroup` in `src/components/sidebar-tree/sidebar-group.tsx` follows this.
+
 ## Connection report
 
 The app reads `navigator.onLine` to choose the wording of an offline sync, never to decide what works (`docs/error-handling.md`, "Offline or out of reach"). The report has not been checked in the app's webview on macOS, Windows, or Linux. Where it is wrong, it is assumed to read online, whose wording is still true.

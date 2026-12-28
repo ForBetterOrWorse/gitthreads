@@ -1,0 +1,10 @@
+/* One icon and its gap per level, so a nested row's icon, or its label when it has none, starts under its parent's label. Primer indents by 8px. */
+.tree [role='treeitem'] > :global(.PRIVATE_TreeView-item-container) {
+  --spacer-width: calc((var(--level) - 1) * var(--base-size-24));
+}
+
+/* Primer draws a level's line at the end of its indent. Moved back so it still runs down from the middle of the parent's chevron. */
+.tree :global(.PRIVATE_TreeView-item-level-line) {
+  position: relative;
+  inset-inline-start: calc(-1 * var(--base-size-16));
+}

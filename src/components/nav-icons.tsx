@@ -25,7 +25,7 @@ export const PRIORITY_ICONS = {
   'your-issues': <IssueOpenedIcon />,
 } as const;
 
-/** The icons of the owner groups, for the collapsed sidebar and the settings pages. In the expanded sidebar, a group's row is a text heading. */
+/** The icons of the owner groups, for the sidebar in both forms and the settings pages. */
 export const OWNER_GROUP_ICONS: Record<OwnerGroupKey, ElementType> = {
   viewer: RepoIcon,
   organizations: OrganizationIcon,

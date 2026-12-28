@@ -51,7 +51,7 @@ Approval requests, Security alerts, and mentions on commits and releases come fr
 
 A list holds rows. A row is one notification thread, or a pull request's own thread together with its CI notifications (see "CI notifications"). This doc says thread where the difference doesn't matter.
 
-The sidebar is Inbox, Bookmarked, Reminders, and Done, then the Priority lists (Your PRs, Your issues, Need attention), then repositories grouped by owner into Your repositories, Organizations, and People. Bookmarked and Reminders sit beside Inbox, as Saved does on GitHub, because they are collections the user keeps, not work waiting on them. Reminders shows only while a thread has a reminder, and a user who has it open when the last one goes lands in Inbox. The sidebar is one tree, so it reads and moves like a desktop app's sidebar: the arrow keys move through every section, and Tab leaves it.
+The sidebar is Inbox, Bookmarked, Reminders, and Done, then the Priority lists (Your PRs, Your issues, Need attention), then, under Repositories, the owner groups Your repositories, Organizations, and People. Priority and Repositories are names, not rows. They don't fold, so the rows under them are the sidebar's top level and match the collapsed sidebar's icons one to one. Bookmarked and Reminders sit beside Inbox, as Saved does on GitHub, because they are collections the user keeps, not work waiting on them. Reminders shows only while a thread has a reminder, and a user who has it open when the last one goes lands in Inbox. The sidebar is one tree, so it reads and moves like a desktop app's sidebar: the arrow keys move through every section, and Tab leaves it.
 
 Each thread has one home list, so the user can tell where it went:
 

@@ -8,12 +8,10 @@ export type SidebarExpansion = Record<string, boolean>;
 
 const SECTION_PREFIX = 'section:';
 
-/** The tree item id of a top-level sidebar section: Priority or an owner group in the inbox, a source on the news screen. */
-export function sectionId(key: 'priority' | 'viewer' | 'organizations' | 'people' | Source): string {
+/** The tree item id of a top-level sidebar section: an owner group in the inbox, a source on the news screen. */
+export function sectionId(key: 'viewer' | 'organizations' | 'people' | Source): string {
   return `${SECTION_PREFIX}${key}`;
 }
-
-export const PRIORITY_SECTION_ID = sectionId('priority');
 
 /** Sections start expanded so a new user sees every list. Owners and Need attention start collapsed to keep a long sidebar short. */
 function expandedByDefault(id: string): boolean {

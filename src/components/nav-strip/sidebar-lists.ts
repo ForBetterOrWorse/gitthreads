@@ -8,6 +8,12 @@ import type { NavKey } from '../../store/view-store';
 
 // What the expanded sidebar and the collapsed strip both show, so the two never disagree.
 
+/** The name over Your PRs, Your issues, and Need attention. */
+export const PRIORITY_TITLE = 'Priority';
+
+/** The name over the owner groups. */
+export const REPOSITORIES_TITLE = 'Repositories';
+
 export const OWNER_GROUPS: readonly { key: OwnerGroupKey; title: string; square: boolean }[] = [
   { key: 'viewer', title: 'Your repositories', square: false },
   { key: 'organizations', title: 'Organizations', square: true },

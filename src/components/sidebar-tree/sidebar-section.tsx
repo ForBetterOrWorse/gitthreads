@@ -1,16 +1,15 @@
 import { TreeView } from '@primer/react';
 import type { ReactNode } from 'react';
-import { isNavParentExpanded, useSidebarExpansionStore } from '../../store/sidebar-expansion-store';
-import dividerStyles from './row-divider.module.css';
-import styles from './sidebar-section.module.css';
+import { useSidebarExpansionStore } from '../../store/sidebar-expansion-store';
+import { expansionOf } from './expansion';
+import { SidebarItem } from './sidebar-item';
 
-/** A top-level row that names a part of the sidebar and folds it, like a section of a desktop app's sidebar. */
-export function SidebarSection({ id, title, children }: { id: string; title: string; children: ReactNode }) {
-  const expanded = useSidebarExpansionStore((state) => isNavParentExpanded(state.expansion, id));
+/** A top-level row that only folds and unfolds the rows under it. */
+export function SidebarSection({ id, title, icon, children }: { id: string; title: string; icon: ReactNode; children: ReactNode }) {
+  const expansion = useSidebarExpansionStore((state) => state.expansion);
   return (
-    <TreeView.Item id={id} className={dividerStyles.divided} expanded={expanded} onExpandedChange={(next) => useSidebarExpansionStore.getState().setNavParentExpanded(id, next)}>
-      <span className={styles.title}>{title}</span>
+    <SidebarItem id={id} label={title} icon={icon} expansion={expansionOf(expansion, id)}>
       <TreeView.SubTree>{children}</TreeView.SubTree>
-    </TreeView.Item>
+    </SidebarItem>
   );
 }

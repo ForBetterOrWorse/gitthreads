@@ -132,10 +132,30 @@ describe('NavTree', () => {
       expect(screen.getByRole('treeitem', { name: /^Bookmarked/ })).toHaveFocus();
 
       await user.keyboard('{ArrowDown}');
-      expect(screen.getByRole('treeitem', { name: 'Priority' })).toHaveFocus();
+      expect(screen.getByRole('treeitem', { name: 'Your PRs' })).toHaveFocus();
 
       await user.keyboard('{End}');
       expect(screen.getByRole('treeitem', { name: 'friend, 1 unread' })).toHaveFocus();
+    });
+
+    it('should name the groups of top-level rows for assistive technology', () => {
+      render(<NavTree />);
+
+      const priority = within(screen.getByRole('group', { name: 'Priority' }));
+      expect(priority.getByRole('treeitem', { name: 'Need attention' })).toHaveAttribute('aria-level', '1');
+      const repositories = within(screen.getByRole('group', { name: 'Repositories' }));
+      expect(repositories.getByRole('treeitem', { name: 'Organizations' })).toHaveAttribute('aria-level', '1');
+    });
+
+    it('should put only roles WebKit accepts between the tree and its rows, or VoiceOver reads every row as a group', () => {
+      render(<NavTree />);
+
+      // eslint-disable-next-line testing-library/no-node-access -- elements that carry no meaning are what's checked.
+      const nonRows = [...screen.getByRole('tree').querySelectorAll('*')].filter((element) => element.closest('[role="treeitem"]') === null);
+      expect(nonRows.length).toBeGreaterThan(0);
+      for (const element of nonRows) {
+        expect(['group', 'presentation']).toContain(element.getAttribute('role'));
+      }
     });
 
     it('should list the owners of each section A to Z', () => {

@@ -7,6 +7,7 @@ import { useSessionStore } from '../../store/session-store';
 import { useViewStore, type AlertPage, type SettingsSection, type SidebarPage } from '../../store/view-store';
 import { FadePanel, FadeStack } from '../fade-panel/fade-panel';
 import { SidebarItem } from '../sidebar-tree/sidebar-item';
+import { SidebarTree } from '../sidebar-tree/sidebar-tree';
 import { Title } from '../title';
 import { AboutHeading, AboutSettings } from './about-settings';
 import { AlertIntro, AlertSettings } from './alert-settings';
@@ -55,8 +56,8 @@ function settingsItemId(id: SettingsSection | 'sidebar' | 'alerts'): string {
   return `settings:${id}`;
 }
 
-function SectionItem({ section: { id, label, icon }, current, divided }: { section: Section; current: SettingsSection; divided?: boolean }) {
-  return <SidebarItem id={settingsItemId(id)} label={label} icon={icon} current={current === id} divided={divided} onSelect={() => useViewStore.getState().openSettings(id)} />;
+function SectionItem({ section: { id, label, icon }, current }: { section: Section; current: SettingsSection }) {
+  return <SidebarItem id={settingsItemId(id)} label={label} icon={icon} current={current === id} onSelect={() => useViewStore.getState().openSettings(id)} />;
 }
 
 /**
@@ -119,7 +120,7 @@ export function SettingsPage({ showTokenForOAuth = false, onBack }: SettingsPage
             </Title>
           </Stack>
           <nav ref={navRef} aria-label="Settings sections" className={styles.nav}>
-            <TreeView aria-label="Settings sections">
+            <SidebarTree label="Settings sections">
               <SectionItem section={GENERAL} current={section} />
               <SectionGroup id="sidebar" label="Sidebar" icon={<SidebarExpandIcon />} sections={SIDEBAR_SECTIONS} current={section} />
               <SectionGroup id="alerts" label="Desktop alerts" icon={<BellIcon />} sections={ALERT_SECTIONS} current={section} />
@@ -127,8 +128,8 @@ export function SettingsPage({ showTokenForOAuth = false, onBack }: SettingsPage
               <SectionItem section={PERMISSIONS} current={section} />
               <SectionItem section={DATA} current={section} />
               {showToken ? <SectionItem section={REPLACE_TOKEN} current={section} /> : null}
-              <SectionItem section={ABOUT} current={section} divided />
-            </TreeView>
+              <SectionItem section={ABOUT} current={section} />
+            </SidebarTree>
           </nav>
         </div>
         <main ref={contentRef} className={styles.content}>
