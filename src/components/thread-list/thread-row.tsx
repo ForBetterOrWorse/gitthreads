@@ -1,11 +1,10 @@
-import { CheckIcon, ClockIcon, DotFillIcon, HistoryIcon, XIcon, type Icon } from '@primer/octicons-react';
+import { ClockIcon, HistoryIcon } from '@primer/octicons-react';
 import { Avatar, Label } from '@primer/react';
 import { memo, type KeyboardEvent } from 'react';
 import { ATTENTION_LABELS, ATTENTION_ORDER } from '../../inbox/build-nav-tree';
 import { shownCheckStatus } from '../../inbox/check-status';
 import { reminderState } from '../../inbox/reminder-state';
 import { isItemUnread, type ListItem } from '../../inbox/select-items';
-import type { ThreadCheckStatus } from '../../ipc/bindings/ThreadCheckStatus';
 import type { TriageKind } from '../../store/inbox-store';
 import { AUTHOR_TAG_LABELS, AuthorTag } from '../author-tag';
 import { sizedAvatarUrl } from '../sized-avatar-url';
@@ -13,15 +12,9 @@ import { ListRow, type RowLayout } from './list-row';
 import { formatRelative, ROW_HEIGHT, rowHeight } from './list-metrics';
 import { reminderText } from './reminder-text';
 import { RowActions } from './row-actions';
-import { subjectVisual } from './subject-icon';
+import { CHECK_VISUALS, subjectVisual } from './subject-icon';
 import { UPDATE_LABELS, updateSummary } from './update-labels';
 import styles from './list-row.module.css';
-
-const CHECK_VISUALS: Record<ThreadCheckStatus, { icon: Icon; tone: 'success' | 'danger' | 'attention'; label: string }> = {
-  passing: { icon: CheckIcon, tone: 'success', label: 'Checks passing' },
-  failing: { icon: XIcon, tone: 'danger', label: 'Checks failing' },
-  running: { icon: DotFillIcon, tone: 'attention', label: 'Checks running' },
-};
 
 /** A team of the repository's own org shows by its slug, since the repository name beside it gives the org. Past the first team, the label counts the rest. */
 export function teamLabel(teams: readonly string[], orgLogin: string): string | null {

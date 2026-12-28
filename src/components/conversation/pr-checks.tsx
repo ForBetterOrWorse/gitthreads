@@ -6,6 +6,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import type { TransitionEvent } from 'react';
 import type { Check } from '../../ipc/bindings/Check';
 import type { PullRequestChecks } from '../../ipc/bindings/PullRequestChecks';
+import type { PullRequestStack } from '../../ipc/bindings/PullRequestStack';
 import { type FetchError, useGithubFetch } from '../../hooks/use-github-fetch';
 import { useRevisionWhileVisible } from '../../hooks/use-revision-while-visible';
 import { fetchPrChecks } from '../../ipc/commands';
@@ -181,6 +182,9 @@ function isLaterThan(time: string | null, since: string): boolean {
   return time !== null && Date.parse(time) > Date.parse(since);
 }
 
+/** A pull request's stack, with the overall result of its own checks, or `null` when it has none. */
+export type StackReport = { stack: PullRequestStack; result: OverallResult | null };
+
 type PrChecksProps = {
   className?: string;
   /** `false` on a merged or closed pull request, whose checks can no longer block anything. They still load, because the answer also reports the head commit's result, an outdated conversation, and lost access. */
@@ -196,6 +200,8 @@ type PrChecksProps = {
   onPullRequestError: (error: FetchError | null) => void;
   /** Called with the head commit and its overall result once the checks answer, and with `null` when they fail. Must stay the same function while the thread is open. */
   onHeadCommit: (headCommit: HeadCommit | null) => void;
+  /** Called with the pull request's stack once the checks answer, and with `null` when they fail. Must stay the same function while the thread is open. */
+  onStack: (report: StackReport | null) => void;
   /** Called with the thread's id when the checks answer says that its conversation changed since it was fetched. It may come after another thread opened. */
   onConversationOutdated: (threadId: string) => void;
   /** Errors that the app and pane banners above already state, so the section doesn't say the same reason again. */
@@ -208,7 +214,7 @@ function describesPullRequest(error: FetchError): boolean {
 }
 
 /** Fetches the pull request's current checks when it mounts and again when the thread updates, held while the window is hidden. It stores none of them. */
-export function PrChecks({ className, shown, threadId, updatedAt, checksUrl, changedSince = null, onPullRequestError, onHeadCommit, onConversationOutdated, statedAbove }: PrChecksProps) {
+export function PrChecks({ className, shown, threadId, updatedAt, checksUrl, changedSince = null, onPullRequestError, onHeadCommit, onStack, onConversationOutdated, statedAbove }: PrChecksProps) {
   async function fetchChecks(id: string): Promise<PullRequestChecks> {
     const answer = await fetchPrChecks(id);
     // Rust reports a change once, because it drops the saved copy then. So the pane is told here, even when the answer comes too late to show.
@@ -243,6 +249,16 @@ export function PrChecks({ className, shown, threadId, updatedAt, checksUrl, cha
     onHeadCommit({ oid: headOid, state: headState });
     return () => onHeadCommit(null);
   }, [headOid, headState, onHeadCommit]);
+
+  const stack = answered?.stack ?? null;
+  const result = answered === null || answered.checks.length === 0 ? null : overallResult(answered.state, answered.checks);
+  useEffect(() => {
+    if (stack === null) {
+      return;
+    }
+    onStack({ stack, result });
+    return () => onStack(null);
+  }, [stack, result, onStack]);
 
   const entry =
     sectionError === null ? null : describeGithubError(sectionError, { target: 'prChecks', itemType: 'PullRequest' }, { authMethod: null, contentShown: false, savedCopy: false, autoRetryAt, retriesUsedUp, canUseToken: false, statedAbove });

@@ -1,0 +1,152 @@
+.box {
+  padding-block: var(--base-size-8);
+  border: var(--borderWidth-thin) solid var(--borderColor-default);
+  border-radius: var(--borderRadius-medium);
+  background-color: var(--bgColor-inset);
+}
+
+.boxDone {
+  border-color: var(--borderColor-done-emphasis);
+}
+
+.box .heading {
+  padding-block: var(--base-size-4);
+  padding-inline: var(--base-size-16);
+  font-size: var(--text-body-size-small);
+}
+
+.heading a {
+  color: var(--fgColor-muted);
+  text-decoration: underline;
+}
+
+.list {
+  margin: 0;
+  padding: 0;
+  padding-inline: var(--base-size-8);
+  list-style: none;
+}
+
+.row {
+  position: relative;
+  display: flex;
+  gap: var(--base-size-16);
+  min-block-size: 3.25rem;
+  padding-inline: var(--base-size-8);
+  border-radius: var(--borderRadius-medium);
+}
+
+/* The accent layer keeps the row visible in the light theme, where the muted background matches the box. */
+.row[aria-current='true'] {
+  background-color: var(--bgColor-muted);
+  background-image: linear-gradient(var(--bgColor-accent-muted), var(--bgColor-accent-muted));
+}
+
+/* The accent bar sits at the box's edge, outside the row. */
+.row[aria-current='true']::before {
+  content: '';
+  position: absolute;
+  inset-block-start: calc(50% - 1.375rem);
+  inset-inline-start: calc(-1 * var(--base-size-8));
+  inline-size: var(--base-size-4);
+  block-size: 2.75rem;
+  background-color: var(--bgColor-accent-emphasis);
+}
+
+.rail {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  inline-size: var(--base-size-16);
+}
+
+/* Each row draws its half of the line above and below its icon, so the line stretches with a wrapped row. */
+.rail::before,
+.rail::after {
+  content: '';
+  position: absolute;
+  inset-inline-start: calc(50% - var(--borderWidth-thick) / 2);
+  inline-size: var(--borderWidth-thick);
+  block-size: calc(50% - var(--base-size-16));
+  background-color: var(--borderColor-default);
+}
+
+.rail::before {
+  inset-block-start: 0;
+}
+
+.rail::after {
+  inset-block-end: 0;
+}
+
+.row:first-child .rail::before,
+.row:last-child .rail::after {
+  content: none;
+}
+
+/* A line takes the color of the pull request above it. */
+.row[data-state='merged'] .rail::after,
+.row[data-state='merged'] + .row .rail::before {
+  background-color: var(--borderColor-done-muted);
+}
+
+.ring {
+  box-sizing: border-box;
+  inline-size: var(--base-size-8);
+  block-size: var(--base-size-8);
+  border: var(--borderWidth-thick) solid var(--fgColor-muted);
+  border-radius: var(--borderRadius-full);
+}
+
+/* The status drops below the text when the pane is too narrow for both. */
+.content {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  align-content: center;
+  column-gap: var(--base-size-16);
+  row-gap: var(--base-size-4);
+  min-inline-size: 0;
+  padding-block: var(--base-size-6);
+}
+
+.text {
+  flex: 1 1 12rem;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.title {
+  font-weight: var(--base-text-weight-semibold);
+}
+
+.title a {
+  color: var(--fgColor-default);
+}
+
+.meta {
+  color: var(--fgColor-muted);
+  font-size: var(--text-body-size-small);
+}
+
+.status,
+.check {
+  display: flex;
+  align-items: center;
+}
+
+.status {
+  gap: var(--base-size-8);
+  color: var(--fgColor-muted);
+  font-size: var(--text-body-size-small);
+}
+
+.check {
+  gap: var(--base-size-4);
+}
+
+.base {
+  overflow-wrap: anywhere;
+}

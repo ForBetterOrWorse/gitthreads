@@ -14,6 +14,12 @@
   padding: var(--base-size-16);
 }
 
+/* Space between the stack box and a box above it. A finished pull request's box has its own margin, which collapses with this one. */
+.endBox + .stackBox,
+.mergedPrompt + .stackBox {
+  margin-block-start: var(--stack-gap-normal);
+}
+
 /* From this width the timeline puts avatars outside the comment boxes. The box that ends a pull request starts where those boxes do. */
 @container (min-width: 768px) {
   .endBox {

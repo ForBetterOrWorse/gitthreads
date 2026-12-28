@@ -60,7 +60,12 @@
     ...extra,
   });
   const issue = { subjectType: 'Issue', repoFullName: 'acme/api', repoName: 'api' };
+  const recent = (minutes, extra) => ({ activityAt: at(-minutes * 60_000), ...extra });
   const threads = [
+    thread('stack-open', 'Add the export endpoint', 123, recent(1)),
+    thread('stack-quiet', 'Add the export settings page', 141, recent(2)),
+    thread('stack-merged', 'Read the invoice totals from the new table', 132, recent(3, { subjectState: 'merged' })),
+    thread('stack-branch', 'Create the invoice totals table', 131, recent(4, { subjectState: 'merged', branchDeletable: true })),
     thread('plain', 'Add keyboard support to the date picker', 101, { checkStatus: 'passing' }),
     thread('unread', 'Speed up the build cache', 102, { unread: true, activityAt: at(-HOUR), updates: ['commented'] }),
     thread('due', 'Fix the flaky sign-in test', 103, { reminder: { dueAt: at(-HOUR), isDue: true, leavesAt: null } }),
@@ -159,6 +164,75 @@
     ],
     'long-name': [bug, regression, area('search'), area('dashboard')],
   };
+  const entry = (number, title, headRefName, extra = {}) => ({
+    number,
+    title,
+    url: `https://github.com/acme/frontend/pull/${number}`,
+    headRefName,
+    state: 'open',
+    isDraft: false,
+    checkStatus: null,
+    isCurrent: false,
+    ...extra,
+  });
+  const stack = (number, currentNumber, entries) => ({
+    number,
+    url: `https://github.com/acme/frontend/stack/${number}`,
+    baseRefName: 'main',
+    entries: entries.map((item) => ({ ...item, isCurrent: item.number === currentNumber })),
+  });
+  const exportStack = [
+    entry(125, 'Show the export progress', 'export/progress', { isDraft: true, checkStatus: 'running' }),
+    entry(124, 'Add the export button to every report, the dashboard, and the saved searches, and keep the chosen format', 'export/button-on-every-report-dashboard-and-saved-search', { checkStatus: 'failing' }),
+    entry(123, 'Add the export endpoint', 'export/endpoint', { checkStatus: 'passing' }),
+    entry(122, 'Add the export table', 'export/table', { state: 'merged' }),
+  ];
+  const invoiceStack = [entry(132, 'Read the invoice totals from the new table', 'invoices/read-totals', { state: 'merged' }), entry(131, 'Create the invoice totals table', 'invoices/totals-table', { state: 'merged' })];
+  const settingsStack = [
+    entry(142, 'Export to a spreadsheet', 'export/spreadsheet', { state: 'closed' }),
+    entry(141, 'Add the export settings page', 'export/settings', { checkStatus: null }),
+    entry(140, 'Store the export format', 'export/format', { state: 'merged' }),
+  ];
+  const stacks = {
+    'stack-open': stack(7, 123, exportStack),
+    'stack-quiet': stack(9, 141, settingsStack),
+    'stack-merged': stack(8, 132, invoiceStack),
+    'stack-branch': stack(8, 131, invoiceStack),
+  };
+  const run = (name, status, conclusion, isRequired = false) => ({
+    name,
+    workflowName: status === 'expected' ? null : 'CI',
+    event: status === 'expected' ? null : 'pull_request',
+    status,
+    conclusion,
+    startedAt: null,
+    completedAt: null,
+    url: null,
+    isRequired,
+  });
+  const checkRuns = {
+    plain: [run('lint', 'completed', 'success')],
+    'stack-open': [run('lint', 'completed', 'success'), run('security scan', 'expected', null, true)],
+  };
+  const branches = {
+    seen: { name: 'release-notes', refId: 'ref-seen', repoNameWithOwner: 'acme/frontend' },
+    'stack-branch': { name: 'invoices/totals-table', refId: 'ref-stack', repoNameWithOwner: 'acme/frontend' },
+  };
+  const description = (id) => ({
+    type: 'comment',
+    id: `${id}-comment`,
+    author: null,
+    createdAt: at(-3 * HOUR),
+    bodyHtml: '<p>This is one step of a larger change.</p>',
+    reviewState: null,
+    onBehalfOf: [],
+    path: null,
+    diffHunk: null,
+    previousReviewState: null,
+    minimized: null,
+    truncated: false,
+    children: [],
+  });
   const conversation = (id) => {
     const row = [...state.threads, ...state.hidden].find((entry) => entry.id === id);
     const kind = row.subjectType === 'PullRequest' ? 'pullRequest' : row.subjectType === 'Issue' ? 'issue' : 'none';
@@ -171,8 +245,8 @@
       closeReason: null,
       htmlUrl: `https://github.com/${row.repoFullName}/pull/${row.number}`,
       labels: labels[id] ?? [],
-      items: [],
-      branch: id === 'seen' ? { name: 'release-notes', refId: 'ref-seen', repoNameWithOwner: 'acme/frontend' } : null,
+      items: id in stacks ? [description(id)] : [],
+      branch: branches[id] ?? null,
       ciRun: null,
       projectEvents: null,
       repliesMissing: false,
@@ -275,7 +349,19 @@
     get_alert_rules: () => structuredClone(state.alertRules),
     get_cached_conversation: () => null,
     fetch_conversation: ({ threadId }) => ({ kind: 'full', conversation: conversation(threadId) }),
-    fetch_pr_checks: () => ({ state: null, headRefOid: '0'.repeat(40), mergeConflicts: false, checks: [], totalCount: 0, checksUrl: '', conversationOutdated: false, stack: null }),
+    fetch_pr_checks: ({ threadId }) => {
+      const checks = checkRuns[threadId] ?? [];
+      return {
+        state: checks.length > 0 ? 'success' : null,
+        headRefOid: '0'.repeat(40),
+        mergeConflicts: false,
+        checks,
+        totalCount: checks.length,
+        checksUrl: '',
+        conversationOutdated: false,
+        stack: stacks[threadId] ?? null,
+      };
+    },
     get_read_project_changes: () => ({ enabled: false, turnedOffByApp: false, scopeStatus: 'missing' }),
     get_auto_done_rules: () => structuredClone(state.autoDoneRules),
     get_auto_done_choices: () => ({ labels: [], repositories: [], authors: [] }),
