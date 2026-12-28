@@ -2,7 +2,7 @@
 
 This doc covers which module owns what, how data flows between modules, the trust boundaries, and the rules that hold across files, with their reasons. It leaves out what a reader would see by opening the file: step-by-step logic, field lists, limits, and edge cases, which the code and its tests hold.
 
-`docs/behavior.md` describes what the app does in user terms, `docs/error-handling.md` who retries a failure and where it shows, `docs/fetch-strategy.md` when each request goes out, and `docs/platform-notes.md` the facts about webviews, operating systems, and Tauri that shape the code.
+`docs/behavior/` describes what the app does in user terms, `docs/error-handling.md` who retries a failure and where it shows, `docs/fetch-strategy.md` when each request goes out, and `docs/platform-notes.md` the facts about webviews, operating systems, and Tauri that shape the code.
 
 The Rust core owns everything that touches GitHub or the disk: the token, all HTTP, the SQLite database, background polling, classification, desktop alerts, and the dock badge. The React UI holds an inbox snapshot in Zustand stores, calls typed Tauri commands, and listens to events.
 
@@ -223,7 +223,7 @@ The activity check reads a pull request only when its thread's `updated_at` move
 
 ### Classification
 
-`classify/attention.rs` gives each event at most one category. The rules are in `docs/behavior.md`, "GitThreads and GitHub's inbox". Approval requests and security alerts have no readable events, so the app stores one event per notification, and the item is the whole thread.
+`classify/attention.rs` gives each event at most one category. The rules are in `docs/behavior/README.md`, "GitThreads and GitHub's inbox". Approval requests and security alerts have no readable events, so the app stores one event per notification, and the item is the whole thread.
 
 ## Actions
 
@@ -255,7 +255,7 @@ Mark as read, Mark as done, Unsubscribe, and Subscribe change GitHub, so they go
 
 ## Backup
 
-A backup is a JSON file of the signed-in account's user-owned data. It holds no credential, queue, conversation cache, or derived data (`docs/adr/2026-11-26-local-data-retention.md`). `docs/behavior.md`, "Data", says how conflicts resolve.
+A backup is a JSON file of the signed-in account's user-owned data. It holds no credential, queue, conversation cache, or derived data (`docs/adr/2026-11-26-local-data-retention.md`). `docs/behavior/README.md`, "Data", says how conflicts resolve.
 
 - **Rust owns the file.** The native dialog runs in Rust, and the webview never sees a path or the contents, so it gets no dialog permission.
 - **Trust boundary.** An imported file is untrusted. Validation parses it into typed structs and accepts only GitHub URLs, so a hand-edited file cannot make the app open another site. Thread ids and repository names become part of request paths, so it also refuses any that could point a request at another endpoint.
@@ -310,7 +310,7 @@ The webview's policy is `app.security.csp` in `src-tauri/tauri.conf.json`. It al
 
 ## Desktop alerts
 
-Rust sends every alert, so Rust owns the rules. What alerts is in `docs/behavior.md`, "Desktop alerts". Delivery and the badge on each system are in `docs/platform-notes.md`.
+Rust sends every alert, so Rust owns the rules. What alerts is in `docs/behavior/README.md`, "Desktop alerts". Delivery and the badge on each system are in `docs/platform-notes.md`.
 
 - **Baseline.** Before a tick's first write that can change an alert, the poller captures the state alerts compare against. After a good tick it compares before and after. A failed tick keeps the baseline for the next one, so its alerts are late, not lost. A good tick that leaves threads queued for their activity check or CI lookup also keeps one: it refreshes the rows and events, so nothing alerts twice, and holds the earlier success time, so what the remaining checks find still counts as new. A check status run takes no baseline, because a merge it reports is one no notification announced, and a failure it settles is read. During the first sync, a good tick always drops the baseline. A quiet tick with no baseline reads nothing.
 - **First sync.** It raises no alerts, and it ends after the first good tick that leaves no thread waiting for its first activity check and no CI notification waiting for its first lookup.
@@ -329,7 +329,7 @@ Zustand stores in `src/store/` hold the UI's state, and components read them thr
 
 ### Held changes
 
-The list must not move while the user reads it, so `inbox-store` keeps two snapshots: what the screen shows and the newest data. A held sync copies onto the shown snapshot only what brings nothing new to read, such as a check status, a reminder that came due, or a row that left the inbox (`takeSilentChanges`). Why the app holds changes, and what it blocks, is in `docs/behavior.md`, "New notifications and posts".
+The list must not move while the user reads it, so `inbox-store` keeps two snapshots: what the screen shows and the newest data. A held sync copies onto the shown snapshot only what brings nothing new to read, such as a check status, a reminder that came due, or a row that left the inbox (`takeSilentChanges`). Why the app holds changes, and what it blocks, is in `docs/behavior/README.md`, "New notifications and posts".
 
 ### Optimistic actions
 

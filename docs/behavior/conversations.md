@@ -1,0 +1,81 @@
+# Conversations and CI
+
+The conversation pane, pull request checks, and how workflow runs join a pull request. Rules that hold across features are in `docs/behavior/README.md`.
+
+## Conversations
+
+The conversation pane mirrors GitHub's timeline: comments, reviews and their diffs, commits, and the state and metadata events GitHub shows, worded and grouped as GitHub does (`docs/adr/2026-12-03-conversation-timeline-items.md`, `docs/adr/2026-12-03-every-timeline-type.md`). `docs/api-notes.md` lists the types the app leaves out. A long thread hides its middle behind Load more, as GitHub does, but nothing after the "New since you last read" divider hides. A commit counts as new when it was pushed after the user last read, even if it was made before, because GitHub gives only the time a commit was made. The app tells by the commit's place in the timeline, after the last one the user had seen. When a force push removed that one, only the commit times decide. What the user did is never new, so the divider goes above the first later item by someone else, and doesn't show when there is none. What already shows stays shown while the thread is open, so new activity never folds away something the reader is in the middle of reading.
+
+An uploaded video opens on GitHub in the browser, from a link. The address GitHub gives for it expires within minutes of the fetch, so a player in the app could stop working while the thread is open, and some recordings are in formats that don't play on every system. An uploaded image does show in the app. Its address expires the same way, so the app asks for a fresh one when the image fails, and shows a short message in its place if that doesn't help.
+
+Known gaps:
+
+- A security advisory shows its `GHSA-...` ID in the header but no other details, only a way to open its page on GitHub. The app finds the ID by title, because the notification doesn't name it. When no advisory the user can see has that title, or several do, no ID shows and Open on GitHub opens the repository's list of advisories (`docs/adr/2026-12-27-advisory-id-by-title.md`).
+- A deployment review request leads with its environment, as in "Deploy to production: octo-dev requested your review", because a narrow list cuts the end of a title and the environment decides how careful the user must be. The header also shows the workflow and run number, and Open on GitHub opens the run. GitHub's notification names none of these, so the app finds the run by who asked and when. When it isn't sure of one environment, the request keeps GitHub's title, because a wrong name could lead the user to approve the wrong deployment (`docs/adr/2026-12-28-deployment-by-time.md`).
+- A row the user's token cannot read, such as a cross-reference from a private repository, is hidden, as on GitHub. The saved conversation keeps it hidden until the thread next updates, even after the user gains access (`docs/adr/2026-12-07-hide-unreadable-rows.md`).
+- When the user loses access to an issue or discussion, its saved conversation shows no error until the thread updates, because opening a current copy sends no request. A pull request shows it on open, through its checks request.
+
+### Read project changes
+
+A conversation shows a thread's GitHub project events, such as being added to a project or moving to another status in it, only while the Read project changes switch in Settings, Permissions is On. It starts Off. GitHub needs the `read:project` scope for every field of these events, and that scope can read every project the user can see, private ones included. So the app asks for it only from a user who turns the switch On (`docs/adr/2026-12-19-optional-permissions.md`).
+
+- **Opt-in, not for everyone and not dropped silently.** Asking every user to sign in again for a feature most don't use costs more than it gives. Leaving the events out with no word would hide what is missing, so a conversation that has project events ends with a notice that links to the switch. GitHub gives the count of these events without the scope.
+- **Turning Off stops the requests, not the grant.** The scope stays on the user's grant or token until the user removes it on GitHub.
+- **A lost scope turns the switch Off, and the conversation still loads.** Settings says why until the user turns it On again.
+- **Agents see project events only while the switch is On,** because agent access reads the saved conversations.
+
+### Pull request checks
+
+A pull request conversation ends with the PR checks section: the current result of every check on the pull request's head commit, grouped the way GitHub's pull request page groups them. It answers "can this merge, and if not, what failed?" without leaving the app.
+
+The section shows current state, not history. The data comes from the pull request itself, not from CI notifications, and the app fetches it on open and again when the open pull request updates, and never stores it (`docs/adr/2026-12-05-pr-checks.md`). The overall result is GitHub's own rollup for the commit, not a count of the rows, because GitHub can weigh a check, such as a cancelled required one, differently.
+
+The checks request also says when the pull request last changed, so a saved conversation that is behind loads again. That catches a change no notification announces.
+
+- **It sits at the bottom of the conversation, after the timeline.** The "New since you last read" divider marks everything below it as new. With the section last, a divider at a new comment covers the section too, so one divider serves both. GitHub is testing a layout with checks at the top (observed 2026-12-05). If it ships to everyone, reconsider this placement and how the divider marks the section.
+- **A second divider marks checks that changed.** It shows above the section only when the pull request is unread, no timeline item is new, and a check started or finished after the anchor. The pane never shows two dividers, and a divider always means "everything below is new". The wording says "changed" and not "failed", because the checks may have passed since.
+- **The newest commit in the timeline shows the live overall result.** The saved conversation keeps each commit's result, but a finished check doesn't move the thread's update time, so the saved mark could say checks are still running while the section below says they passed. Until the checks request answers, or after it fails, the commit shows its saved mark.
+- **Lost access describes the pull request, not its checks.** When the checks request learns that the user lost access or the pull request is gone, the section disappears and the pane shows the error above the saved conversation.
+
+Known gaps:
+
+- The section needs a connection. Offline, a cached conversation shows without it.
+- The app reads only the first page of checks. A pull request with more shows a link to the rest on GitHub.
+- The section loads when the pull request opens and when its thread updates. A check that finishes while the pull request stays open does neither, so the row's icon can be newer than the section. Opening the pull request again refreshes it. Following the icon would cost a request for each change.
+- The check marks on older commits in the timeline come from the saved conversation and can be out of date. So can the newest one in a view that shows only an item's events, which has no PR checks section.
+
+## CI notifications
+
+A CI notification (GitHub's `CheckSuite` subject) reports one workflow run. When the run belongs to a pull request, the notification joins that pull request's row, because the user knows their pull requests, not their workflow names, and GitHub opens a new thread for every run.
+
+- **The row is the pull request.** Its title, author, and state come from the pull request's own notification while that is not Done, else from the newest CI notification. A failure shows as an update on the row. The conversation adds nothing about it, because PR checks already lists the failing checks.
+- **Loud and quiet runs.** A run that failed, or failed at startup, is loud. A run that succeeded, was cancelled, or was skipped is quiet: it adds no label, never makes anything unread, moves it, brings it back from Done, or alerts. This holds with or without a pull request, because only a failure asks for work.
+- **A settled failure counts as read.** A failure is settled when every check on the newest commit passes, or the pull request is merged or closed. Passing checks don't settle a run that failed at startup, because such a run adds no check to the commit. A settled failure loses its label, and the row keeps its place. A failure the user marked unread stays unread. A newer update of the same CI notification counts again, because GitHub doesn't document whether a re-run reuses its notification.
+- **A row's time is its newest real update,** from its own notification or a loud run. A later success therefore doesn't move it. A row of only quiet runs is read, and takes the time of its oldest run.
+- **Done, then a failure** brings the row back with the new failure only. The pull request's own notification stays Done. A quiet run doesn't bring such a row back.
+- **An action reaches what the row shows.** Opening, Mark as read, Mark as done, Bookmark, and a reminder cover every notification the row showed, never one the user hasn't seen. Mark as unread marks only the one with the newest real update, so old failures don't return. A Need attention item acts on the events of the pull request's own notification.
+- **Subscribe and Unsubscribe need the pull request's own notification.** A CI notification's subscription covers one run, so a row without its own notification offers neither, and a bulk action skips it.
+- **GitHub decides which runs notify.** Its "Only notify for failed workflows" setting already does that, so the app adds no switch of its own.
+
+The notification names no pull request, so the app asks GitHub which one the run's commit belongs to, and uses the answer only when exactly one fits (`docs/adr/2026-12-24-ci-pull-request-lookup.md`). It decides once for each update of the notification, so opening a pull request later doesn't bring another lookup. A new CI notification shows only after its first lookup, so it never appears as a run and then moves to a pull request.
+
+A CI notification with no single pull request, such as one for a release or scheduled run, keeps its own row and shows the workflow run it was about: the run's outcome, its jobs, and a way to open the run on GitHub. GitHub's notification carries no run id, so the app finds the run from the notification's title, the signed-in user, and a narrow time window. It shows a run only when exactly one fits. Otherwise the pane says the details aren't available and links to the branch's runs. The app never guesses, because a wrong run is worse than none (`docs/adr/2026-12-04-ci-run-matching.md`, `docs/adr/2026-12-04-ci-title-forms.md`, `docs/adr/2026-12-07-stored-ci-run-match.md`).
+
+A workflow run lives in Your PRs when it is part of a pull request the user is working on, because a failed run there is work left on that pull request. Every other one, such as a failed release or scheduled run, lives under its repository. None is in Need attention, which is for events where someone asks something of the user.
+
+- **The pull request's author decides.** When the app can't tell which pull request a run belongs to, it decides by commit: the notification counts as the user's when a run that fits it has the same commit as a run the user triggered through a pull request. This covers a workflow that starts on `push`, and a notification that several runs fit.
+
+Known gaps:
+
+- A run keeps its own row when more than one pull request fits it, when the runs that fit it are for different commits, when its lookup keeps failing, or when it failed before its pull request was opened, even after the pull request opens.
+- Quiet runs and settled failures stay unread on GitHub's website until the row is marked Done, or opened while unread.
+- A quiet run that arrives after Done stays hidden in the app.
+- "Workflow failed" clears by itself only while the window is visible, and only on pull requests the user opened or can write to. Until then the dock badge counts it.
+- A new CI notification can show late, when its lookup fails or the GraphQL allowance is nearly used up.
+- Done on github.com applies to one notification, so the row stays while others are in the inbox.
+- Done on a row with many runs reaches GitHub one notification at a time, so it takes a while.
+- A failure can miss its alert when the app quits between the sync that brings the run and the one that looks it up.
+- The collapsed Need attention view sends no checks request, so it can't tell that the saved conversation is behind.
+- CI notifications reach the app only when the user has "On GitHub" turned on for Actions in GitHub's notification settings.
+- Open on GitHub for a CI notification that shows a workflow run opens the repository's Actions page, not the matched run, because the link is built from the notification, which names no run. The button in the pane opens the run.
+- A re-run after the notification, a notification delivered late, a renamed workflow, a scheduled run triggered by someone else, or a title in an unknown form shows no details.

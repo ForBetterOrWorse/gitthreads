@@ -8,7 +8,7 @@ amended-by: [2026-12-25-auto-done-rule-format.md]
 
 ## Context
 
-Auto-done takes a closed or merged pull request or issue out of the inbox without the user acting on it (`docs/behavior.md`, "Auto-done"). The app has to change the thread on GitHub too, or the thread stays in GitHub's own inbox.
+Auto-done takes a closed or merged pull request or issue out of the inbox without the user acting on it (`docs/behavior/auto-done.md`). The app has to change the thread on GitHub too, or the thread stays in GitHub's own inbox.
 
 GitHub's API offers two calls that do this. Mark as done removes the thread from the inbox until new activity brings it back. Unsubscribe stops GitHub from notifying the user about the thread at all, so it would be a second call after Done.
 

@@ -8,7 +8,7 @@ amends: [2026-12-10-auto-done-by-redone.md, 2026-12-07-derived-column-migrations
 
 ## Context
 
-The user builds Auto-done rules from conditions on a thread's author, labels, repository, type, and status (`docs/behavior.md`, "Auto-done"). A rule is data only the user has. It lives in the user's database and in the backup files they keep, so a later change to its format needs a migration and a new backup version, and the app must read the old format from backups for good.
+The user builds Auto-done rules from conditions on a thread's author, labels, repository, type, and status (`docs/behavior/auto-done.md`). A rule is data only the user has. It lives in the user's database and in the backup files they keep, so a later change to its format needs a migration and a new backup version, and the app must read the old format from backups for good.
 
 The rules replace a fixed set of On/Off switches, some for groups of authors and some for a single bot. Released versions store those switches in the database and in backups.
 
