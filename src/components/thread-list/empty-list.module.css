@@ -13,3 +13,8 @@
 .action {
   margin-block-start: var(--base-size-16);
 }
+
+.tip {
+  margin-block-start: var(--base-size-16);
+  text-align: start;
+}

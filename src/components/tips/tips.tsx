@@ -22,7 +22,7 @@ type Tip = {
 };
 
 /** Cmd on macOS, Ctrl elsewhere. */
-function primaryKey(): string {
+export function primaryKey(): string {
   return platform() === 'macos' ? 'Cmd' : 'Ctrl';
 }
 

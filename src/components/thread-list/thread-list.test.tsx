@@ -10,6 +10,7 @@ import { installTauriMocks } from '../../test/tauri-mocks';
 import { setAnnouncer } from '../live-region/announce';
 import { ThreadList } from './thread-list';
 import { ConversationPane } from '../conversation/conversation-pane';
+import { DailyTip } from '../tips/daily-tip';
 import { useKeyboardShortcuts } from '../../hooks/use-keyboard-shortcuts';
 import { setReportedOnline } from '../../test/reported-connection';
 
@@ -445,6 +446,49 @@ describe('ThreadList', () => {
 
       expect(screen.getByRole('heading', { name: 'No threads match "zzz" in all repositories' })).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Search all repositories' })).not.toBeInTheDocument();
+    });
+
+    it('should show the command palette tip instead of the daily tip while a search of all repositories finds nothing', async () => {
+      const user = userEvent.setup();
+      usePreferencesStore.setState({ singleKeyShortcuts: true });
+      useInboxStore.setState({ threads: makeThreads(2) });
+      useViewStore.setState({ scope: 'all' });
+      installTauriMocks({});
+      render(
+        <>
+          <ThreadList />
+          <DailyTip />
+        </>
+      );
+      const [dailyTip] = await screen.findAllByText('Tip:');
+
+      await user.type(search(), 'zzz');
+      expect(screen.getByText(/It might be a done thread/)).toBeInTheDocument();
+      expect(screen.getAllByText('Tip:')).toHaveLength(1);
+      expect(dailyTip).not.toBeInTheDocument();
+
+      await user.clear(search());
+      expect(screen.queryByText(/It might be a done thread/)).not.toBeInTheDocument();
+      expect(screen.getAllByText('Tip:')).toHaveLength(1);
+    });
+
+    it('should keep the daily tip when a search of all repositories finds nothing and shortcuts are off', async () => {
+      const user = userEvent.setup();
+      useInboxStore.setState({ threads: makeThreads(2) });
+      useViewStore.setState({ scope: 'all' });
+      installTauriMocks({});
+      render(
+        <>
+          <ThreadList />
+          <DailyTip />
+        </>
+      );
+      const [dailyTip] = await screen.findAllByText('Tip:');
+
+      await user.type(search(), 'zzz');
+
+      expect(screen.queryByText(/It might be a done thread/)).not.toBeInTheDocument();
+      expect(dailyTip).toBeInTheDocument();
     });
 
     it('should scroll a scrolled list to the top when the search changes', () => {
