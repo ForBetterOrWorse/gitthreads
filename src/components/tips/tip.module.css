@@ -12,6 +12,5 @@
 
 .text {
   margin: 0;
-  max-inline-size: 20rem;
   text-wrap: pretty;
 }
