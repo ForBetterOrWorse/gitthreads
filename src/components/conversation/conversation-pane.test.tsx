@@ -309,7 +309,7 @@ describe('ConversationPane', () => {
   });
 
   describe('when the checks answer says the conversation is out of date', () => {
-    const checks = (conversationOutdated: boolean): PullRequestChecks => ({ state: null, headRefOid: 'abc', mergeConflicts: false, checks: [], totalCount: 0, checksUrl: '', conversationOutdated });
+    const checks = (conversationOutdated: boolean): PullRequestChecks => ({ state: null, headRefOid: 'abc', mergeConflicts: false, checks: [], totalCount: 0, checksUrl: '', conversationOutdated, stack: null });
 
     it('should fetch the conversation once more and keep the old one on screen until it arrives', async () => {
       const newer = deferred<Conversation>();
@@ -357,6 +357,7 @@ describe('ConversationPane', () => {
       totalCount: 1,
       checksUrl: 'https://github.com/acme/frontend/pull/42/checks',
       conversationOutdated: false,
+      stack: null,
       checks: [{ name: 'lint', workflowName: 'CI', event: 'pull_request', status, conclusion: status === 'completed' ? 'success' : null, startedAt: null, completedAt: null, url: null, isRequired: false }],
     });
     const fetchChecks = vi.fn<() => Promise<PullRequestChecks>>().mockResolvedValueOnce(result('success', 'completed')).mockResolvedValue(result('pending', 'inProgress'));
@@ -395,6 +396,7 @@ describe('ConversationPane', () => {
       totalCount: 0,
       checksUrl: 'https://github.com/acme/frontend/pull/42/checks',
       conversationOutdated: false,
+      stack: null,
     });
     // One name per commit that has a mark, in timeline order: the older commit, then the head commit.
     const marks = () => screen.queryAllByRole('img', { name: /checks/ }).map((mark) => mark.getAttribute('aria-label'));
@@ -1342,6 +1344,7 @@ describe('ConversationPane', () => {
       totalCount: 1,
       checksUrl: 'https://github.com/acme/frontend/pull/42/checks',
       conversationOutdated: false,
+      stack: null,
       checks: [{ name: 'lint', workflowName: 'CI', event: 'pull_request', status: 'completed', conclusion: 'success', startedAt, completedAt: null, url: null, isRequired: false }],
     });
 

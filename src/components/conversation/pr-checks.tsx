@@ -1,4 +1,4 @@
-import { AlertFillIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, DotFillIcon, GitMergeIcon, SkipIcon, StopIcon, XCircleFillIcon, XIcon } from '@primer/octicons-react';
+import { AlertFillIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, DotFillIcon, GitMergeIcon, GitPullRequestDraftIcon, SkipIcon, StackRemoveIcon, StopIcon, XCircleFillIcon, XIcon } from '@primer/octicons-react';
 import type { Icon } from '@primer/octicons-react';
 import { Label, Stack, VisuallyHidden } from '@primer/react';
 import { SkeletonText } from '@primer/react/experimental';
@@ -6,6 +6,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import type { TransitionEvent } from 'react';
 import type { Check } from '../../ipc/bindings/Check';
 import type { PullRequestChecks } from '../../ipc/bindings/PullRequestChecks';
+import type { PullRequestStack } from '../../ipc/bindings/PullRequestStack';
 import { type FetchError, useGithubFetch } from '../../hooks/use-github-fetch';
 import { useRevisionWhileVisible } from '../../hooks/use-revision-while-visible';
 import { fetchPrChecks } from '../../ipc/commands';
@@ -97,7 +98,27 @@ function CheckGroups({ groups }: { groups: CheckGroup[] }) {
   return groups.map(({ category, checks }) => <CollapsibleGroup key={category} checks={checks} />);
 }
 
-function ChecksBox({ checks }: { checks: PullRequestChecks }) {
+/** Something other than a check that keeps the pull request from merging. */
+function MergeNotice({ icon: NoticeIcon, title, description }: { icon: Icon; title: string; description?: string }) {
+  return (
+    <Stack direction="horizontal" align={description === undefined ? 'center' : 'start'} gap="condensed" padding="normal" className={styles.notice}>
+      <span className={styles.noticeIcon} aria-hidden="true">
+        <NoticeIcon size={16} />
+      </span>
+      <div className={styles.summary}>
+        <span className={styles.heading}>{title}</span>
+        {description !== undefined && <span className={styles.counts}>{description}</span>}
+      </div>
+    </Stack>
+  );
+}
+
+/** A draft gives its own reason, so it is never also blocked by another one. The inbox row's draft state can be older than the stack's. */
+function isBlockedByDraft(checks: PullRequestChecks, isDraft: boolean): boolean {
+  return !isDraft && checks.stack !== null && checks.stack.entries.some((entry) => entry.isCurrent && entry.blockedByDraft);
+}
+
+function ChecksBox({ checks, isDraft }: { checks: PullRequestChecks; isDraft: boolean }) {
   const [expanded, setExpanded] = useState(true);
   const bodyId = useId();
   const headingId = useId();
@@ -108,6 +129,7 @@ function ChecksBox({ checks }: { checks: PullRequestChecks }) {
   const hidden = checks.totalCount - checks.checks.length;
   const hasChecks = checks.checks.length > 0;
   const result = overallResult(checks.state, checks.checks);
+  const blockedByDraft = isBlockedByDraft(checks, isDraft);
   const { Icon: ResultIcon, className: resultClass } = RESULT_APPEARANCE[result];
 
   // With reduced motion the body opens at once and no transition ends, so this reveals it. Otherwise the body has no height yet, and handleTransitionEnd reveals it.
@@ -127,7 +149,7 @@ function ChecksBox({ checks }: { checks: PullRequestChecks }) {
   return (
     <div className={styles.boxWrapper}>
       {hasChecks && (
-        <span className={`${styles.tile} ${result === 'passed' ? styles.statusSuccess : styles.tileNeutral}`} aria-hidden="true">
+        <span className={`${styles.tile} ${result === 'passed' && !isDraft && !blockedByDraft ? styles.statusSuccess : styles.tileNeutral}`} aria-hidden="true">
           <GitMergeIcon size={24} />
         </span>
       )}
@@ -162,14 +184,9 @@ function ChecksBox({ checks }: { checks: PullRequestChecks }) {
             </div>
           </>
         )}
-        {checks.mergeConflicts && (
-          <Stack direction="horizontal" align="center" gap="normal" padding="normal" className={hasChecks ? styles.conflictSeparated : undefined}>
-            <span className={styles.conflictIcon} aria-hidden="true">
-              <AlertFillIcon size={16} />
-            </span>
-            <span className={styles.heading}>This branch has conflicts that must be resolved</span>
-          </Stack>
-        )}
+        {checks.mergeConflicts && <MergeNotice icon={AlertFillIcon} title="This branch has conflicts that must be resolved" />}
+        {isDraft && <MergeNotice icon={GitPullRequestDraftIcon} title="This pull request is still a work in progress" description="Draft pull requests can't be merged." />}
+        {blockedByDraft && <MergeNotice icon={StackRemoveIcon} title="This pull request can't be merged yet" description="A pull request below it in the stack is still a draft." />}
       </div>
     </div>
   );
@@ -181,10 +198,15 @@ function isLaterThan(time: string | null, since: string): boolean {
   return time !== null && Date.parse(time) > Date.parse(since);
 }
 
+/** A pull request's stack, with the overall result of its own checks, or `null` when it has none. */
+export type StackReport = { stack: PullRequestStack; result: OverallResult | null };
+
 type PrChecksProps = {
   className?: string;
   /** `false` on a merged or closed pull request, whose checks can no longer block anything. They still load, because the answer also reports the head commit's result, an outdated conversation, and lost access. */
   shown: boolean;
+  /** A draft can't merge, so the section says so even when the head commit has no checks. */
+  isDraft?: boolean;
   threadId: string;
   /** The thread's update time. When it moves, the checks are fetched again. */
   updatedAt: string;
@@ -196,6 +218,8 @@ type PrChecksProps = {
   onPullRequestError: (error: FetchError | null) => void;
   /** Called with the head commit and its overall result once the checks answer, and with `null` when they fail. Must stay the same function while the thread is open. */
   onHeadCommit: (headCommit: HeadCommit | null) => void;
+  /** Called with the pull request's stack once the checks answer, and with `null` when they fail. Must stay the same function while the thread is open. */
+  onStack: (report: StackReport | null) => void;
   /** Called with the thread's id when the checks answer says that its conversation changed since it was fetched. It may come after another thread opened. */
   onConversationOutdated: (threadId: string) => void;
   /** Errors that the app and pane banners above already state, so the section doesn't say the same reason again. */
@@ -208,7 +232,7 @@ function describesPullRequest(error: FetchError): boolean {
 }
 
 /** Fetches the pull request's current checks when it mounts and again when the thread updates, held while the window is hidden. It stores none of them. */
-export function PrChecks({ className, shown, threadId, updatedAt, checksUrl, changedSince = null, onPullRequestError, onHeadCommit, onConversationOutdated, statedAbove }: PrChecksProps) {
+export function PrChecks({ className, shown, isDraft = false, threadId, updatedAt, checksUrl, changedSince = null, onPullRequestError, onHeadCommit, onStack, onConversationOutdated, statedAbove }: PrChecksProps) {
   async function fetchChecks(id: string): Promise<PullRequestChecks> {
     const answer = await fetchPrChecks(id);
     // Rust reports a change once, because it drops the saved copy then. So the pane is told here, even when the answer comes too late to show.
@@ -244,6 +268,16 @@ export function PrChecks({ className, shown, threadId, updatedAt, checksUrl, cha
     return () => onHeadCommit(null);
   }, [headOid, headState, onHeadCommit]);
 
+  const stack = answered?.stack ?? null;
+  const result = answered === null || answered.checks.length === 0 ? null : overallResult(answered.state, answered.checks);
+  useEffect(() => {
+    if (stack === null) {
+      return;
+    }
+    onStack({ stack, result });
+    return () => onStack(null);
+  }, [stack, result, onStack]);
+
   const entry =
     sectionError === null ? null : describeGithubError(sectionError, { target: 'prChecks', itemType: 'PullRequest' }, { authMethod: null, contentShown: false, savedCopy: false, autoRetryAt, retriesUsedUp, canUseToken: false, statedAbove });
   if (sectionError !== null && entry === null) {
@@ -277,8 +311,8 @@ export function PrChecks({ className, shown, threadId, updatedAt, checksUrl, cha
     }
   }
 
-  // A pull request whose head commit has no checks and no conflicts has nothing to show.
-  if (!shown || pullRequestError !== null || (entry === null && !loading && data !== null && data.checks.length === 0 && !data.mergeConflicts)) {
+  // A pull request that has no checks and no conflicts, is no draft, and isn't blocked by one, has nothing to show.
+  if (!shown || pullRequestError !== null || (entry === null && !loading && data !== null && data.checks.length === 0 && !data.mergeConflicts && !isDraft && !isBlockedByDraft(data, isDraft))) {
     return null;
   }
 
@@ -293,7 +327,7 @@ export function PrChecks({ className, shown, threadId, updatedAt, checksUrl, cha
       </div>
     );
   } else {
-    content = <ChecksBox checks={data} />;
+    content = <ChecksBox checks={data} isDraft={isDraft} />;
   }
 
   // A failed refetch keeps the old data, which the divider must not describe.

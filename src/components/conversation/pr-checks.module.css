@@ -173,11 +173,11 @@
   font: var(--text-body-shorthand-small);
 }
 
-.conflictSeparated {
+.notice:not(:first-child) {
   border-block-start: var(--borderWidth-thin) solid var(--borderColor-default);
 }
 
-.conflictIcon {
+.noticeIcon {
   display: inline-grid;
   flex: none;
   inline-size: 2rem;

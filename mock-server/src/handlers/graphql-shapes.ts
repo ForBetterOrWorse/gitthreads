@@ -15,6 +15,7 @@ import {
   type MockReview,
   type MockReviewComment,
   type MockReviewRequest,
+  type MockStackEntry,
   type MockStateEvent,
   type MockTimelineItem,
 } from '../data/generate-inbox';
@@ -644,12 +645,30 @@ export function pullRequestHeadShape(pullRequest: MockPullRequestConversation) {
 /** The checks page size of the `PullRequestChecks` query. */
 const CHECKS_PAGE_SIZE = 100;
 
-/** What `PullRequestChecks` reads from a pull request: its state, whether it conflicts, its head commit, the checks its base branch requires, and the status check rollup, which is `null` when the head commit has no checks. */
+function baseRefShape(requiredChecks: readonly string[] = []) {
+  const required = requiredChecks.map((context) => ({ context }));
+  return { refUpdateRule: null, rules: { nodes: required.length === 0 ? [] : [{ parameters: { requiredStatusChecks: required } }] } };
+}
+
+/** The pull request's stack, with its own entry read from its conversation, or `null` when it is in none. */
+function stackShape(pullRequest: MockPullRequestConversation) {
+  const { stack, number, title, state, isDraft, headRefName, requiredChecks } = pullRequest;
+  if (!stack) {
+    return null;
+  }
+  const current: MockStackEntry = { number, title, state, isDraft, headRefName, checkState: pullRequest.checks?.state ?? null, requiredChecks };
+  const nodes = [...stack.below, current, ...stack.above].map(({ checkState, requiredChecks: required, ...entry }, index) => ({
+    position: index + 1,
+    pullRequest: { ...entry, statusCheckRollup: checkState === null ? null : { state: checkState }, baseRef: baseRefShape(required) },
+  }));
+  return { number: stack.number, baseRefName: stack.baseRefName, entries: { nodes } };
+}
+
+/** What `PullRequestChecks` reads from a pull request: its state, whether it conflicts, its head commit, the checks its base branch requires, its stack, and the status check rollup, which is `null` when the head commit has no checks. */
 export function pullRequestChecksShape(pullRequest: MockPullRequestConversation) {
   const { checks } = pullRequest;
-  const required = (pullRequest.requiredChecks ?? []).map((context) => ({ context }));
-  const baseRef = { refUpdateRule: null, rules: { nodes: required.length === 0 ? [] : [{ parameters: { requiredStatusChecks: required } }] } };
-  const mergeState = { state: pullRequest.state, mergeable: pullRequest.mergeConflicts === true ? 'CONFLICTING' : 'MERGEABLE', headRefOid: pullRequest.headRefOid, baseRef };
+  const baseRef = baseRefShape(pullRequest.requiredChecks);
+  const mergeState = { state: pullRequest.state, mergeable: pullRequest.mergeConflicts === true ? 'CONFLICTING' : 'MERGEABLE', headRefOid: pullRequest.headRefOid, baseRef, stack: stackShape(pullRequest) };
   if (!checks) {
     return { ...mergeState, statusCheckRollup: null };
   }

@@ -24,7 +24,7 @@ Two questions decide how a failure is handled.
 Two kinds need more explanation:
 
 - **A sign-in the app can't read** (the system credential store refuses access) has its own app banner with Try again. The sync waits for the user instead of retrying, because every request would bring the system prompt back. Any request that hits it raises the banner. This holds while the app runs. A launch that can't read the sign-in shows the sign-in screen instead. The saved sign-in is kept, so the next launch that can read it is signed in.
-- **`INSUFFICIENT_SCOPES`** is an unknown failure, not a server error. The app asked for data its scopes don't cover, so GitHub refuses every retry. The exception is the optional project events part of a conversation. There it means the grant lost `read:project`, so the app turns Read project changes off and loads the conversation without that part.
+- **`INSUFFICIENT_SCOPES`** is an unknown failure, not a server error. The app asked for data its scopes don't cover, so GitHub refuses every retry. The exception is the optional project events part of a conversation. There it means the grant lost `read:project`, so the app turns Read project changes off and loads the conversation without that part. The other exception is the stack in the PR checks request: the app asks again without it, and shows the checks with no stack box.
 
 ## Rules
 

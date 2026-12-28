@@ -1452,6 +1452,26 @@ describe('mock-case threads', () => {
     expect(body.data?.repository.pullRequest).not.toBeNull();
   });
 
+  it('should require a check on the open stack case through its bottom pull request alone, with no check reported for it', async () => {
+    type BaseRef = { rules: { nodes: { parameters: { requiredStatusChecks: { context: string }[] } }[] } };
+    type Answer = {
+      baseRef: BaseRef;
+      stack: { entries: { nodes: { position: number; pullRequest: { baseRef: BaseRef } }[] } };
+      statusCheckRollup: { contexts: { nodes: { name?: string; context?: string }[] } };
+    };
+    const requiredBy = (baseRef: BaseRef | undefined) => baseRef?.rules.nodes.flatMap((rule) => rule.parameters.requiredStatusChecks.map((check) => check.context)) ?? [];
+    const state = createState();
+    const { conversation, owner, name } = pullRequestOf(state, 'Stack: middle of an open stack');
+
+    const { body } = await run(state, 'PullRequestChecks', { owner, name, number: conversation.number });
+
+    const { baseRef, stack, statusCheckRollup } = body.data?.repository.pullRequest as Answer;
+    const required = requiredBy(stack.entries.nodes.find((entry) => entry.position === 1)?.pullRequest.baseRef);
+    const covered = [...requiredBy(baseRef), ...statusCheckRollup.contexts.nodes.map((node) => node.name ?? node.context)];
+    expect(required.length).toBeGreaterThan(0);
+    expect(required.filter((context) => covered.includes(context))).toEqual([]);
+  });
+
   it('should keep the head branch of a Delete branch case after its failure, so it can be retried', async () => {
     const state = createState();
     const { conversation } = mockCase(state, 'Delete branch: branch protection');

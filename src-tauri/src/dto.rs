@@ -2381,6 +2381,48 @@ pub struct PullRequestChecks {
     /// Whether the pull request changed after its saved conversation was read. The saved copy is
     /// dropped then, so the next conversation fetch asks GitHub.
     pub conversation_outdated: bool,
+    /// The stack the pull request belongs to. `None` when it is in no stack or GitHub refused to
+    /// show it.
+    pub stack: Option<PullRequestStack>,
+}
+
+/// A chain of pull requests in one repository, each built on the one below it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct PullRequestStack {
+    #[ts(type = "number")]
+    pub number: i64,
+    /// The stack's page on github.com.
+    pub url: String,
+    /// The branch the whole stack merges into.
+    pub base_ref_name: String,
+    /// Top of the stack first.
+    pub entries: Vec<StackEntry>,
+}
+
+/// One pull request of a stack.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct StackEntry {
+    #[ts(type = "number")]
+    pub number: i64,
+    pub title: String,
+    /// The pull request's page on github.com.
+    pub url: String,
+    pub head_ref_name: String,
+    pub state: SubjectState,
+    /// Set only while the pull request is open.
+    pub is_draft: bool,
+    /// The combined result of the head commit's checks. `None` on a merged or closed pull request
+    /// and when nothing has reported.
+    pub check_status: Option<ThreadCheckStatus>,
+    /// Whether this is the pull request whose checks were read.
+    pub is_current: bool,
+    /// Whether this open pull request is ready for review but can't merge, because one below it in
+    /// the stack is a draft. `false` doesn't mean that it can merge.
+    pub blocked_by_draft: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, thiserror::Error, TS)]

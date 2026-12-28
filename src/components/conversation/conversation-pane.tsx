@@ -26,6 +26,8 @@ import { MergedPrompt } from './merged-prompt';
 import { NewUpdatesBanner } from './new-updates-banner';
 import { NothingOpen } from './nothing-open';
 import { PrChecks } from './pr-checks';
+import type { StackReport } from './pr-checks';
+import { StackBox, StackSection } from './stack-box';
 import { useAttentionExpansion } from './use-attention-expansion';
 import { useConversation } from './use-conversation';
 import type { FetchError } from '../../hooks/use-github-fetch';
@@ -68,6 +70,8 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   const reportPullRequestError = useCallback((error: FetchError | null) => setPrChecksError(error === null || threadId === null ? null : { threadId, error }), [threadId]);
   const [liveHead, setLiveHead] = useState<{ threadId: string; headCommit: HeadCommit } | null>(null);
   const reportHeadCommit = useCallback((headCommit: HeadCommit | null) => setLiveHead(headCommit === null || threadId === null ? null : { threadId, headCommit }), [threadId]);
+  const [liveStack, setLiveStack] = useState<{ threadId: string; report: StackReport } | null>(null);
+  const reportStack = useCallback((report: StackReport | null) => setLiveStack(report === null || threadId === null ? null : { threadId, report }), [threadId]);
   // An item of an event category shows only its events. A whole-thread item, an item whose events only the notification shows
   // (a mention on a commit or release has no entry in the conversation), and a thread item show the whole conversation.
   const attention = item?.attention ?? null;
@@ -263,6 +267,8 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
     const isFinished = isPullRequest && (conversation.state === 'merged' || conversation.state === 'closed');
     // With a branch to delete, the Delete branch box at the top already says how the pull request ended.
     const showsFinishedPrompt = isFinished && conversation.branch === null;
+    const shownStack = liveStack?.threadId === thread.id ? liveStack.report : null;
+    const stackFooter = shownStack === null ? undefined : <StackSection stack={shownStack.stack} result={shownStack.result} />;
     body =
       collapse !== undefined ? (
         <ConversationTimeline key={item?.key} conversation={conversation} collapse={collapse} />
@@ -275,24 +281,27 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
             newSince={newSince}
             confirmed={confirmed}
             headCommit={liveHead?.threadId === thread.id ? liveHead.headCommit : null}
-            endBreak={showsFinishedPrompt || (isPullRequest && !isFinished && prChecksEntry === null)}
+            endBreak={showsFinishedPrompt || shownStack !== null || (isPullRequest && !isFinished && prChecksEntry === null)}
           />
           {isPullRequest && (
             <PrChecks
               key={`checks:${thread.id}`}
               className={styles.endBox}
               shown={!isFinished}
+              isDraft={thread.isDraft}
               threadId={thread.id}
               updatedAt={thread.updatedAt}
               checksUrl={`${conversation.htmlUrl}/checks`}
               changedSince={firstNewItemId(conversation.items, newSince, login) === null ? (newSince?.time ?? null) : null}
               onPullRequestError={reportPullRequestError}
               onHeadCommit={reportHeadCommit}
+              onStack={reportStack}
               onConversationOutdated={reloadOutdated}
               statedAbove={statedAboveChecks}
             />
           )}
-          {showsFinishedPrompt && <div className={conversation.state === 'merged' ? styles.mergedPrompt : styles.endBox}>{conversation.state === 'merged' ? <MergedPrompt /> : <ClosedPrompt />}</div>}
+          {showsFinishedPrompt && <div className={conversation.state === 'merged' ? styles.mergedPrompt : styles.endBox}>{conversation.state === 'merged' ? <MergedPrompt footer={stackFooter} /> : <ClosedPrompt footer={stackFooter} />}</div>}
+          {shownStack !== null && !showsFinishedPrompt && <StackBox className={`${styles.endBox} ${styles.stackBox}`} stack={shownStack.stack} result={shownStack.result} />}
         </>
       );
   } else if (missing) {

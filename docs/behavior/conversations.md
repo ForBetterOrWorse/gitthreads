@@ -26,18 +26,19 @@ A conversation shows a thread's GitHub project events, such as being added to a 
 
 ### Pull request checks
 
-The conversation of an open or draft pull request ends with the PR checks section: the current result of every check on the pull request's head commit, grouped by result with failing checks first. It answers "can this merge, and if not, what failed?" without leaving the app.
+After its timeline, the conversation of an open or draft pull request shows the PR checks section: the current result of every check on the pull request's head commit, grouped by result with failing checks first. It answers "can this merge, and if not, what failed?" without leaving the app.
 
-A merged or closed pull request shows no PR checks section, whatever the results were, because they can no longer block anything. A box that says how the pull request ended closes the conversation instead. While the user can still delete the branch, that message is in the Delete branch box at the top, where the user sees the button without scrolling, and nothing takes the section's place at the bottom. The checks request still runs, because it also reports lost access, changes to the pull request, and the newest commit's result.
+A merged or closed pull request shows no PR checks section, whatever the results were, because they can no longer block anything. A box that says how the pull request ended takes its place. While the user can still delete the branch, that message is in the Delete branch box at the top, where the user sees the button without scrolling, and nothing takes the section's place at the bottom. The checks request still runs, because it also reports lost access, changes to the pull request, and the newest commit's result.
 
 The section shows current state, not history. The data comes from the pull request itself, not from CI notifications, and the app fetches it on open and again when the open pull request updates, and never stores it (`docs/adr/2026-12-05-pr-checks.md`). The overall result is GitHub's own rollup for the commit, not a count of the rows, because GitHub can weigh a check, such as a cancelled required one, differently.
 
-A check that the base branch requires but that hasn't started, such as one whose workflow waits for a maintainer's approval, shows as expected on an open pull request. GitHub leaves these out of the rollup, so the app reads their names from the branch's rules. While one is missing, the section never says that all checks passed.
+A check that the base branch requires but that hasn't started, such as one whose workflow waits for a maintainer's approval, shows as expected on an open pull request. GitHub leaves these out of the rollup, so the app reads their names from the branch's rules. While one is missing, the section never says that all checks passed. In a stack, the names also come from the stack's base branch, because GitHub holds every pull request in a stack to that branch's rules. A pull request above the bottom targets another feature branch, whose own rules may require nothing.
 
 The checks request also says when the pull request last changed, so a saved conversation that is behind loads again. That catches a change no notification announces.
 
 - **It sits at the bottom of the conversation, after the timeline.** The "New since you last read" divider marks everything below it as new. With the section last, a divider at a new comment covers the section too, so one divider serves both. GitHub is testing a layout with checks at the top (observed 2026-12-05). If it ships to everyone, reconsider this placement and how the divider marks the section.
-- **A second divider marks checks that changed.** It shows above the section only when the pull request is unread, no timeline item is new, and a check started or finished after the anchor. The pane never shows two dividers, and a divider always means "everything below is new". The wording says "changed" and not "failed", because the checks may have passed since.
+- **A second divider marks checks that changed.** It shows above the section only when the pull request is unread, no timeline item is new, and a check started or finished after the anchor. The pane never shows two dividers, and a divider means "everything below is new". The stack box is the exception: it sits below this divider, which marks only the PR checks section. The wording says "changed" and not "failed", because the checks may have passed since.
+- **On a draft, the section says that it can't be merged,** even when the head commit has no checks. Without that, passing checks would read as ready to merge. A pull request above a draft in its stack gets its own message for the same reason.
 - **The newest commit in the timeline shows the live overall result.** The saved conversation keeps each commit's result, but a finished check doesn't move the thread's update time, so the saved mark could say checks are still running while the section below says they passed. Until the checks request answers, or after it fails, the commit shows its saved mark.
 - **Lost access describes the pull request, not its checks.** When the checks request learns that the user lost access or the pull request is gone, the section disappears and the pane shows the error above the saved conversation.
 
@@ -47,6 +48,25 @@ Known gaps:
 - The app reads only the first page of checks. A pull request with more shows a link to the rest on GitHub, and no expected checks, because one that seems missing may be on a later page.
 - The section loads when the pull request opens and when its thread updates. A check that finishes while the pull request stays open does neither, so the row's icon can be newer than the section. Opening the pull request again refreshes it. Following the icon would cost a request for each change.
 - The check marks on older commits in the timeline come from the saved conversation and can be out of date. So can the newest one in a view that shows only an item's events, which has no PR checks section.
+
+### Stacks
+
+A pull request that belongs to a GitHub stack ends its conversation with the stack box: every pull request in the stack, top first, with its state and check status, then the branch the whole stack merges into. It answers "what does this build on, and what is holding it up?", because a stack merges from the bottom up: a pull request merges after the ones below it, or together with them. The other pull requests open on GitHub, not in the app, because many of them have no notification and so no thread to open.
+
+- **It joins the box that says how the pull request ended.** When that box closes the conversation, the stack is its lower part, as in GitHub's merge box, so the outcome and the rest of the stack read as one answer. In every other case the stack has a box of its own. On an open pull request, the PR checks section above it can be collapsed or missing. While a finished pull request's branch can still be deleted, the message about how it ended is in the Delete branch box at the top, away from the stack.
+- **It shows on merged and closed pull requests too,** unlike PR checks, because the rest of the stack can still be waiting after this one is done.
+- **The stack comes with the PR checks request and is never stored,** so it costs no request of its own. When GitHub refuses only the stack, the checks still show.
+- **The open pull request's row agrees with the PR checks section.** Both use the same result, which counts expected checks.
+- **A draft blocks every pull request above it.** Each open one above it that is not a draft itself says "Blocked downstack" in the stack box. When the open pull request is blocked, the PR checks section also says why, even with no checks, because its own passing checks would read as ready to merge.
+
+Known gaps:
+
+- The other pull requests' states and check statuses are as old as the last checks request. Opening the pull request again refreshes them.
+- Another pull request can read as passing while a required check hasn't started, because the app reads only the open pull request's checks in full.
+- "Blocked downstack" covers only drafts. A pull request held back by missing reviews, conflicts, or failing checks lower in the stack doesn't say so, because the app doesn't load the reviews, conflicts, or required checks of the others.
+- When the stack can't be read, nothing says that it is missing. On an open pull request, a failed checks request shows its error in the PR checks section. On a merged or closed one, it shows nothing. The conversation is complete without the stack.
+- The collapsed Need attention view shows no stack, because it sends no checks request.
+- The app reads only the first page of a stack. The box's heading links to the whole stack on GitHub.
 
 ## CI notifications
 
