@@ -1,18 +1,23 @@
 import { ClockIcon, NoEntryFillIcon } from '@primer/octicons-react';
 import { BranchName, Label } from '@primer/react';
 import { useId } from 'react';
+import type { PullRequestStack } from '../../ipc/bindings/PullRequestStack';
 import type { StackEntry } from '../../ipc/bindings/StackEntry';
 import type { ThreadCheckStatus } from '../../ipc/bindings/ThreadCheckStatus';
 import { CHECK_VISUALS, pullRequestVisual, ToneIcon } from '../thread-list/subject-icon';
+import { InfoPopupButton } from '../info-popup-button';
 import { Title } from '../title';
+import { AUTO_MERGE_TITLE, autoMergeDescription } from './auto-merge';
 import { ExternalLink } from './external-link';
-import type { StackReport } from './pr-checks';
 import type { OverallResult } from './pr-checks-groups';
 import styles from './stack-box.module.css';
 
+/** A pull request's stack, with the overall result of its own checks, or `null` when it has none. */
+export type StackReport = { stack: PullRequestStack; result: OverallResult | null };
+
 const RESULT_STATUS: Record<OverallResult, ThreadCheckStatus> = { passed: 'passing', failing: 'failing', pending: 'running' };
 
-function StackRow({ entry, checkStatus }: { entry: StackEntry; checkStatus: ThreadCheckStatus | null }) {
+function StackRow({ entry, entries, checkStatus }: { entry: StackEntry; entries: StackEntry[]; checkStatus: ThreadCheckStatus | null }) {
   const visual = pullRequestVisual(entry.state, entry.isDraft);
   const check = entry.state !== 'open' || checkStatus === null ? null : CHECK_VISUALS[checkStatus];
   return (
@@ -25,9 +30,8 @@ function StackRow({ entry, checkStatus }: { entry: StackEntry; checkStatus: Thre
         </div>
         {(visual.state !== null || check !== null || entry.blockedByDraft || entry.autoMerge) && (
           <div className={styles.status}>
-            {/* The icons come first, so the state pills line up at the end of the rows. */}
+            {/* The check status comes first, so the state pills line up at the end of the rows. */}
             {check !== null && <ToneIcon icon={check.icon} tone={check.tone} label={check.label} />}
-            {entry.autoMerge && <ToneIcon icon={ClockIcon} tone="muted" label="Auto-merge on" />}
             {entry.state === 'merged' && (
               <Label variant="done" className={`${styles.pill} ${styles.pillMerged}`}>
                 Merged
@@ -48,6 +52,11 @@ function StackRow({ entry, checkStatus }: { entry: StackEntry; checkStatus: Thre
                 Blocked downstack
               </Label>
             )}
+            {entry.autoMerge && (
+              <span className={styles.autoMerge}>
+                <InfoPopupButton icon={ClockIcon} label={AUTO_MERGE_TITLE} popupLabel={AUTO_MERGE_TITLE} title={AUTO_MERGE_TITLE} width="small" paragraphs={[autoMergeDescription(entries, entry)]} />
+              </span>
+            )}
           </div>
         )}
       </div>
@@ -66,7 +75,7 @@ export function StackSection({ stack, result }: StackReport) {
       <ol className={styles.list}>
         {stack.entries.map((entry) => (
           // The current row takes the result the PR checks section shows, which counts expected checks, so the two can't disagree.
-          <StackRow key={entry.number} entry={entry} checkStatus={entry.isCurrent ? (result === null ? null : RESULT_STATUS[result]) : entry.checkStatus} />
+          <StackRow key={entry.number} entry={entry} entries={stack.entries} checkStatus={entry.isCurrent ? (result === null ? null : RESULT_STATUS[result]) : entry.checkStatus} />
         ))}
         <li className={styles.row}>
           <span className={styles.rail}>
@@ -83,7 +92,7 @@ export function StackSection({ stack, result }: StackReport) {
   );
 }
 
-/** The stack in a box of its own, for a pull request whose conversation doesn't end with a box that says how it ended. */
+/** The stack in a box of its own, for a finished pull request whose conversation doesn't end with a box that says how it ended. */
 export function StackBox({ stack, result, className }: StackReport & { className: string }) {
   const currentMerged = stack.entries.some((entry) => entry.isCurrent && entry.state === 'merged');
   return (

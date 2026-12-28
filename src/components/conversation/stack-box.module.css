@@ -112,7 +112,7 @@
   border-radius: var(--borderRadius-full);
 }
 
-/* The status drops below the text when the pane is too narrow for both. */
+/* The status drops below the text when the pane is too narrow for both. It stays at the row's end, so the clock's popup opens over the row and not over the thread list. */
 .content {
   display: flex;
   flex: 1;
@@ -146,8 +146,14 @@
 
 .status {
   display: flex;
+  margin-inline-start: auto;
   align-items: center;
   gap: var(--base-size-8);
+}
+
+/* Lines the clock, not its button's edge, up with the ends of the other rows. */
+.autoMerge {
+  margin-inline-end: calc(-1 * var(--base-size-6));
 }
 
 /* Primer's Label is an outline with no fill. */

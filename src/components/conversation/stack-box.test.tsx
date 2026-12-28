@@ -1,4 +1,5 @@
 import { act, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { PullRequestChecks } from '../../ipc/bindings/PullRequestChecks';
 import type { PullRequestStack } from '../../ipc/bindings/PullRequestStack';
@@ -91,8 +92,19 @@ describe('StackBox', () => {
 
     const rows = within(await stackBox()).getAllByRole('listitem');
 
-    expect(rows.filter((row) => within(row).queryByRole('img', { name: 'Auto-merge on' }) !== null)).toEqual([rows[1], rows[2]]);
+    expect(rows.filter((row) => within(row).queryByRole('button', { name: 'Auto-merge is on' }) !== null)).toEqual([rows[1], rows[2]]);
     expect(screen.getByText('This pull request and 1 other in the stack will merge automatically when they all meet the merge requirements.')).toBeVisible();
+  });
+
+  it('should explain auto-merge from the clock of a pull request other than the current one', async () => {
+    const autoMergeStack = { ...stack, entries: [entry(43, 'Top change', { autoMerge: true }), entry(42, 'Middle change', { autoMerge: true }), entry(41, 'Current change', { isCurrent: true, autoMerge: true })] };
+    installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => makeConversation(), fetch_pr_checks: () => ({ ...checks, autoMerge: true, stack: autoMergeStack }) });
+    render(<ConversationPane />);
+    const [topRow] = within(await stackBox()).getAllByRole('listitem');
+
+    await userEvent.click(within(topRow).getByRole('button', { name: 'Auto-merge is on' }));
+
+    expect(await screen.findByRole('dialog', { name: 'Auto-merge is on' })).toHaveAccessibleDescription('This pull request and 2 others in the stack will merge automatically when they all meet the merge requirements.');
   });
 
   // `findByRole` fails when the stack shows twice.

@@ -173,7 +173,8 @@
   font: var(--text-body-shorthand-small);
 }
 
-.notice:not(:first-child) {
+.notice:not(:first-child),
+.stack:not(:first-child) {
   border-block-start: var(--borderWidth-thin) solid var(--borderColor-default);
 }
 

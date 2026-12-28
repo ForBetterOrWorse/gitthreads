@@ -1,0 +1,17 @@
+.panel {
+  display: flex;
+  gap: var(--base-size-8);
+  align-items: flex-start;
+  padding-block: var(--base-size-12);
+  padding-inline: var(--base-size-16) var(--base-size-8);
+}
+
+/* Centers the first line on the Close button, with the same space below the last line. */
+.text {
+  flex: 1;
+  margin-block: var(--base-size-4);
+}
+
+.paragraph {
+  margin: 0;
+}
