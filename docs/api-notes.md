@@ -295,6 +295,7 @@ Probed on two repositories with GitHub Actions and a third-party app (observed 2
 - `contexts.nodes` mixes `CheckRun` and `StatusContext` entries. One pull request had 7 check runs and 1 status context.
 - A `CheckRun` seen as `COMPLETED` had the conclusions `SUCCESS`, `FAILURE`, `SKIPPED`, `NEUTRAL`, and `CANCELLED`. A running one has `status: IN_PROGRESS`, `conclusion: null`, and `completedAt: null`. A skipped check has `startedAt` equal to `completedAt`. Re-running one job changes only that check's `startedAt` and `completedAt`. The other checks keep their times.
 - A check from a third-party app has `checkSuite.workflowRun: null` and `checkSuite.app.name` set. Its `detailsUrl` points off github.com, and so does the `targetUrl` of its `StatusContext`.
+- The rollup holds only what has reported. A required check that hasn't is found by comparing names with the base branch's rules: `baseRef.refUpdateRule.requiredStatusCheckContexts` for classic branch protection, and `RequiredStatusChecksParameters.requiredStatusChecks` in `baseRef.rules` for rulesets (GitHub's public GraphQL schema, read 2026-12-28, not observed on the API).
 - `isRequired(pullRequestNumber:)` was `false` on every context of a repository with no required checks, and `true` on all five of a repository that requires them.
 - A GitHub Actions check's label on the PR page is `<workflow name> / <check name> (<event>)`. The workflow name is `checkSuite.workflowRun.workflow.name`, and the event is `checkSuite.workflowRun.event`.
 - Not captured: `QUEUED`, `WAITING`, `REQUESTED`, and `PENDING` statuses, the conclusions `TIMED_OUT`, `STARTUP_FAILURE`, `ACTION_REQUIRED`, and `STALE`, `StatusContext` states other than `SUCCESS`, a null rollup, and more than 100 contexts.
@@ -485,7 +486,7 @@ GitHub prices a query by the number of requests needed to fill its connections, 
 | `CheckStatusBatch`         | `commits`, per pull request                                                                                                                                             | Up to 100         | 1      |
 | `BranchPullRequestsBatch`  | `pullRequests`, per branch                                                                                                                                              | Up to 100         | 1      |
 
-`CommitPullRequests`, `CommitConversation`, `PullRequestChecks`, `PullRequestHead`, and `FindDiscussion` read one connection each.
+`CommitPullRequests`, `CommitConversation`, `PullRequestHead`, and `FindDiscussion` read one connection each. `PullRequestChecks` reads two.
 
 A full `ActivityBatch` of 10 pull requests (450 requests) and a `StateBatch` of 75 (150) fall on a rounding boundary, so either whole number is possible.
 

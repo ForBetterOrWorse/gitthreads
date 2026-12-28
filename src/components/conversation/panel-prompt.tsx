@@ -7,6 +7,8 @@ const TILE_TONES = { done: '', critical: styles.tileCritical } as const;
 type PanelPromptProps = {
   /** A colored icon tile beside the box. */
   tile?: { icon: ReactNode; tone: keyof typeof TILE_TONES };
+  /** Colors the box's border to match the tile. */
+  borderTone?: 'done';
   title: string;
   description?: ReactNode;
   descriptionId?: string;
@@ -15,8 +17,9 @@ type PanelPromptProps = {
   focus?: { ref: Ref<HTMLElement>; label: string };
 };
 
-/** A bordered box with a title, an optional description, and actions, with an optional icon tile. The tile sits inside the box's start edge when the pane is narrow and outside it from 768px. Sits at the top of the conversation body. */
-export function PanelPrompt({ tile, title, description, descriptionId, actions, focus }: PanelPromptProps) {
+/** A bordered box with a title, an optional description, and actions, with an optional icon tile. The tile sits inside the box's start edge when the pane is narrow and outside it from 768px. */
+export function PanelPrompt({ tile, borderTone, title, description, descriptionId, actions, focus }: PanelPromptProps) {
+  const boxClass = borderTone === 'done' ? `${styles.box} ${styles.boxDone}` : styles.box;
   const content = (
     <>
       {tile && (
@@ -40,11 +43,11 @@ export function PanelPrompt({ tile, title, description, descriptionId, actions, 
   return (
     <div className={styles.root}>
       {focus ? (
-        <section ref={focus.ref} tabIndex={-1} aria-label={focus.label} aria-describedby={descriptionId} className={styles.box}>
+        <section ref={focus.ref} tabIndex={-1} aria-label={focus.label} aria-describedby={descriptionId} className={boxClass}>
           {content}
         </section>
       ) : (
-        <div className={styles.box}>{content}</div>
+        <div className={boxClass}>{content}</div>
       )}
     </div>
   );

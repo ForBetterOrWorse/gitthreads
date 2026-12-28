@@ -11,6 +11,7 @@ import { useInboxStore } from '../../store/inbox-store';
 import { useSyncStore } from '../../store/sync-store';
 import { ExternalButton } from '../external-button';
 import { describeDeleteBranchFailure, type DeleteBranchEntry } from '../feedback/github-errors';
+import { MERGED_TITLE } from './merged-prompt';
 import { PanelPrompt } from './panel-prompt';
 
 type DeleteBranchBannerProps = {
@@ -155,7 +156,7 @@ export function DeleteBranchBanner({ threadId, conversation, unavailableReason }
   return (
     <PanelPrompt
       tile={{ icon: <GitMergeIcon size={24} />, tone: 'done' }}
-      title="Pull request successfully merged and closed"
+      title={MERGED_TITLE}
       description={
         <>
           You're all set. The <BranchName as="span">{name}</BranchName> branch can be safely deleted.

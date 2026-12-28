@@ -7,7 +7,8 @@ import type { CheckRollupState } from "./CheckRollupState";
  */
 export type PullRequestChecks = { 
 /**
- * The rollup state. `None` when the head commit has no checks.
+ * The rollup state. `None` when nothing has reported on the head commit. It leaves out expected
+ * checks.
  */
 state: CheckRollupState | null, 
 /**
@@ -19,7 +20,7 @@ headRefOid: string,
  */
 mergeConflicts: boolean, 
 /**
- * The first 100 checks.
+ * The first 100 reported checks, then the required ones that have not reported.
  */
 checks: Array<Check>, 
 /**

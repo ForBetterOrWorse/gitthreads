@@ -1,4 +1,4 @@
-import { AlertFillIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, DotFillIcon, GitMergeIcon, SkipIcon, StopIcon, XCircleFillIcon } from '@primer/octicons-react';
+import { AlertFillIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, DotFillIcon, GitMergeIcon, SkipIcon, StopIcon, XCircleFillIcon, XIcon } from '@primer/octicons-react';
 import type { Icon } from '@primer/octicons-react';
 import { Label, Stack, VisuallyHidden } from '@primer/react';
 import { SkeletonText } from '@primer/react/experimental';
@@ -27,15 +27,17 @@ const APPEARANCE: Record<CheckCategory, { Icon: Icon; tone: Tone }> = {
   failing: { Icon: XCircleFillIcon, tone: 'danger' },
   cancelled: { Icon: StopIcon, tone: 'muted' },
   inProgress: { Icon: DotFillIcon, tone: 'attention' },
+  expected: { Icon: DotFillIcon, tone: 'attention' },
   skipped: { Icon: SkipIcon, tone: 'muted' },
   neutral: { Icon: SkipIcon, tone: 'muted' },
   successful: { Icon: CheckIcon, tone: 'success' },
 };
 
-const RESULT_APPEARANCE: Record<OverallResult, { Icon: Icon; className: string }> = {
+/** Unfinished checks show an empty ring, with no icon in it. */
+const RESULT_APPEARANCE: Record<OverallResult, { Icon: Icon | null; className: string }> = {
   passed: { Icon: CheckIcon, className: styles.statusSuccess },
-  failing: { Icon: XCircleFillIcon, className: styles.statusDanger },
-  pending: { Icon: DotFillIcon, className: styles.statusAttention },
+  failing: { Icon: XIcon, className: styles.statusDanger },
+  pending: { Icon: null, className: styles.statusPending },
 };
 
 /** The result beside the title ("Failing after 2m") says the same in words, so the icon is decoration. */
@@ -43,7 +45,7 @@ function CheckRow({ check }: { check: Check }) {
   return (
     <CheckItem
       icon={APPEARANCE[categoryOf(check)]}
-      fromWorkflow={check.workflowName !== null}
+      fromWorkflow={check.workflowName !== null || check.status === 'expected'}
       title={checkLabel(check)}
       url={check.url}
       result={resultText(check)}
@@ -82,16 +84,16 @@ function ChecksBox({ checks }: { checks: PullRequestChecks }) {
   return (
     <div className={styles.boxWrapper}>
       {hasChecks && (
-        <span className={`${styles.tile} ${resultClass}`} aria-hidden="true">
+        <span className={`${styles.tile} ${result === 'passed' ? styles.statusSuccess : styles.tileNeutral}`} aria-hidden="true">
           <GitMergeIcon size={24} />
         </span>
       )}
-      <div ref={boxRef} className={`${styles.box} ${hasChecks && result === 'passed' ? styles.boxSuccess : ''}`}>
+      <div ref={boxRef} className={styles.box}>
         {hasChecks && (
           <>
             <button type="button" aria-labelledby={headingId} aria-describedby={countsId} aria-expanded={expanded} aria-controls={bodyId} onClick={() => setExpanded(!expanded)} className={styles.header}>
               <span className={`${styles.statusIcon} ${resultClass}`} aria-hidden="true">
-                <ResultIcon size={16} />
+                {ResultIcon !== null && <ResultIcon size={16} />}
               </span>
               <span className={styles.summary}>
                 <span id={headingId} className={styles.heading}>
@@ -142,6 +144,8 @@ function isLaterThan(time: string | null, since: string): boolean {
 
 type PrChecksProps = {
   className?: string;
+  /** `false` on a merged pull request, whose checks can no longer block anything. They still load, because the answer also reports the head commit's result, an outdated conversation, and lost access. */
+  shown: boolean;
   threadId: string;
   /** The thread's update time. When it moves, the checks are fetched again. */
   updatedAt: string;
@@ -165,7 +169,7 @@ function describesPullRequest(error: FetchError): boolean {
 }
 
 /** Fetches the pull request's current checks when it mounts and again when the thread updates, held while the window is hidden. It stores none of them. */
-export function PrChecks({ className, threadId, updatedAt, checksUrl, changedSince = null, onPullRequestError, onHeadCommit, onConversationOutdated, statedAbove }: PrChecksProps) {
+export function PrChecks({ className, shown, threadId, updatedAt, checksUrl, changedSince = null, onPullRequestError, onHeadCommit, onConversationOutdated, statedAbove }: PrChecksProps) {
   async function fetchChecks(id: string): Promise<PullRequestChecks> {
     const answer = await fetchPrChecks(id);
     // Rust reports a change once, because it drops the saved copy then. So the pane is told here, even when the answer comes too late to show.
@@ -179,7 +183,7 @@ export function PrChecks({ className, threadId, updatedAt, checksUrl, changedSin
   const messageRef = useRef<HTMLElement>(null);
 
   const pullRequestError = error !== null && describesPullRequest(error) ? error : null;
-  const sectionError = pullRequestError === null ? error : null;
+  const sectionError = shown && pullRequestError === null ? error : null;
 
   useEffect(() => {
     if (pullRequestError === null) {
@@ -235,7 +239,7 @@ export function PrChecks({ className, threadId, updatedAt, checksUrl, changedSin
   }
 
   // A pull request whose head commit has no checks and no conflicts has nothing to show.
-  if (pullRequestError !== null || (entry === null && !loading && data !== null && data.checks.length === 0 && !data.mergeConflicts)) {
+  if (!shown || pullRequestError !== null || (entry === null && !loading && data !== null && data.checks.length === 0 && !data.mergeConflicts)) {
     return null;
   }
 

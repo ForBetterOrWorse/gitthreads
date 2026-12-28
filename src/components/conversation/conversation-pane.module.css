@@ -14,10 +14,14 @@
   padding: var(--base-size-16);
 }
 
-/* From this width the timeline puts avatars outside the comment boxes. The checks box starts where those boxes do. */
+/* From this width the timeline puts avatars outside the comment boxes. The checks box and the merged box start where those boxes do. */
 @container (min-width: 768px) {
   .checksSection {
     margin-inline-start: calc(var(--base-size-40) + var(--base-size-16) - 3 * var(--borderWidth-thin));
+  }
+
+  .mergedPrompt {
+    margin-inline-start: calc(-3 * var(--borderWidth-thin));
   }
 }
 

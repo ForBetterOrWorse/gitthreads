@@ -21,6 +21,7 @@ import styles from './conversation-pane.module.css';
 import { ConversationTimeline, firstNewItemId, showImageFailed } from './conversation-timeline';
 import type { HeadCommit } from './conversation-timeline';
 import { DeleteBranchBanner } from './delete-branch-banner';
+import { MergedPrompt } from './merged-prompt';
 import { NewUpdatesBanner } from './new-updates-banner';
 import { NothingOpen } from './nothing-open';
 import { PrChecks } from './pr-checks';
@@ -257,24 +258,28 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
     body = <CiRunView ciRun={conversation.ciRun} />;
   } else if (conversation) {
     const newSince = dividerSince?.rowKey === rowKey ? dividerSince.since : null;
+    const isMerged = conversation.kind === 'pullRequest' && conversation.state === 'merged';
+    // With a branch to delete, the Delete branch box at the top already says the pull request was merged.
+    const showsMergedPrompt = isMerged && conversation.branch === null;
     body =
       collapse !== undefined ? (
         <ConversationTimeline key={item?.key} conversation={conversation} collapse={collapse} />
       ) : (
         <>
-          {/* The break separates the timeline from PR checks, which show nothing while they report an error about the whole pull request. */}
+          {/* The break separates the timeline from the box that follows it. PR checks show nothing while they report an error about the whole pull request. */}
           <ConversationTimeline
             key={thread.id}
             conversation={conversation}
             newSince={newSince}
             confirmed={confirmed}
             headCommit={liveHead?.threadId === thread.id ? liveHead.headCommit : null}
-            endBreak={conversation.kind === 'pullRequest' && prChecksEntry === null}
+            endBreak={showsMergedPrompt || (conversation.kind === 'pullRequest' && !isMerged && prChecksEntry === null)}
           />
           {conversation.kind === 'pullRequest' && (
             <PrChecks
               key={`checks:${thread.id}`}
               className={styles.checksSection}
+              shown={!isMerged}
               threadId={thread.id}
               updatedAt={thread.updatedAt}
               checksUrl={`${conversation.htmlUrl}/checks`}
@@ -284,6 +289,11 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
               onConversationOutdated={reloadOutdated}
               statedAbove={statedAboveChecks}
             />
+          )}
+          {showsMergedPrompt && (
+            <div className={styles.mergedPrompt}>
+              <MergedPrompt />
+            </div>
           )}
         </>
       );

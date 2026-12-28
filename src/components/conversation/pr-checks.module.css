@@ -27,13 +27,10 @@
   background-color: var(--bgColor-default);
 }
 
-.boxSuccess {
-  border-color: var(--borderColor-success-emphasis);
-}
-
 .statusIcon {
   display: inline-grid;
   align-self: start;
+  box-sizing: border-box;
   inline-size: 2rem;
   block-size: 2rem;
   place-items: center;
@@ -49,8 +46,12 @@
   background-color: var(--bgColor-danger-emphasis);
 }
 
-.statusAttention {
-  background-color: var(--bgColor-attention-emphasis);
+.statusPending {
+  border: var(--base-size-4) solid var(--fgColor-attention);
+}
+
+.tileNeutral {
+  background-color: var(--bgColor-neutral-emphasis);
 }
 
 .summary {

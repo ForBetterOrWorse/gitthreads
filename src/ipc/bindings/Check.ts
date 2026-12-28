@@ -5,7 +5,8 @@ import type { CheckStatus } from "./CheckStatus";
 /**
  * One check on a pull request's head commit. A commit status maps `context` to `name` and
  * `createdAt` to `started_at`; `SUCCESS` is completed with a success, `FAILURE` and `ERROR` are
- * completed with a failure, and `PENDING` and `EXPECTED` are pending with no conclusion.
+ * completed with a failure, and `PENDING` and `EXPECTED` have no conclusion. A required check that
+ * has not reported has only a name.
  */
 export type Check = { name: string, 
 /**

@@ -48,6 +48,10 @@ describe('summaryHeading', () => {
     expect(summaryHeading(overallResult('success', [check()]))).toBe('All checks have passed');
   });
 
+  it('should not say all passed while a required check has not reported', () => {
+    expect(summaryHeading(overallResult('success', [check(), check({ status: 'expected', conclusion: null })]))).toBe("Some checks haven't completed yet");
+  });
+
   it('should say not successful when a failing check is not cancelled', () => {
     expect(summaryHeading(overallResult('failure', [check({ conclusion: 'cancelled' }), check({ conclusion: 'timedOut' })]))).toBe('Some checks were not successful');
   });

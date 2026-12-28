@@ -1,6 +1,4 @@
 .root {
-  /* The tile's placement follows the pane's width, not the window's, because the pane resizes. */
-  container-type: inline-size;
   margin-block-end: var(--stack-gap-normal);
   animation: appear 150ms ease-out;
 }
@@ -41,6 +39,10 @@
   background-color: var(--bgColor-default);
 }
 
+.boxDone {
+  border-color: var(--borderColor-done-emphasis);
+}
+
 .box:focus-visible {
   outline: 2px solid var(--focus-outlineColor);
   outline-offset: 2px;
@@ -63,7 +65,10 @@
   gap: var(--base-size-8);
 }
 
-/* From 768px (Primer's medium breakpoint) the tile leaves the box and sits in the gutter beside it. */
+/*
+ * From 768px (Primer's medium breakpoint) the tile leaves the box and sits in the gutter beside it. The query reads the
+ * conversation body's width, not the window's, because the pane resizes.
+ */
 @container (min-width: 768px) {
   .root:has(.tile) {
     padding-inline-start: calc(var(--base-size-40) + var(--base-size-16));

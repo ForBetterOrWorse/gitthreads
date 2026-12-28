@@ -9,6 +9,22 @@ query PullRequestChecks($owner: String!, $name: String!, $number: Int!) {
       mergeable
       headRefOid
       updatedAt
+      baseRef {
+        refUpdateRule {
+          requiredStatusCheckContexts
+        }
+        rules(first: 100) {
+          nodes {
+            parameters {
+              ... on RequiredStatusChecksParameters {
+                requiredStatusChecks {
+                  context
+                }
+              }
+            }
+          }
+        }
+      }
       statusCheckRollup {
         state
         contexts(first: 100) {

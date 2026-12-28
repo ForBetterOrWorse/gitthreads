@@ -2302,12 +2302,14 @@ pub enum CheckRollupState {
     Unknown,
 }
 
-/// Where a check is in its run: GitHub's `CheckStatusState`.
+/// Where a check is in its run: GitHub's `CheckStatusState`, plus `Expected` for a check that the
+/// base branch requires and nothing has reported yet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "../../src/ipc/bindings/")]
 pub enum CheckStatus {
     Completed,
+    Expected,
     InProgress,
     Pending,
     Queued,
@@ -2335,7 +2337,8 @@ pub enum CheckConclusion {
 
 /// One check on a pull request's head commit. A commit status maps `context` to `name` and
 /// `createdAt` to `started_at`; `SUCCESS` is completed with a success, `FAILURE` and `ERROR` are
-/// completed with a failure, and `PENDING` and `EXPECTED` are pending with no conclusion.
+/// completed with a failure, and `PENDING` and `EXPECTED` have no conclusion. A required check that
+/// has not reported has only a name.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "../../src/ipc/bindings/")]
@@ -2361,13 +2364,14 @@ pub struct Check {
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "../../src/ipc/bindings/")]
 pub struct PullRequestChecks {
-    /// The rollup state. `None` when the head commit has no checks.
+    /// The rollup state. `None` when nothing has reported on the head commit. It leaves out expected
+    /// checks.
     pub state: Option<CheckRollupState>,
     /// The full hash of the head commit, which `state` and `checks` belong to.
     pub head_ref_oid: String,
     /// Whether GitHub reports that the pull request has merge conflicts.
     pub merge_conflicts: bool,
-    /// The first 100 checks.
+    /// The first 100 reported checks, then the required ones that have not reported.
     pub checks: Vec<Check>,
     /// How many checks the pull request has, which exceeds `checks` past 100.
     #[ts(type = "number")]

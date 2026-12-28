@@ -39,6 +39,67 @@ struct RawChecksPullRequest {
     updated_at: String,
     #[serde(rename = "statusCheckRollup")]
     status_check_rollup: Option<RawRollup>,
+    /// `None` when the base branch was deleted.
+    #[serde(rename = "baseRef")]
+    base_ref: Option<RawBaseRef>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawBaseRef {
+    /// The classic branch protection rule.
+    ref_update_rule: Option<RawRefUpdateRule>,
+    /// The rules of active rulesets.
+    rules: Option<RawRules>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawRefUpdateRule {
+    required_status_check_contexts: Option<Vec<Option<String>>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawRules {
+    nodes: Option<Vec<Option<RawRule>>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawRule {
+    parameters: Option<RawRuleParameters>,
+}
+
+/// A rule of another type arrives with no fields.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawRuleParameters {
+    required_status_checks: Option<Vec<RawRequiredCheck>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawRequiredCheck {
+    context: String,
+}
+
+impl RawBaseRef {
+    fn required_checks(self) -> Vec<String> {
+        let classic = self
+            .ref_update_rule
+            .and_then(|rule| rule.required_status_check_contexts)
+            .into_iter()
+            .flatten()
+            .flatten();
+        let rulesets = self
+            .rules
+            .and_then(|rules| rules.nodes)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|rule| rule.parameters?.required_status_checks)
+            .flatten()
+            .map(|check| check.context);
+        classic.chain(rulesets).collect()
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -173,7 +234,8 @@ fn parse_status_context(status: RawStatusContext) -> Check {
     let (check_status, conclusion) = match status.state.as_str() {
         "SUCCESS" => (CheckStatus::Completed, Some(CheckConclusion::Success)),
         "FAILURE" | "ERROR" => (CheckStatus::Completed, Some(CheckConclusion::Failure)),
-        "PENDING" | "EXPECTED" => (CheckStatus::Pending, None),
+        "PENDING" => (CheckStatus::Pending, None),
+        "EXPECTED" => (CheckStatus::Expected, None),
         _ => (CheckStatus::Unknown, None),
     };
     Check {
@@ -186,6 +248,22 @@ fn parse_status_context(status: RawStatusContext) -> Check {
         completed_at: None,
         url: github_link(status.target_url),
         is_required: status.is_required,
+    }
+}
+
+/// A required check that has not reported on the head commit, such as one whose workflow waits for
+/// a maintainer's approval. GitHub leaves it out of the rollup.
+fn expected_check(name: String) -> Check {
+    Check {
+        name,
+        workflow_name: None,
+        event: None,
+        status: CheckStatus::Expected,
+        conclusion: None,
+        started_at: None,
+        completed_at: None,
+        url: None,
+        is_required: true,
     }
 }
 
@@ -202,22 +280,17 @@ fn parse(
 ) -> PullRequestChecks {
     // GitHub keeps computing mergeability after a pull request closes, but shows conflicts only while it is open.
     let merge_conflicts = pull_request.state == "OPEN" && pull_request.mergeable == "CONFLICTING";
-    let Some(rollup) = pull_request.status_check_rollup else {
-        return PullRequestChecks {
-            state: None,
-            head_ref_oid: pull_request.head_ref_oid,
-            merge_conflicts,
-            checks: Vec::new(),
-            total_count: 0,
-            checks_url,
-            conversation_outdated,
-        };
+    let (state, contexts, reported) = match pull_request.status_check_rollup {
+        Some(RawRollup { state, contexts }) => (
+            Some(rollup_state(&state)),
+            contexts.nodes.unwrap_or_default(),
+            contexts.total_count,
+        ),
+        None => (None, Vec::new(), 0),
     };
-    let checks = rollup
-        .contexts
-        .nodes
+    let all_read = usize::try_from(reported).is_ok_and(|reported| reported <= contexts.len());
+    let mut checks: Vec<Check> = contexts
         .into_iter()
-        .flatten()
         .flatten()
         .filter_map(|context| match context {
             RawContext::CheckRun(run) => Some(parse_check_run(run)),
@@ -225,12 +298,26 @@ fn parse(
             RawContext::Other => None,
         })
         .collect();
+    let mut total_count = reported;
+    // With checks left unread, a required one that seems missing may be among them.
+    if pull_request.state == "OPEN" && all_read {
+        let required = pull_request
+            .base_ref
+            .map(RawBaseRef::required_checks)
+            .unwrap_or_default();
+        for name in required {
+            if !checks.iter().any(|check| check.name == name) {
+                checks.push(expected_check(name));
+                total_count += 1;
+            }
+        }
+    }
     PullRequestChecks {
-        state: Some(rollup_state(&rollup.state)),
+        state,
         head_ref_oid: pull_request.head_ref_oid,
         merge_conflicts,
         checks,
-        total_count: rollup.contexts.total_count,
+        total_count,
         checks_url,
         conversation_outdated,
     }
@@ -437,7 +524,7 @@ mod tests {
                 Some(CheckConclusion::Failure),
             ),
             ("PENDING", CheckStatus::Pending, None),
-            ("EXPECTED", CheckStatus::Pending, None),
+            ("EXPECTED", CheckStatus::Expected, None),
         ];
         for (state, status, conclusion) in cases {
             let data = rollup(
@@ -526,6 +613,84 @@ mod tests {
         assert!(checks.checks.is_empty());
         assert_eq!(checks.total_count, 0);
         assert_eq!(checks.checks_url, CHECKS_URL);
+    }
+
+    fn with_required_checks(mut data: Value) -> Value {
+        data["repository"]["pullRequest"]["baseRef"] = json!({
+            "refUpdateRule": {"requiredStatusCheckContexts": ["build", "lint"]},
+            "rules": {"nodes": [
+                {"parameters": null},
+                {"parameters": {}},
+                {"parameters": {"requiredStatusChecks": [{"context": "lint"}, {"context": "unit-tests"}]}},
+            ]},
+        });
+        data
+    }
+
+    fn names_and_statuses(checks: &PullRequestChecks) -> Vec<(&str, CheckStatus)> {
+        checks
+            .checks
+            .iter()
+            .map(|check| (check.name.as_str(), check.status))
+            .collect()
+    }
+
+    #[test]
+    fn should_add_each_required_check_that_has_not_reported_once() {
+        let data = with_required_checks(rollup(
+            "SUCCESS",
+            1,
+            json!([check_run(json!({"name": "build"}))]),
+        ));
+
+        let checks = parsed(&data);
+
+        assert_eq!(
+            names_and_statuses(&checks),
+            [
+                ("build", CheckStatus::Completed),
+                ("lint", CheckStatus::Expected),
+                ("unit-tests", CheckStatus::Expected),
+            ]
+        );
+        assert!(checks.checks.iter().all(|check| check.is_required));
+        assert_eq!(checks.total_count, 3);
+    }
+
+    #[test]
+    fn should_list_the_required_checks_when_nothing_has_reported() {
+        let mut data = with_required_checks(rollup("PENDING", 0, json!([])));
+        data["repository"]["pullRequest"]["statusCheckRollup"] = Value::Null;
+
+        let checks = parsed(&data);
+
+        assert_eq!(checks.state, None);
+        assert_eq!(
+            names_and_statuses(&checks),
+            [
+                ("build", CheckStatus::Expected),
+                ("lint", CheckStatus::Expected),
+                ("unit-tests", CheckStatus::Expected),
+            ]
+        );
+    }
+
+    #[test]
+    fn should_not_expect_checks_on_a_closed_pull_request_or_when_some_are_unread() {
+        let reported = json!([check_run(json!({"name": "build"}))]);
+        let mut closed = with_required_checks(rollup("SUCCESS", 1, reported.clone()));
+        closed["repository"]["pullRequest"]["state"] = json!("CLOSED");
+        let unread = with_required_checks(rollup("SUCCESS", 130, reported));
+
+        for (data, total) in [(closed, 1), (unread, 130)] {
+            let checks = parsed(&data);
+
+            assert_eq!(
+                names_and_statuses(&checks),
+                [("build", CheckStatus::Completed)]
+            );
+            assert_eq!(checks.total_count, total);
+        }
     }
 
     #[test]

@@ -1,21 +1,25 @@
 import type { Check } from '../../ipc/bindings/Check';
 import type { CheckRollupState } from '../../ipc/bindings/CheckRollupState';
 
-export type CheckCategory = 'failing' | 'cancelled' | 'inProgress' | 'skipped' | 'neutral' | 'successful';
+export type CheckCategory = 'failing' | 'cancelled' | 'inProgress' | 'expected' | 'skipped' | 'neutral' | 'successful';
 
 /** The order categories appear in the counts line and the list, failures first. */
-const CATEGORY_ORDER: readonly CheckCategory[] = ['failing', 'cancelled', 'inProgress', 'skipped', 'neutral', 'successful'];
+const CATEGORY_ORDER: readonly CheckCategory[] = ['failing', 'cancelled', 'inProgress', 'expected', 'skipped', 'neutral', 'successful'];
 
 const CATEGORY_WORD: Record<CheckCategory, string> = {
   failing: 'failing',
   cancelled: 'cancelled',
   inProgress: 'in progress',
+  expected: 'expected',
   skipped: 'skipped',
   neutral: 'neutral',
   successful: 'successful',
 };
 
 export function categoryOf(check: Check): CheckCategory {
+  if (check.status === 'expected') {
+    return 'expected';
+  }
   if (check.status !== 'completed') {
     return 'inProgress';
   }
@@ -56,9 +60,9 @@ export function countsLine(checks: Check[]): string {
 
 export type OverallResult = 'passed' | 'failing' | 'pending';
 
-/** GitHub's rollup decides a pass. Any failure other than a cancellation is failing. Anything else is still waiting on checks. */
+/** GitHub's rollup decides a pass, but it leaves out required checks that haven't reported. Any failure other than a cancellation is failing. Anything else is still waiting on checks. */
 export function overallResult(state: CheckRollupState | null, checks: Check[]): OverallResult {
-  if (state === 'success') {
+  if (state === 'success' && !checks.some((check) => categoryOf(check) === 'expected')) {
     return 'passed';
   }
   return checks.some((check) => categoryOf(check) === 'failing') ? 'failing' : 'pending';
@@ -107,6 +111,8 @@ function withDuration(word: string, joiner: string, check: Check): string {
 export function resultText(check: Check): string {
   if (check.status !== 'completed') {
     switch (check.status) {
+      case 'expected':
+        return 'Expected — Waiting for status to be reported';
       case 'inProgress':
         return 'In progress';
       case 'queued':
