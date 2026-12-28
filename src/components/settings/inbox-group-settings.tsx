@@ -1,4 +1,3 @@
-import { RepoIcon } from '@primer/octicons-react';
 import { Stack } from '@primer/react';
 import { Blankslate } from '@primer/react/experimental';
 import { useId, useMemo, type ReactNode } from 'react';
@@ -9,7 +8,7 @@ import type { AttentionCategory } from '../../ipc/bindings/AttentionCategory';
 import { applyPending, useInboxStore } from '../../store/inbox-store';
 import { useSessionStore } from '../../store/session-store';
 import type { AlertPage, SidebarPage } from '../../store/view-store';
-import { ATTENTION_ICONS, OwnerLogo, PRIORITY_ICONS } from '../nav-icons';
+import { OWNER_GROUP_ICONS, OwnerLogo, PRIORITY_ICONS } from '../nav-icons';
 import styles from './inbox-group-settings.module.css';
 import { SettingBox } from './setting-box';
 import { SettingSwitchRow } from './setting-switch-row';
@@ -19,7 +18,7 @@ export type SwitchNode = {
   key: string;
   name: string;
   description?: string;
-  /** The inbox sidebar's icon or avatar for this row. A category or repository has one only here, because nested sidebar rows are text only. */
+  /** The icon or avatar the inbox sidebar shows for this row. Omitted for a category or repository, which are text only there too. */
   icon?: ReactNode;
   children: SwitchNode[];
   /** Shown in the children's place while there are none. */
@@ -67,13 +66,14 @@ function ownerNode(owner: OwnerNode, square: boolean): SwitchNode {
     key: owner.login,
     name: owner.login,
     icon: <OwnerLogo avatarUrl={owner.avatarUrl} square={square} />,
-    children: owner.repos.map((repo) => ({ scope: 'repo', key: repo.fullName, name: repo.name, icon: <RepoIcon />, children: [] })),
+    children: owner.repos.map((repo) => ({ scope: 'repo', key: repo.fullName, name: repo.name, children: [] })),
   };
 }
 
 /** A group's own switch heads its page and gates every owner below it. */
 function ownerGroup(key: OwnerGroupKey, owners: OwnerNode[], wording: GroupWording): SwitchNode[][] {
-  return [[{ scope: 'group', key, ...wording.ownerGroups[key], children: owners.map((owner) => ownerNode(owner, key === 'organizations')), empty: EMPTY_GROUPS[key] }]];
+  const Icon = OWNER_GROUP_ICONS[key];
+  return [[{ scope: 'group', key, ...wording.ownerGroups[key], icon: <Icon />, children: owners.map((owner) => ownerNode(owner, key === 'organizations')), empty: EMPTY_GROUPS[key] }]];
 }
 
 /** The boxes on each page, each with its rows in the order the inbox sidebar shows them. */
@@ -98,7 +98,6 @@ function buildSwitchTree(groups: ReturnType<typeof buildNavTree>['groups'], word
             scope: 'category',
             key: category,
             name: ATTENTION_LABELS[category],
-            icon: ATTENTION_ICONS[category],
             description: CATEGORY_DESCRIPTIONS[category],
             children: [],
           })),

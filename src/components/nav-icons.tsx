@@ -1,20 +1,8 @@
-import { BookmarkIcon, CheckIcon, ClockIcon, CodeReviewIcon, EyeIcon, FlameIcon, GitPullRequestIcon, HubotIcon, IssueOpenedIcon, MentionIcon, OrganizationIcon, PeopleIcon, PersonIcon, RepoIcon, ShieldIcon } from '@primer/octicons-react';
+import { BookmarkIcon, CheckIcon, ClockIcon, FlameIcon, GitPullRequestIcon, HubotIcon, IssueOpenedIcon, OrganizationIcon, PeopleIcon, PersonIcon, RepoIcon } from '@primer/octicons-react';
 import { Avatar } from '@primer/react';
 import { useState, type ElementType, type ReactNode } from 'react';
 import type { OwnerGroupKey } from '../inbox/sidebar-rows';
-import type { AttentionCategory } from '../ipc/bindings/AttentionCategory';
 import { sizedAvatarUrl } from './sized-avatar-url';
-
-/** The icons of Need attention's categories on the settings pages. In the sidebar, nested rows are text only. */
-export const ATTENTION_ICONS: Record<AttentionCategory, ReactNode> = {
-  mention: <MentionIcon />,
-  'team-mention': <PeopleIcon />,
-  'review-requested': <EyeIcon />,
-  'team-review-requested': <PeopleIcon />,
-  assign: <PersonIcon />,
-  'approval-requested': <CodeReviewIcon />,
-  'security-alert': <ShieldIcon />,
-};
 
 /** The icons of the inbox sidebar's rows. The settings pages show the same ones, so a row reads the same in both places. */
 export const PRIORITY_ICONS = {
