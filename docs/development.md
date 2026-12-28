@@ -334,7 +334,11 @@ Invalid values fall back to the default.
 
 ### News feeds
 
-The mock server answers `GET /changelog/feed/?paged=n` and `GET /blog/feed/?paged=n` with GitHub's changelog and blog feed formats, each from its own fixture. Each pages 10 at a time and answers 404 past the end. Post dates are relative to the request, from today back to 40 days, so the app's paging cutoff shows. Image and video URLs in the fixture point at the live `https://blog.github.com`, so media needs a network connection.
+The mock server answers `GET /changelog/feed/?paged=n` and `GET /blog/feed/?paged=n` with GitHub's changelog and blog feed formats, each from its own fixture. Each pages 10 at a time and answers 404 past the end. Images and videos load from the live `https://blog.github.com`, so media needs a network connection.
+
+Every post is a real one from GitHub's feeds, because a made-up post would show false news about GitHub. A new account loads only the first page of each feed, so keep the cases worth seeing among each fixture's ten newest posts. To add a post, copy its title, link, guid, date, and categories from the live feed into `mock-server/src/data/news-posts.ts` or `blog-posts.ts`. Copy only the opening paragraph and any passage needed to check how something renders, such as a table or a video. The text belongs to GitHub, and this repo is public.
+
+The fixtures keep each post's real date. The mock server moves all of a feed's dates forward by the same number of days, so the newest post always looks recent. A date inside a post's text or link stays as GitHub published it.
 
 In mock mode the app reads both feeds, with no override needed. `GITTHREADS_CHANGELOG_URL` and `GITTHREADS_BLOG_URL` point one at another feed, such as a captured copy of the live one. The variables work only in a debug build with `GITTHREADS_MOCK=1`, and only for a loopback URL. Any other value falls back to the mock server's feed, and a release build never reads them. The news requests carry no token and are not part of the mock scenarios, so `rate-limited` and `server-error` leave it alone. `pnpm mock:tick offline` closes the listener, so the checks fail and the screen's empty state shows when the next check runs.
 
