@@ -61,7 +61,7 @@ const tree = buildNavTree(
 const logins = (owners: { login: string }[]) => owners.map((owner) => owner.login);
 
 describe('sidebarShown', () => {
-  it("should leave out Requested your team's review with nothing stored and show everything else", () => {
+  it('should leave out Requested team review with nothing stored and show everything else', () => {
     const shown = sidebarShown(tree, {});
 
     expect(shown.categories).toEqual(['mention', 'team-mention', 'review-requested', 'assign', 'approval-requested', 'security-alert']);

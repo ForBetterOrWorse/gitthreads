@@ -9,8 +9,7 @@ type SidebarItemProps = {
   /** The count of the row's list, unread items unless `countNoun` says otherwise. Hidden at zero, and omitted for a row that counts nothing. */
   count?: number;
   countNoun?: CountNoun;
-  /** Every top-level row has one. Omitted for a nested row, except an owner, whose logo tells it apart. */
-  icon?: ReactNode;
+  icon: ReactNode;
   current?: boolean;
   /** Omitted for a parent that only expands and collapses. */
   onSelect?: () => void;
@@ -19,7 +18,7 @@ type SidebarItemProps = {
   children?: ReactNode;
 };
 
-/** A sidebar row: an icon when it has one, a label, and a counter when it has something to count. */
+/** A sidebar row: an icon, a label, and a counter when it has something to count. */
 export function SidebarItem({ id, label, count = 0, countNoun, icon, current, onSelect, expansion, children }: SidebarItemProps) {
   return (
     <TreeView.Item
@@ -31,7 +30,7 @@ export function SidebarItem({ id, label, count = 0, countNoun, icon, current, on
       current={current}
       onSelect={onSelect}
     >
-      {icon ? <TreeView.LeadingVisual>{icon}</TreeView.LeadingVisual> : null}
+      <TreeView.LeadingVisual>{icon}</TreeView.LeadingVisual>
       {label}
       {count > 0 ? (
         <TreeView.TrailingVisual>

@@ -9,7 +9,7 @@ import type { AttentionCategory } from '../../ipc/bindings/AttentionCategory';
 import { applyPending, useInboxStore } from '../../store/inbox-store';
 import { useSessionStore } from '../../store/session-store';
 import type { AlertPage, SidebarPage } from '../../store/view-store';
-import { OwnerLogo, PRIORITY_ICONS } from '../nav-icons';
+import { ATTENTION_ICONS, OwnerLogo, PRIORITY_ICONS } from '../nav-icons';
 import styles from './inbox-group-settings.module.css';
 import { SettingBox } from './setting-box';
 import { SettingSwitchRow } from './setting-switch-row';
@@ -19,8 +19,8 @@ export type SwitchNode = {
   key: string;
   name: string;
   description?: string;
-  /** The icon or avatar the inbox sidebar shows for this row. Omitted for a category or repository, which are text only there too. */
-  icon?: ReactNode;
+  /** The icon or avatar the inbox sidebar shows for this row. */
+  icon: ReactNode;
   children: SwitchNode[];
   /** Shown in the children's place while there are none. */
   empty?: EmptyMessage;
@@ -55,7 +55,13 @@ type IsOn = (scope: AlertScope, key: string) => boolean;
 type HasFailed = (scope: AlertScope, key: string) => boolean;
 
 function ownerNode(owner: OwnerNode): SwitchNode {
-  return { scope: 'owner', key: owner.login, name: owner.login, icon: <OwnerLogo avatarUrl={owner.avatarUrl} square={owner.square} />, children: owner.repos.map((repo) => ({ scope: 'repo', key: repo.fullName, name: repo.name, children: [] })) };
+  return {
+    scope: 'owner',
+    key: owner.login,
+    name: owner.login,
+    icon: <OwnerLogo avatarUrl={owner.avatarUrl} square={owner.square} />,
+    children: owner.repos.map((repo) => ({ scope: 'repo', key: repo.fullName, name: repo.name, icon: <RepoIcon />, children: [] })),
+  };
 }
 
 /** The boxes on each page, each with its rows in the order the inbox sidebar shows them. */
@@ -80,6 +86,7 @@ function buildSwitchTree(owners: OwnerNode[], wording: GroupWording, categories:
             scope: 'category',
             key: category,
             name: ATTENTION_LABELS[category],
+            icon: ATTENTION_ICONS[category],
             description: CATEGORY_DESCRIPTIONS[category],
             children: [],
           })),

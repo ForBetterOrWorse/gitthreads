@@ -22,9 +22,10 @@ function SourceGroup({ source, title, icon: SourceIcon, tree }: SourceGroupProps
   const current = useViewStore((state) => (!mixesSources(state.news.scope) && state.news.scope.source === source ? state.news.scope.kind : null));
   return (
     <SidebarSection id={sectionId(source)} title={title} icon={<SourceIcon />}>
-      {tree.kinds.map(({ kind, unread }) => (
-        <SidebarItem key={kind} id={`${source}:${kind}`} label={newsKind(source, kind).label} count={unread} current={current === kind} onSelect={() => useViewStore.getState().openNewsList({ source, kind })} />
-      ))}
+      {tree.kinds.map(({ kind, unread }) => {
+        const { label, icon: KindIcon } = newsKind(source, kind);
+        return <SidebarItem key={kind} id={`${source}:${kind}`} label={label} count={unread} current={current === kind} icon={<KindIcon />} onSelect={() => useViewStore.getState().openNewsList({ source, kind })} />;
+      })}
     </SidebarSection>
   );
 }

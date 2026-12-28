@@ -28,7 +28,7 @@ export const ATTENTION_LABELS: Record<AttentionCategory, string> = {
   mention: 'Mentioned you',
   'team-mention': 'Mentioned your team',
   'review-requested': 'Requested your review',
-  'team-review-requested': "Requested your team's review",
+  'team-review-requested': 'Requested team review',
   assign: 'Assigned you',
   'approval-requested': 'Approval requests',
   'security-alert': 'Security alerts',

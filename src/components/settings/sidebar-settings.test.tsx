@@ -15,7 +15,7 @@ describe('SidebarSettings', () => {
   it('should show the team review request row Off and the other rows On when nothing is stored', () => {
     render(<SidebarSettings page="priority" />);
 
-    expect(screen.getByRole('button', { name: "Requested your team's review" })).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('button', { name: 'Requested team review' })).toHaveAttribute('aria-pressed', 'false');
     expect(screen.getByRole('button', { name: 'Requested your review' })).toHaveAttribute('aria-pressed', 'true');
   });
 

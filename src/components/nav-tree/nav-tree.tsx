@@ -1,4 +1,4 @@
-import { InboxIcon } from '@primer/octicons-react';
+import { InboxIcon, RepoIcon } from '@primer/octicons-react';
 import { TreeView } from '@primer/react';
 import { SkeletonText } from '@primer/react/experimental';
 import type { ReactNode } from 'react';
@@ -7,7 +7,7 @@ import type { SidebarShown } from '../../inbox/sidebar-rows';
 import { useSidebarExpansionStore, type SidebarExpansion } from '../../store/sidebar-expansion-store';
 import { selectLoadingInbox, useSyncStore } from '../../store/sync-store';
 import { useViewStore, type NavKey } from '../../store/view-store';
-import { OwnerLogo, PRIORITY_ICONS } from '../nav-icons';
+import { ATTENTION_ICONS, OwnerLogo, PRIORITY_ICONS } from '../nav-icons';
 import type { CountNoun } from '../nav-strip/count-name';
 import { navId, PRIORITY_TITLE, REPOSITORIES_TITLE, useSidebarLists } from '../nav-strip/sidebar-lists';
 import { expansionOf, useExpandAncestors, type Expansion } from '../sidebar-tree/expansion';
@@ -47,7 +47,7 @@ type NavItemProps = {
   count: number;
   countNoun?: CountNoun;
   current: NavKey;
-  icon?: ReactNode;
+  icon: ReactNode;
   expansion?: Expansion;
   children?: ReactNode;
 };
@@ -68,7 +68,7 @@ function OwnerItem({ owner, current, expansion }: { owner: OwnerNode; current: N
     <SidebarItem id={id} label={owner.login} count={owner.unread} icon={<OwnerLogo avatarUrl={owner.avatarUrl} square={owner.square} />} expansion={expansionOf(expansion, id)}>
       <TreeView.SubTree>
         {owner.repos.map((repo) => (
-          <NavItem key={repo.fullName} navKey={{ kind: 'repo', repo: repo.fullName }} label={repo.name} count={repo.unread} current={current} />
+          <NavItem key={repo.fullName} navKey={{ kind: 'repo', repo: repo.fullName }} label={repo.name} count={repo.unread} current={current} icon={<RepoIcon />} />
         ))}
       </TreeView.SubTree>
     </SidebarItem>
@@ -110,7 +110,7 @@ export function NavTree() {
                 {shown.categories.length > 0 ? (
                   <TreeView.SubTree>
                     {shown.categories.map((category) => (
-                      <NavItem key={category} navKey={{ kind: 'attention', category }} label={ATTENTION_LABELS[category]} count={tree.attention.categories[category]} current={current} />
+                      <NavItem key={category} navKey={{ kind: 'attention', category }} label={ATTENTION_LABELS[category]} count={tree.attention.categories[category]} current={current} icon={ATTENTION_ICONS[category]} />
                     ))}
                   </TreeView.SubTree>
                 ) : null}

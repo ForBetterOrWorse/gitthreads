@@ -112,7 +112,7 @@ function matchesTeams(attention: ThreadAttention, teams: readonly string[]): boo
   return teams.length === 0 || attention.teams.some((team) => teams.includes(team));
 }
 
-/** Mentioned your team and Requested your team's review, whose items name the user's teams. */
+/** Mentioned your team and Requested team review, whose items name the user's teams. */
 export function isTeamList(nav: NavKey): nav is { kind: 'attention'; category: 'team-mention' | 'team-review-requested' } {
   return nav.kind === 'attention' && (nav.category === 'team-mention' || nav.category === 'team-review-requested');
 }
