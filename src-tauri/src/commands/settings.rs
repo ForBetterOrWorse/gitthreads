@@ -458,7 +458,7 @@ mod tests {
         let press = [
             rule(AlertScope::Repo, "acme/web", false),
             rule(AlertScope::Owner, "acme", false),
-            rule(AlertScope::Group, "organizations", false),
+            rule(AlertScope::Group, "repositories", false),
         ];
         write_alert_rules(&db, &press).unwrap();
         let rules = read_alert_rules(&db).unwrap();

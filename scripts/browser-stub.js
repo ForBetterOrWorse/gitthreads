@@ -95,6 +95,9 @@
       repoName: 'frontend-component-library-with-examples',
       activityAt: at(-10 * DAY),
     }),
+    thread('own-repo', 'Install script fails on a new laptop', 12, { ...issue, repoFullName: 'octo-dev/dotfiles', orgLogin: 'octo-dev', repoName: 'dotfiles', ownerType: 'user', unread: true, activityAt: at(-11 * DAY) }),
+    thread('own-repo-2', 'Add a print stylesheet', 7, { repoFullName: 'octo-dev/recipes', orgLogin: 'octo-dev', repoName: 'recipes', ownerType: 'user', activityAt: at(-12 * DAY) }),
+    thread('person-repo', 'Fix a broken link in the archive', 31, { repoFullName: 'mona-reads/blog', orgLogin: 'mona-reads', repoName: 'blog', ownerType: 'user', unread: true, activityAt: at(-13 * DAY) }),
   ];
   const state = {
     autoDoneRules: [],
@@ -111,7 +114,7 @@
       // Enough to scroll the Done list.
       ...Array.from({ length: 40 }, (_, index) => thread(`old-${index}`, `Routine update ${index + 1}`, 300 + index, { isDone: true, canUnsubscribe: false, subjectState: 'merged', activityAt: at(-(50 + index) * DAY) })),
     ],
-    alertRules: ['bookmarked', 'need-attention', 'your-prs', 'your-issues', 'viewer', 'organizations', 'people', 'reminders'].map((key) => ({ scope: 'group', key, enabled: true })).concat([{ scope: 'category', key: 'mention', enabled: true }]),
+    alertRules: ['bookmarked', 'need-attention', 'your-prs', 'your-issues', 'repositories', 'reminders'].map((key) => ({ scope: 'group', key, enabled: true })).concat([{ scope: 'category', key: 'mention', enabled: true }]),
   };
   const post = (guid, title, kind, age, extra = {}) => ({ guid, source: 'changelog', title, url: `https://github.blog/changelog/${guid}`, publishedAt: at(-age), kind, labels: ['Actions'], read: false, bookmarked: false, done: false, ...extra });
   state.posts = [

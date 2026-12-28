@@ -1,3 +1,4 @@
+import type { Icon } from '@primer/octicons-react';
 import { TreeView } from '@primer/react';
 import type { Source } from '../../ipc/bindings/Source';
 import { mixesSources, type SourceTree } from '../../news/select-posts';
@@ -12,14 +13,15 @@ import { ALL_POSTS_ICON as AllPostsIcon, BOOKMARKED_ICON as BookmarkedIcon, NEWS
 type SourceGroupProps = {
   source: Source;
   title: string;
+  icon: Icon;
   tree: SourceTree;
 };
 
-/** A folding section row like the inbox's Priority, with the source's types or sections. */
-function SourceGroup({ source, title, tree }: SourceGroupProps) {
+/** A folding row with the source's types or sections. */
+function SourceGroup({ source, title, icon: SourceIcon, tree }: SourceGroupProps) {
   const current = useViewStore((state) => (!mixesSources(state.news.scope) && state.news.scope.source === source ? state.news.scope.kind : null));
   return (
-    <SidebarSection id={sectionId(source)} title={title}>
+    <SidebarSection id={sectionId(source)} title={title} icon={<SourceIcon />}>
       {tree.kinds.map(({ kind, unread }) => {
         const { label, icon: KindIcon } = newsKind(source, kind);
         return <SidebarItem key={kind} id={`${source}:${kind}`} label={label} count={unread} current={current === kind} icon={<KindIcon />} onSelect={() => useViewStore.getState().openNewsList({ source, kind })} />;
@@ -40,8 +42,8 @@ export function NewsNav() {
       {tree.hasBookmarks ? (
         <SidebarItem id="bookmarked-posts" label={newsScopeLabel('bookmarked')} count={tree.bookmarkedUnread} current={scope === 'bookmarked'} icon={<BookmarkedIcon />} onSelect={() => useViewStore.getState().openNewsList('bookmarked')} />
       ) : null}
-      {NEWS_SOURCES.filter(({ source }) => tree[source].kinds.length > 0).map(({ source, title }) => (
-        <SourceGroup key={source} source={source} title={title} tree={tree[source]} />
+      {NEWS_SOURCES.filter(({ source }) => tree[source].kinds.length > 0).map(({ source, title, icon }) => (
+        <SourceGroup key={source} source={source} title={title} icon={icon} tree={tree[source]} />
       ))}
     </TreeView>
   );

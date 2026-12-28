@@ -284,6 +284,7 @@ pub(crate) mod test_support {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::alerts::AlertRules;
     use crate::db::test_support::{temp_db, write_newer_database};
     use crate::diagnostics::test_log::lines_on_this_thread;
     use crate::dto::CanonicalAutoDoneFilter;
@@ -694,6 +695,58 @@ mod tests {
             listed,
             [("t1".to_owned(), "2026-11-01T00:00:00Z".to_owned())]
         );
+    }
+
+    #[test]
+    fn should_keep_the_same_owners_alerting_after_migrating_three_owner_groups_into_one() {
+        // The stored rules, and whether the user's repositories, organizations, and people alert.
+        for (stored, expected) in [
+            ("", [false, false, false]),
+            (
+                "('group', 'viewer', 0), ('group', 'organizations', 0), ('group', 'people', 0),",
+                [false, false, false],
+            ),
+            (
+                "('group', 'viewer', 1), ('group', 'organizations', 1), ('group', 'people', 1),",
+                [true, true, true],
+            ),
+            ("('group', 'viewer', 1),", [true, false, false]),
+            ("('group', 'organizations', 1),", [false, true, false]),
+            (
+                "('group', 'viewer', 0), ('group', 'organizations', 1), ('group', 'people', 1),",
+                [false, true, true],
+            ),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("v14.sqlite3");
+            {
+                let conn = Connection::open(&path).unwrap();
+                for sql in &MIGRATIONS[..14] {
+                    conn.execute_batch(sql).unwrap();
+                }
+                conn.execute_batch(&format!(
+                    "INSERT INTO account (id, login, avatar_url) VALUES (1, 'Octo', '');
+                     INSERT INTO thread (id, repo_full_name, repo_owner, repo_name, repo_private,
+                        repo_html_url, subject_type, subject_title, reason, unread_remote, updated_at,
+                        owner_type)
+                     VALUES
+                        ('1', 'acme/web', 'acme', 'web', 0, '', 'Issue', '', 'mention', 0, '', 'Organization'),
+                        ('2', 'acme/api', 'acme', 'api', 0, '', 'Issue', '', 'mention', 0, '', 'Organization'),
+                        ('3', 'bob/x', 'bob', 'x', 0, '', 'Issue', '', 'mention', 0, '', 'User'),
+                        ('4', 'octo/me', 'octo', 'me', 0, '', 'Issue', '', 'mention', 0, '', 'User');
+                     INSERT INTO alert_rule (scope, key, enabled)
+                     VALUES {stored} ('owner', 'Bob', 1);",
+                ))
+                .unwrap();
+                conn.pragma_update(None, "user_version", 14).unwrap();
+            }
+
+            let conn = open(&path).unwrap();
+
+            let rules = AlertRules::from_rows(&alert_rules::list(&conn).unwrap());
+            let alerting = ["octo", "acme", "bob"].map(|owner| rules.resolve_repo(owner, "x/y"));
+            assert_eq!(alerting, expected, "{stored}");
+        }
     }
 
     /// Migrates a schema 14 database holding `switches` and returns each Auto-done rule's

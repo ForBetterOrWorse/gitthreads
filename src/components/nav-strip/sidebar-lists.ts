@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { buildNavTree } from '../../inbox/build-nav-tree';
-import { sidebarShown, type OwnerGroupKey } from '../../inbox/sidebar-rows';
+import { sidebarShown } from '../../inbox/sidebar-rows';
 import { applyPending, useInboxStore } from '../../store/inbox-store';
 import { usePreferencesStore } from '../../store/preferences-store';
 import { useSessionStore } from '../../store/session-store';
@@ -8,11 +8,11 @@ import type { NavKey } from '../../store/view-store';
 
 // What the expanded sidebar and the collapsed strip both show, so the two never disagree.
 
-export const OWNER_GROUPS: readonly { key: OwnerGroupKey; title: string; square: boolean }[] = [
-  { key: 'viewer', title: 'Your repositories', square: false },
-  { key: 'organizations', title: 'Organizations', square: true },
-  { key: 'people', title: 'People', square: false },
-];
+/** The name over Your PRs, Your issues, and Need attention. */
+export const PRIORITY_TITLE = 'Priority';
+
+/** The name over the owners. */
+export const REPOSITORIES_TITLE = 'Repositories';
 
 export function navId(key: NavKey): string {
   switch (key.kind) {

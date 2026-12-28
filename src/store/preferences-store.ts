@@ -38,6 +38,11 @@ function withoutDefaults(rows: SidebarRows): SidebarRows {
   return Object.fromEntries(Object.entries(rows).filter(([id, on]) => on !== isSidebarRowOn({}, id)));
 }
 
+/** Turns the three owner group switches of an older release's saved choices or backup into the Repositories switch, which is Off only when all three were. */
+function withRepositoriesGroup({ 'group:viewer': viewer, 'group:organizations': organizations, 'group:people': people, ...rows }: SidebarRows): SidebarRows {
+  return viewer === false && organizations === false && people === false ? { ...rows, 'group:repositories': false } : rows;
+}
+
 function readSidebarRows(): SidebarRows {
   try {
     const stored = localStorage.getItem(SIDEBAR_ROWS_KEY);
@@ -49,7 +54,7 @@ function readSidebarRows(): SidebarRows {
       return {};
     }
     const valid = Object.entries(parsed).filter((entry): entry is [string, boolean] => typeof entry[1] === 'boolean');
-    return withoutDefaults(Object.fromEntries(valid));
+    return withoutDefaults(withRepositoriesGroup(Object.fromEntries(valid)));
   } catch {
     return {};
   }
@@ -126,7 +131,7 @@ export const usePreferencesStore = create<PreferencesState>()((set, get) => ({
     set({ sidebarRows: next });
   },
   replaceSidebarRows: (rows) => {
-    const next = withoutDefaults(rows);
+    const next = withoutDefaults(withRepositoriesGroup(rows));
     writeSidebarRows(next);
     set({ sidebarRows: next });
   },

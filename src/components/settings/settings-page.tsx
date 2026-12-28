@@ -1,4 +1,4 @@
-import { ArrowLeftIcon, BellIcon, CheckIcon, DatabaseIcon, GearIcon, InfoIcon, KeyIcon, ShieldLockIcon, SidebarExpandIcon } from '@primer/octicons-react';
+import { ArrowLeftIcon, BellIcon, CheckIcon, DatabaseIcon, GearIcon, GoalIcon, InfoIcon, KeyIcon, RepoIcon, ShieldLockIcon, SidebarExpandIcon } from '@primer/octicons-react';
 import { IconButton, Stack, TreeView } from '@primer/react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { focusAfterLastInput, navEntry } from '../../hooks/focus-pane';
@@ -6,6 +6,7 @@ import { backShortcut } from '../../hooks/use-back-shortcut';
 import { useSessionStore } from '../../store/session-store';
 import { useViewStore, type AlertPage, type SettingsSection, type SidebarPage } from '../../store/view-store';
 import { FadePanel, FadeStack } from '../fade-panel/fade-panel';
+import { PRIORITY_ICONS } from '../nav-icons';
 import { SidebarItem } from '../sidebar-tree/sidebar-item';
 import { Title } from '../title';
 import { AboutHeading, AboutSettings } from './about-settings';
@@ -19,7 +20,7 @@ import { SidebarIntro, SidebarSettings } from './sidebar-settings';
 import { ConnectionBanner } from './connection-banner';
 import styles from './settings-page.module.css';
 
-type Section = { id: SettingsSection; label: string; /** Only top-level rows have one. */ icon?: ReactNode; rulePage?: { kind: 'alerts'; page: AlertPage } | { kind: 'sidebar'; page: SidebarPage } };
+type Section = { id: SettingsSection; label: string; icon: ReactNode; rulePage?: { kind: 'alerts'; page: AlertPage } | { kind: 'sidebar'; page: SidebarPage } };
 
 const GENERAL: Section = { id: 'general', label: 'General', icon: <GearIcon /> };
 const AUTO_DONE: Section = { id: 'auto-done', label: 'Auto-done', icon: <CheckIcon /> };
@@ -30,21 +31,17 @@ const ABOUT: Section = { id: 'about', label: 'About', icon: <InfoIcon /> };
 
 /** One page per part of the inbox sidebar, so each page stays short. */
 const ALERT_SECTIONS: Section[] = [
-  { id: 'alerts-bookmarked', label: 'Bookmarked', rulePage: { kind: 'alerts', page: 'bookmarked' } },
-  { id: 'alerts-reminders', label: 'Reminders', rulePage: { kind: 'alerts', page: 'reminders' } },
-  { id: 'alerts-priority', label: 'Priority', rulePage: { kind: 'alerts', page: 'priority' } },
-  { id: 'alerts-viewer', label: 'Your repositories', rulePage: { kind: 'alerts', page: 'viewer' } },
-  { id: 'alerts-organizations', label: 'Organizations', rulePage: { kind: 'alerts', page: 'organizations' } },
-  { id: 'alerts-people', label: 'People', rulePage: { kind: 'alerts', page: 'people' } },
+  { id: 'alerts-bookmarked', label: 'Bookmarked', icon: PRIORITY_ICONS.bookmarked, rulePage: { kind: 'alerts', page: 'bookmarked' } },
+  { id: 'alerts-reminders', label: 'Reminders', icon: PRIORITY_ICONS.reminders, rulePage: { kind: 'alerts', page: 'reminders' } },
+  { id: 'alerts-priority', label: 'Priority', icon: <GoalIcon />, rulePage: { kind: 'alerts', page: 'priority' } },
+  { id: 'alerts-repositories', label: 'Repositories', icon: <RepoIcon />, rulePage: { kind: 'alerts', page: 'repositories' } },
 ];
 
 const SIDEBAR_SECTIONS: Section[] = [
-  { id: 'sidebar-bookmarked', label: 'Bookmarked', rulePage: { kind: 'sidebar', page: 'bookmarked' } },
-  { id: 'sidebar-done', label: 'Done', rulePage: { kind: 'sidebar', page: 'done' } },
-  { id: 'sidebar-priority', label: 'Priority', rulePage: { kind: 'sidebar', page: 'priority' } },
-  { id: 'sidebar-viewer', label: 'Your repositories', rulePage: { kind: 'sidebar', page: 'viewer' } },
-  { id: 'sidebar-organizations', label: 'Organizations', rulePage: { kind: 'sidebar', page: 'organizations' } },
-  { id: 'sidebar-people', label: 'People', rulePage: { kind: 'sidebar', page: 'people' } },
+  { id: 'sidebar-bookmarked', label: 'Bookmarked', icon: PRIORITY_ICONS.bookmarked, rulePage: { kind: 'sidebar', page: 'bookmarked' } },
+  { id: 'sidebar-done', label: 'Done', icon: PRIORITY_ICONS.done, rulePage: { kind: 'sidebar', page: 'done' } },
+  { id: 'sidebar-priority', label: 'Priority', icon: <GoalIcon />, rulePage: { kind: 'sidebar', page: 'priority' } },
+  { id: 'sidebar-repositories', label: 'Repositories', icon: <RepoIcon />, rulePage: { kind: 'sidebar', page: 'repositories' } },
 ];
 
 /** Named the way the account menu names each screen. */
@@ -55,8 +52,8 @@ function settingsItemId(id: SettingsSection | 'sidebar' | 'alerts'): string {
   return `settings:${id}`;
 }
 
-function SectionItem({ section: { id, label, icon }, current, divided }: { section: Section; current: SettingsSection; divided?: boolean }) {
-  return <SidebarItem id={settingsItemId(id)} label={label} icon={icon} current={current === id} divided={divided} onSelect={() => useViewStore.getState().openSettings(id)} />;
+function SectionItem({ section: { id, label, icon }, current }: { section: Section; current: SettingsSection }) {
+  return <SidebarItem id={settingsItemId(id)} label={label} icon={icon} current={current === id} onSelect={() => useViewStore.getState().openSettings(id)} />;
 }
 
 /**
@@ -127,7 +124,7 @@ export function SettingsPage({ showTokenForOAuth = false, onBack }: SettingsPage
               <SectionItem section={PERMISSIONS} current={section} />
               <SectionItem section={DATA} current={section} />
               {showToken ? <SectionItem section={REPLACE_TOKEN} current={section} /> : null}
-              <SectionItem section={ABOUT} current={section} divided />
+              <SectionItem section={ABOUT} current={section} />
             </TreeView>
           </nav>
         </div>

@@ -3,18 +3,18 @@ use rusqlite::{ErrorCode, OptionalExtension, Transaction, params};
 use serde_json::{Value, error::Category};
 
 use super::format::{
-    BACKUP_FORMAT, BACKUP_VERSION, Backup, BackupAccount, BackupError, BackupNewsPost,
-    BackupPreferences, BackupThread, ImportSummary, OldSwitch,
+    BACKUP_FORMAT, BACKUP_VERSION, Backup, BackupAccount, BackupAlertRule, BackupError,
+    BackupNewsPost, BackupPreferences, BackupThread, ImportSummary, OldSwitch,
 };
 use crate::classify::is_checkable;
 use crate::db::threads::{SEEN_REMINDER_LIFETIME, is_newer};
 use crate::db::{account, alert_rules, auto_done_filters, news, permissions};
 use crate::diagnostics::event::ImportRefusal;
 use crate::dto::{
-    AutoDoneFilterAnyOp, AutoDoneFilterAuthor, AutoDoneFilterAuthorName, AutoDoneFilterAuthorValue,
-    AutoDoneFilterCondition, AutoDoneFilterConditions, AutoDoneFilterGroup, AutoDoneFilterMatch,
-    AutoDoneFilterStatus, AutoDoneFilterType, CanonicalAutoDoneFilter, OwnerType,
-    validate_bot_login,
+    AlertScope, AutoDoneFilterAnyOp, AutoDoneFilterAuthor, AutoDoneFilterAuthorName,
+    AutoDoneFilterAuthorValue, AutoDoneFilterCondition, AutoDoneFilterConditions,
+    AutoDoneFilterGroup, AutoDoneFilterMatch, AutoDoneFilterStatus, AutoDoneFilterType,
+    CanonicalAutoDoneFilter, OwnerType, validate_bot_login,
 };
 use crate::links::{is_github_url, is_safe_segment};
 use crate::news::FeedPost;
@@ -23,6 +23,36 @@ use crate::news::sanitize::sanitize_post_html;
 use crate::timestamp::rfc3339_secs;
 
 const AVATAR_PREFIX: &str = "https://avatars.githubusercontent.com/";
+/// The group keys of backups made before one group, `repositories`, held every owner.
+const OLD_OWNER_GROUPS: [&str; 3] = ["viewer", "organizations", "people"];
+/// Turns stored rules of the old owner groups into the one group. When only some of the old groups
+/// were On, each known owner of the others is turned Off, so the same repositories alert as before.
+const MERGE_OLD_OWNER_GROUPS_SQL: &str = "
+WITH owner (login, old_group) AS (
+    SELECT login, 'viewer' FROM account
+    UNION
+    SELECT repo_owner, CASE owner_type WHEN 'User' THEN 'people' ELSE 'organizations' END FROM thread
+    WHERE NOT EXISTS (SELECT 1 FROM account WHERE login = repo_owner COLLATE NOCASE)
+)
+INSERT INTO alert_rule (scope, key, enabled)
+SELECT 'owner',
+    COALESCE((SELECT key FROM alert_rule WHERE scope = 'owner' AND key = login COLLATE NOCASE), login),
+    0
+FROM owner
+WHERE EXISTS (
+        SELECT 1 FROM alert_rule
+        WHERE scope = 'group' AND key IN ('viewer', 'organizations', 'people') AND enabled)
+    AND NOT EXISTS (SELECT 1 FROM alert_rule WHERE scope = 'group' AND key = old_group AND enabled)
+GROUP BY login COLLATE NOCASE
+ON CONFLICT (scope, key) DO UPDATE SET enabled = 0;
+
+INSERT INTO alert_rule (scope, key, enabled)
+SELECT 'group', 'repositories', MAX(enabled) FROM alert_rule
+WHERE scope = 'group' AND key IN ('viewer', 'organizations', 'people')
+GROUP BY scope
+ON CONFLICT (scope, key) DO UPDATE SET enabled = excluded.enabled;
+DELETE FROM alert_rule WHERE scope = 'group' AND key IN ('viewer', 'organizations', 'people');
+";
 const SVG_AVATAR_PREFIX: &str = "data:image/svg+xml";
 
 /// Which imported URLs are accepted. The caller builds this from its config, so this module needs
@@ -135,7 +165,7 @@ fn check_account(account: &BackupAccount, rules: &UrlRules) -> Result<(), Import
     let alert_rules_ok = account
         .alert_rules
         .iter()
-        .all(|rule| alert_rules::is_valid_key(rule.scope, &rule.key));
+        .all(|rule| is_old_owner_group(rule) || alert_rules::is_valid_key(rule.scope, &rule.key));
     if !alert_rules_ok {
         return Err(ImportFailure::damaged(ImportRefusal::AlertRule));
     }
@@ -144,6 +174,10 @@ fn check_account(account: &BackupAccount, rules: &UrlRules) -> Result<(), Import
         .threads
         .iter()
         .try_for_each(|t| check_thread(t, rules))
+}
+
+fn is_old_owner_group(rule: &BackupAlertRule) -> bool {
+    rule.scope == AlertScope::Group && OLD_OWNER_GROUPS.contains(&rule.key.as_str())
 }
 
 fn check_post(post: &BackupNewsPost) -> Result<(), ImportFailure> {
@@ -359,6 +393,8 @@ fn merge_account(
     for thread in &account.threads {
         merge_thread(tx, thread)?;
     }
+    // After the threads, because they name the owners.
+    tx.execute_batch(MERGE_OLD_OWNER_GROUPS_SQL)?;
     for event in &account.attention_events {
         tx.execute(
             "INSERT INTO attention_event
@@ -512,6 +548,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::alerts::AlertRules;
     use crate::backup::export::build;
     use crate::backup::format::ColorMode;
     use crate::db::test_support::temp_db;
@@ -1039,6 +1076,43 @@ mod tests {
         assert_eq!(enabled("your-prs"), Some(true));
         assert_eq!(enabled("octo/repo"), Some(false));
         assert_eq!(enabled("local-only"), Some(false));
+    }
+
+    #[test]
+    fn should_keep_the_same_owners_alerting_when_an_older_backup_has_three_owner_groups() {
+        // Whether the user's repositories, organizations, and people were On. The same ones alert after.
+        for on in [
+            [false, false, false],
+            [true, true, true],
+            [true, false, false],
+            [false, true, false],
+            [false, true, true],
+        ] {
+            let (_dir, mut conn) = temp_db();
+            add_account(&conn, 1, "octo");
+            add_thread(&conn, "1", "2026-01-02T00:00:00Z");
+            add_thread(&conn, "2", "2026-01-02T00:00:00Z");
+            conn.execute_batch(
+                "UPDATE thread SET repo_owner = 'acme', owner_type = 'Organization' WHERE id = '1';
+                 UPDATE thread SET repo_owner = 'bob', owner_type = 'User' WHERE id = '2';",
+            )
+            .unwrap();
+            let file = old_file(
+                4,
+                json!({ "alertRules": [
+                    { "scope": "group", "key": "viewer", "enabled": on[0] },
+                    { "scope": "group", "key": "organizations", "enabled": on[1] },
+                    { "scope": "group", "key": "people", "enabled": on[2] },
+                    { "scope": "owner", "key": "Bob", "enabled": true },
+                ] }),
+            );
+
+            merge_into(&mut conn, &validate_value(&file).unwrap()).unwrap();
+
+            let rules = AlertRules::from_rows(&alert_rules::list(&conn).unwrap());
+            let alerting = ["octo", "acme", "bob"].map(|owner| rules.resolve_repo(owner, "x/y"));
+            assert_eq!(alerting, on);
+        }
     }
 
     #[test]

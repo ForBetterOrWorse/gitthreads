@@ -32,7 +32,7 @@ describe('NavStrip', () => {
     useViewStore.setState({ nav: { kind: 'repo', repo: 'acme/web' } });
     renderStrip();
 
-    expect(button('Organizations, 1 unread')).toHaveAttribute('aria-current', 'page');
+    expect(button('Repositories, 1 unread')).toHaveAttribute('aria-current', 'page');
     expect(button('Inbox, 1 unread')).not.toHaveAttribute('aria-current');
   });
 
@@ -62,7 +62,7 @@ describe('NavStrip', () => {
   it('should name a button and a menu item with its unread count', async () => {
     const user = userEvent.setup();
     renderStrip();
-    act(() => button('Organizations, 1 unread').focus());
+    act(() => button('Repositories, 1 unread').focus());
 
     await user.keyboard('{Enter}');
 
@@ -77,7 +77,7 @@ describe('NavStrip', () => {
     await user.tab();
     expect(button('Inbox, 1 unread')).toHaveFocus();
     await user.keyboard('{End}');
-    expect(button('Organizations, 1 unread')).toHaveFocus();
+    expect(button('Repositories, 1 unread')).toHaveFocus();
     await user.keyboard('{ArrowUp}');
     expect(button('Need attention')).toHaveFocus();
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
@@ -87,14 +87,14 @@ describe('NavStrip', () => {
     await user.keyboard('{ArrowDown}');
     expect(screen.getByRole('menuitemradio', { name: 'web, 1 unread' })).toHaveFocus();
     await user.keyboard('{Escape}');
-    await waitFor(() => expect(button('Organizations, 1 unread')).toHaveFocus());
+    await waitFor(() => expect(button('Repositories, 1 unread')).toHaveFocus());
 
     // Primer remembers that a click opened the menu, so Right still has to reach an item.
-    await user.click(button('Organizations, 1 unread'));
+    await user.click(button('Repositories, 1 unread'));
     await user.keyboard('{Escape}{ArrowRight}');
     await waitFor(() => expect(screen.getByRole('menuitemradio', { name: 'api' })).toHaveFocus());
     await user.keyboard('{Escape}');
-    await waitFor(() => expect(button('Organizations, 1 unread')).toHaveFocus());
+    await waitFor(() => expect(button('Repositories, 1 unread')).toHaveFocus());
 
     await user.tab();
     expect(button('After')).toHaveFocus();

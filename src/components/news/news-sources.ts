@@ -9,7 +9,7 @@ import { useNewsStore } from '../../store/news-store';
 export const ALL_POSTS_ICON = RssIcon;
 export const BOOKMARKED_ICON = BookmarkIcon;
 
-/** `icon` marks the source where there is no room for its title, and in the filter menu. */
+/** `icon` marks the source in the sidebar in both forms, and in the filter menu. */
 export const NEWS_SOURCES: readonly { source: Source; title: string; icon: Icon }[] = [
   { source: 'changelog', title: 'Changelog', icon: GlobeIcon },
   { source: 'blog', title: 'Blog', icon: BookIcon },

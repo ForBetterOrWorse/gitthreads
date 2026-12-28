@@ -5,10 +5,6 @@ import type { NavKey } from '../store/view-store';
 import { ATTENTION_ORDER, type NavTree, type OwnerNode } from './build-nav-tree';
 import { ruleId } from './rule-id';
 
-export type OwnerGroupKey = keyof NavTree['groups'];
-
-export const OWNER_GROUP_KEYS: readonly OwnerGroupKey[] = ['viewer', 'organizations', 'people'];
-
 /** The rows the sidebar draws. Counts stay in the unfiltered `NavTree`, so turning a row off never changes a number. */
 export type SidebarShown = {
   bookmarked: boolean;
@@ -20,16 +16,16 @@ export type SidebarShown = {
   needAttention: boolean;
   /** Empty while Need attention is Off. */
   categories: AttentionCategory[];
-  /** A group is empty when it is Off or when every owner in it is Off. */
-  groups: NavTree['groups'];
+  /** Empty while Repositories is Off. */
+  owners: OwnerNode[];
 };
 
 function isOn(rows: SidebarRows, scope: AlertScope, key: string): boolean {
   return isSidebarRowOn(rows, ruleId(scope, key));
 }
 
-function shownOwners(rows: SidebarRows, groupKey: OwnerGroupKey, owners: OwnerNode[]): OwnerNode[] {
-  if (!isOn(rows, 'group', groupKey)) {
+function shownOwners(rows: SidebarRows, owners: OwnerNode[]): OwnerNode[] {
+  if (!isOn(rows, 'group', 'repositories')) {
     return [];
   }
   return owners.filter((owner) => isOn(rows, 'owner', owner.login)).map((owner) => ({ ...owner, repos: owner.repos.filter((repo) => isOn(rows, 'repo', repo.fullName)) }));
@@ -45,11 +41,7 @@ export function sidebarShown(tree: NavTree, rows: SidebarRows): SidebarShown {
     yourIssues: isOn(rows, 'group', 'your-issues'),
     needAttention,
     categories: needAttention ? ATTENTION_ORDER.filter((category) => isOn(rows, 'category', category)) : [],
-    groups: {
-      viewer: shownOwners(rows, 'viewer', tree.groups.viewer),
-      organizations: shownOwners(rows, 'organizations', tree.groups.organizations),
-      people: shownOwners(rows, 'people', tree.groups.people),
-    },
+    owners: shownOwners(rows, tree.owners),
   };
 }
 
@@ -68,16 +60,7 @@ export function isNavShown(nav: NavKey, tree: NavTree, rows: SidebarRows): boole
       return isOn(rows, 'group', nav.subject === 'pr' ? 'your-prs' : 'your-issues');
     case 'attention':
       return isOn(rows, 'group', 'need-attention') && (nav.category === undefined || isOn(rows, 'category', nav.category));
-    case 'repo': {
-      const repoKey = nav.repo.toLowerCase();
-      for (const groupKey of OWNER_GROUP_KEYS) {
-        const owner = tree.groups[groupKey].find((candidate) => candidate.repos.some((repo) => repo.fullName.toLowerCase() === repoKey));
-        if (owner !== undefined) {
-          return isOn(rows, 'group', groupKey) && isOn(rows, 'owner', owner.login) && isOn(rows, 'repo', nav.repo);
-        }
-      }
-      // A repo with no threads left is in no group, so only its own switch and its owner's apply.
-      return isOn(rows, 'owner', nav.repo.split('/')[0]) && isOn(rows, 'repo', nav.repo);
-    }
+    case 'repo':
+      return isOn(rows, 'group', 'repositories') && isOn(rows, 'owner', nav.repo.split('/')[0]) && isOn(rows, 'repo', nav.repo);
   }
 }

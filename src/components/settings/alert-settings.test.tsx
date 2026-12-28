@@ -61,9 +61,7 @@ const STORED_RULES: AlertRule[] = [
   { scope: 'group', key: 'your-prs', enabled: false },
   { scope: 'group', key: 'your-issues', enabled: true },
   { scope: 'group', key: 'bookmarked', enabled: false },
-  { scope: 'group', key: 'viewer', enabled: false },
-  { scope: 'group', key: 'organizations', enabled: true },
-  { scope: 'group', key: 'people', enabled: false },
+  { scope: 'group', key: 'repositories', enabled: true },
   ...CATEGORY_KEYS.map((key): AlertRule => ({ scope: 'category', key, enabled: true })),
   { scope: 'owner', key: 'Acme', enabled: false },
   { scope: 'repo', key: 'ACME/frontend', enabled: true },
@@ -96,11 +94,9 @@ describe('AlertSettings', () => {
     { page: 'bookmarked' as const, names: ['Bookmarked'] },
     {
       page: 'priority' as const,
-      names: ['Need attention', 'Mentioned you', 'Mentioned your team', 'Requested your review', 'Assigned you', 'Approval requests', 'Security alerts', 'Your PRs', 'Your issues'],
+      names: ['Your PRs', 'Your issues', 'Need attention', 'Mentioned you', 'Mentioned your team', 'Requested your review', 'Assigned you', 'Approval requests', 'Security alerts'],
     },
-    { page: 'viewer' as const, names: ['All your repositories'] },
-    { page: 'organizations' as const, names: ['All organizations', 'acme'] },
-    { page: 'people' as const, names: ['All people'] },
+    { page: 'repositories' as const, names: ['All repositories', 'octocat', 'octocat dotfiles', 'acme'] },
   ])('should list the $page rows in inbox sidebar order, under each switch that is on', async ({ page, names }) => {
     render(<AlertSettings page={page} />);
 
@@ -111,17 +107,15 @@ describe('AlertSettings', () => {
     names.forEach((name, index) => expect(toggles[index]).toHaveAccessibleName(name));
   });
 
-  it('should show an empty state when a group is on and has no owners', async () => {
-    const user = userEvent.setup();
-    render(<AlertSettings page="people" />);
+  it('should show an empty state when a group is on and has no repositories', async () => {
+    useInboxStore.setState({ threads: [] });
+    render(<AlertSettings page="repositories" />);
 
-    await user.click(await screen.findByRole('button', { name: 'All people' }));
-
-    expect(await screen.findByRole('heading', { level: 3, name: 'No people yet' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 3, name: 'No repositories yet' })).toBeInTheDocument();
   });
 
   it('should leave out the empty state when a group has owners', async () => {
-    render(<AlertSettings page="organizations" />);
+    render(<AlertSettings page="repositories" />);
 
     await screen.findByRole('button', { name: 'acme' });
     expect(screen.queryByRole('heading', { level: 3 })).not.toBeInTheDocument();
@@ -140,7 +134,7 @@ describe('AlertSettings', () => {
     expect(await screen.findByRole('button', { name: 'Bookmarked' })).toHaveAttribute('aria-pressed', 'false');
     view.unmount();
 
-    render(<AlertSettings page="organizations" />);
+    render(<AlertSettings page="repositories" />);
     expect(await screen.findByRole('button', { name: 'acme' })).toHaveAttribute('aria-pressed', 'false');
 
     await user.click(screen.getByRole('button', { name: 'acme' }));
@@ -176,31 +170,31 @@ describe('AlertSettings', () => {
 
   it('should hide and restore nested rows when their group is turned off and on', async () => {
     const user = userEvent.setup();
-    render(<AlertSettings page="organizations" />);
+    render(<AlertSettings page="repositories" />);
 
     await user.click(await screen.findByRole('button', { name: 'acme' }));
     expect(await screen.findByRole('button', { name: 'acme frontend' })).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'All organizations' }));
+    await user.click(screen.getByRole('button', { name: 'All repositories' }));
     await waitFor(() => expect(screen.queryByRole('button', { name: 'acme frontend' })).not.toBeInTheDocument());
 
-    await user.click(screen.getByRole('button', { name: 'All organizations' }));
+    await user.click(screen.getByRole('button', { name: 'All repositories' }));
     expect(await screen.findByRole('button', { name: 'acme frontend' })).toBeInTheDocument();
   });
 
   it('should turn the parents off when their last row on is turned off', async () => {
     const user = userEvent.setup();
-    render(<AlertSettings page="viewer" />);
+    render(<AlertSettings page="repositories" />);
 
-    await user.click(await screen.findByRole('button', { name: 'All your repositories' }));
-    await user.click(await screen.findByRole('button', { name: 'octocat' }));
+    await user.click(await screen.findByRole('button', { name: 'octocat dotfiles' }));
 
+    // `acme` is Off already, so nothing is left on.
     expect(saved).toEqual([
-      { scope: 'group', key: 'viewer', enabled: true },
+      { scope: 'repo', key: 'octocat/dotfiles', enabled: false },
       { scope: 'owner', key: 'octocat', enabled: false },
-      { scope: 'group', key: 'viewer', enabled: false },
+      { scope: 'group', key: 'repositories', enabled: false },
     ]);
-    await waitFor(() => expect(screen.getByRole('button', { name: 'All your repositories' })).toHaveAttribute('aria-pressed', 'false'));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'All repositories' })).toHaveAttribute('aria-pressed', 'false'));
   });
 
   it('should keep the parent on while another row under it is on', async () => {
@@ -231,9 +225,7 @@ describe('AlertSettings', () => {
 
   it.each([
     { page: 'priority' as const, name: 'Need attention', description: 'Turning this off stops alerts for all Need attention groups.' },
-    { page: 'viewer' as const, name: 'All your repositories', description: "Turning this off stops alerts for all your repositories. You'll still get alerts that match your other settings, such as Need attention." },
-    { page: 'organizations' as const, name: 'All organizations', description: "Turning this off stops alerts for all organizations. You'll still get alerts that match your other settings, such as Need attention." },
-    { page: 'people' as const, name: 'All people', description: "Turning this off stops alerts for all people's repositories. You'll still get alerts that match your other settings, such as Need attention." },
+    { page: 'repositories' as const, name: 'All repositories', description: "Turning this off stops alerts for all repositories. You'll still get alerts that match your other settings, such as Need attention." },
   ])('should describe the $name switch with what turning it off stops', async ({ page, name, description }) => {
     render(<AlertSettings page={page} />);
 
