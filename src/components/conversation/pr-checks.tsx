@@ -1,4 +1,4 @@
-import { AlertFillIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, DotFillIcon, GitMergeIcon, GitPullRequestDraftIcon, SkipIcon, StopIcon, XCircleFillIcon, XIcon } from '@primer/octicons-react';
+import { AlertFillIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, DotFillIcon, GitMergeIcon, GitPullRequestDraftIcon, SkipIcon, StackRemoveIcon, StopIcon, XCircleFillIcon, XIcon } from '@primer/octicons-react';
 import type { Icon } from '@primer/octicons-react';
 import { Label, Stack, VisuallyHidden } from '@primer/react';
 import { SkeletonText } from '@primer/react/experimental';
@@ -113,6 +113,11 @@ function MergeNotice({ icon: NoticeIcon, title, description }: { icon: Icon; tit
   );
 }
 
+/** A draft gives its own reason, so it is never also blocked by another one. The inbox row's draft state can be older than the stack's. */
+function isBlockedByDraft(checks: PullRequestChecks, isDraft: boolean): boolean {
+  return !isDraft && checks.stack !== null && checks.stack.entries.some((entry) => entry.isCurrent && entry.blockedByDraft);
+}
+
 function ChecksBox({ checks, isDraft }: { checks: PullRequestChecks; isDraft: boolean }) {
   const [expanded, setExpanded] = useState(true);
   const bodyId = useId();
@@ -124,6 +129,7 @@ function ChecksBox({ checks, isDraft }: { checks: PullRequestChecks; isDraft: bo
   const hidden = checks.totalCount - checks.checks.length;
   const hasChecks = checks.checks.length > 0;
   const result = overallResult(checks.state, checks.checks);
+  const blockedByDraft = isBlockedByDraft(checks, isDraft);
   const { Icon: ResultIcon, className: resultClass } = RESULT_APPEARANCE[result];
 
   // With reduced motion the body opens at once and no transition ends, so this reveals it. Otherwise the body has no height yet, and handleTransitionEnd reveals it.
@@ -143,7 +149,7 @@ function ChecksBox({ checks, isDraft }: { checks: PullRequestChecks; isDraft: bo
   return (
     <div className={styles.boxWrapper}>
       {hasChecks && (
-        <span className={`${styles.tile} ${result === 'passed' && !isDraft ? styles.statusSuccess : styles.tileNeutral}`} aria-hidden="true">
+        <span className={`${styles.tile} ${result === 'passed' && !isDraft && !blockedByDraft ? styles.statusSuccess : styles.tileNeutral}`} aria-hidden="true">
           <GitMergeIcon size={24} />
         </span>
       )}
@@ -180,6 +186,7 @@ function ChecksBox({ checks, isDraft }: { checks: PullRequestChecks; isDraft: bo
         )}
         {checks.mergeConflicts && <MergeNotice icon={AlertFillIcon} title="This branch has conflicts that must be resolved" />}
         {isDraft && <MergeNotice icon={GitPullRequestDraftIcon} title="This pull request is still a work in progress" description="Draft pull requests can't be merged." />}
+        {blockedByDraft && <MergeNotice icon={StackRemoveIcon} title="This pull request can't be merged yet" description="A pull request below it in the stack is still a draft." />}
       </div>
     </div>
   );
@@ -304,8 +311,8 @@ export function PrChecks({ className, shown, isDraft = false, threadId, updatedA
     }
   }
 
-  // A pull request that has no checks and no conflicts, and is no draft, has nothing to show.
-  if (!shown || pullRequestError !== null || (entry === null && !loading && data !== null && data.checks.length === 0 && !data.mergeConflicts && !isDraft)) {
+  // A pull request that has no checks and no conflicts, is no draft, and isn't blocked by one, has nothing to show.
+  if (!shown || pullRequestError !== null || (entry === null && !loading && data !== null && data.checks.length === 0 && !data.mergeConflicts && !isDraft && !isBlockedByDraft(data, isDraft))) {
     return null;
   }
 

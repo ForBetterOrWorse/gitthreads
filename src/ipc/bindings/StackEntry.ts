@@ -22,4 +22,9 @@ checkStatus: ThreadCheckStatus | null,
 /**
  * Whether this is the pull request whose checks were read.
  */
-isCurrent: boolean, };
+isCurrent: boolean, 
+/**
+ * Whether this open pull request is ready for review but can't merge, because one below it in
+ * the stack is a draft. `false` doesn't mean that it can merge.
+ */
+blockedByDraft: boolean, };

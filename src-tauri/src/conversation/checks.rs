@@ -345,7 +345,18 @@ fn parse_stack_entry(
             .filter(|_| state == SubjectState::Open)
             .map(CheckStatusRollup::status),
         is_current: entry.number == current_number,
+        blocked_by_draft: false,
     })
+}
+
+/// A stack merges from the bottom up, so a draft holds back every pull request above it.
+fn mark_blocked_by_draft(entries: &mut [StackEntry]) {
+    let mut draft_below = false;
+    for entry in entries.iter_mut().rev() {
+        entry.blocked_by_draft =
+            draft_below && entry.state == SubjectState::Open && !entry.is_draft;
+        draft_below |= entry.is_draft;
+    }
 }
 
 fn parse_stack(stack: RawStack, repo_url: &str, current_number: i64) -> PullRequestStack {
@@ -357,15 +368,17 @@ fn parse_stack(stack: RawStack, repo_url: &str, current_number: i64) -> PullRequ
         .flatten()
         .collect();
     entries.sort_by_key(|entry| Reverse(entry.position));
+    let mut entries: Vec<StackEntry> = entries
+        .into_iter()
+        .filter_map(|entry| entry.pull_request)
+        .filter_map(|entry| parse_stack_entry(entry, repo_url, current_number))
+        .collect();
+    mark_blocked_by_draft(&mut entries);
     PullRequestStack {
         number: stack.number,
         url: format!("{repo_url}/stack/{}", stack.number),
         base_ref_name: stack.base_ref_name,
-        entries: entries
-            .into_iter()
-            .filter_map(|entry| entry.pull_request)
-            .filter_map(|entry| parse_stack_entry(entry, repo_url, current_number))
-            .collect(),
+        entries,
     }
 }
 
@@ -866,6 +879,7 @@ mod tests {
             is_draft: false,
             check_status: None,
             is_current: false,
+            blocked_by_draft: false,
         }
     }
 
@@ -916,6 +930,30 @@ mod tests {
                 ],
             }
         );
+    }
+
+    #[test]
+    fn should_block_every_ready_pull_request_above_a_draft() {
+        let data = with_stack(json!([
+            stack_entry(1, 1, json!({"state": "MERGED", "isDraft": true})),
+            stack_entry(2, 2, json!({})),
+            stack_entry(3, 3, json!({"isDraft": true})),
+            stack_entry(4, 4, json!({})),
+            stack_entry(5, 5, json!({"isDraft": true})),
+            stack_entry(6, 6, json!({"state": "CLOSED"})),
+            stack_entry(7, 7, json!({})),
+        ]));
+
+        let blocked: Vec<i64> = parsed(&data)
+            .stack
+            .unwrap()
+            .entries
+            .into_iter()
+            .filter(|entry| entry.blocked_by_draft)
+            .map(|entry| entry.number)
+            .collect();
+
+        assert_eq!(blocked, [7, 4]);
     }
 
     #[test]

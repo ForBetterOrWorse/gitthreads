@@ -10,7 +10,7 @@ import { makeConversation, makeThread } from './conversation-fixtures';
 import { ConversationPane } from './conversation-pane';
 
 function entry(number: number, title: string, overrides: Partial<StackEntry> = {}): StackEntry {
-  return { number, title, url: `https://github.com/acme/frontend/pull/${number}`, headRefName: `branch-${number}`, state: 'open', isDraft: false, checkStatus: null, isCurrent: false, ...overrides };
+  return { number, title, url: `https://github.com/acme/frontend/pull/${number}`, headRefName: `branch-${number}`, state: 'open', isDraft: false, checkStatus: null, isCurrent: false, blockedByDraft: false, ...overrides };
 }
 
 const stack: PullRequestStack = {
@@ -70,6 +70,17 @@ describe('StackBox', () => {
       ['Top change', 'https://github.com/acme/frontend/pull/43'],
       ['Bottom change', 'https://github.com/acme/frontend/pull/41'],
     ]);
+  });
+
+  it('should say that a pull request without checks is blocked by a draft below it', async () => {
+    const blockedStack = { ...stack, entries: [entry(42, 'Ready change', { isCurrent: true, blockedByDraft: true }), entry(41, 'Draft change', { isDraft: true })] };
+    installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => makeConversation(), fetch_pr_checks: () => ({ ...checks, state: null, checks: [], totalCount: 0, stack: blockedStack }) });
+    render(<ConversationPane />);
+
+    const current = within(await stackBox()).getByRole('listitem', { current: true });
+
+    expect(within(current).getByText('Blocked downstack')).toBeVisible();
+    expect(within(screen.getByRole('region', { name: 'PR checks' })).getByText('A pull request below it in the stack is still a draft.')).toBeVisible();
   });
 
   // `findByRole` fails when the stack shows twice.

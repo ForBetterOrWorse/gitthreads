@@ -2420,6 +2420,9 @@ pub struct StackEntry {
     pub check_status: Option<ThreadCheckStatus>,
     /// Whether this is the pull request whose checks were read.
     pub is_current: bool,
+    /// Whether this open pull request is ready for review but can't merge, because one below it in
+    /// the stack is a draft. `false` doesn't mean that it can merge.
+    pub blocked_by_draft: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, thiserror::Error, TS)]

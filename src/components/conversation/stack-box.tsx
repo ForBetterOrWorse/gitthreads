@@ -1,3 +1,4 @@
+import { NoEntryFillIcon } from '@primer/octicons-react';
 import { BranchName, Label } from '@primer/react';
 import { useId } from 'react';
 import type { StackEntry } from '../../ipc/bindings/StackEntry';
@@ -15,16 +16,14 @@ function StackRow({ entry, checkStatus }: { entry: StackEntry; checkStatus: Thre
   const visual = pullRequestVisual(entry.state, entry.isDraft);
   const check = entry.state !== 'open' || checkStatus === null ? null : CHECK_VISUALS[checkStatus];
   return (
-    <li className={styles.row} data-state={entry.state} aria-current={entry.isCurrent ? 'true' : undefined}>
-      <span className={styles.rail}>
-        <ToneIcon icon={visual.icon} tone={visual.tone} />
-      </span>
+    <li className={styles.row} data-state={entry.state} data-blocked={entry.blockedByDraft} aria-current={entry.isCurrent ? 'true' : undefined}>
+      <span className={styles.rail}>{entry.blockedByDraft ? <NoEntryFillIcon size={12} className={styles.blockedIcon} /> : <ToneIcon icon={visual.icon} tone={visual.tone} />}</span>
       <div className={styles.content}>
         <div className={styles.text}>
           <div className={styles.title}>{entry.isCurrent ? entry.title : <ExternalLink url={entry.url}>{entry.title}</ExternalLink>}</div>
           <div className={styles.meta}>{`#${entry.number} · ${entry.headRefName}`}</div>
         </div>
-        {(visual.state !== null || check !== null) && (
+        {(visual.state !== null || check !== null || entry.blockedByDraft) && (
           <div className={styles.status}>
             {/* The check status comes first, so the state pills line up at the end of the rows. */}
             {check !== null && <ToneIcon icon={check.icon} tone={check.tone} label={check.label} />}
@@ -41,6 +40,11 @@ function StackRow({ entry, checkStatus }: { entry: StackEntry; checkStatus: Thre
             {entry.isDraft && (
               <Label variant="secondary" className={`${styles.pill} ${styles.pillDraft}`}>
                 Draft
+              </Label>
+            )}
+            {entry.blockedByDraft && (
+              <Label variant="attention" className={`${styles.pill} ${styles.pillBlocked}`}>
+                Blocked downstack
               </Label>
             )}
           </div>

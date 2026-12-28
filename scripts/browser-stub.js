@@ -69,6 +69,8 @@
     thread('stack-closed', 'Export to a spreadsheet', 142, recent(5, { subjectState: 'closed' })),
     thread('stack-draft', 'Show unread counts in the menu', 152, recent(6, { isDraft: true, checkStatus: 'passing' })),
     thread('stack-draft-quiet', 'Add the menu', 151, recent(7, { isDraft: true })),
+    thread('stack-blocked', 'Filter the audit log by person', 163, recent(8, { checkStatus: 'passing' })),
+    thread('stack-blocked-quiet', 'Show the audit log', 162, recent(9)),
     thread('plain', 'Add keyboard support to the date picker', 101, { checkStatus: 'passing' }),
     thread('unread', 'Speed up the build cache', 102, { unread: true, activityAt: at(-HOUR), updates: ['commented'] }),
     thread('due', 'Fix the flaky sign-in test', 103, { reminder: { dueAt: at(-HOUR), isDue: true, leavesAt: null } }),
@@ -176,6 +178,7 @@
     isDraft: false,
     checkStatus: null,
     isCurrent: false,
+    blockedByDraft: false,
     ...extra,
   });
   const stack = (number, currentNumber, entries) => ({
@@ -197,6 +200,11 @@
     entry(140, 'Store the export format', 'export/format', { state: 'merged' }),
   ];
   const menuStack = [entry(152, 'Show unread counts in the menu', 'menu/unread-counts', { isDraft: true, checkStatus: 'passing' }), entry(151, 'Add the menu', 'menu/base', { isDraft: true })];
+  const auditStack = [
+    entry(163, 'Filter the audit log by person', 'audit/filter', { checkStatus: 'passing', blockedByDraft: true }),
+    entry(162, 'Show the audit log', 'audit/page', { blockedByDraft: true }),
+    entry(161, 'Record every settings change', 'audit/record', { isDraft: true, checkStatus: 'passing' }),
+  ];
   const stacks = {
     'stack-open': stack(7, 123, exportStack),
     'stack-quiet': stack(9, 141, settingsStack),
@@ -205,6 +213,8 @@
     'stack-closed': stack(9, 142, settingsStack),
     'stack-draft': stack(10, 152, menuStack),
     'stack-draft-quiet': stack(10, 151, menuStack),
+    'stack-blocked': stack(11, 163, auditStack),
+    'stack-blocked-quiet': stack(11, 162, auditStack),
   };
   const run = (name, status, conclusion, isRequired = false) => ({
     name,
@@ -220,6 +230,7 @@
   const checkRuns = {
     plain: [run('lint', 'completed', 'success')],
     'stack-draft': [run('lint', 'completed', 'success')],
+    'stack-blocked': [run('lint', 'completed', 'success')],
     'stack-open': [run('lint', 'completed', 'success'), run('security scan', 'expected', null, true)],
   };
   const branches = {

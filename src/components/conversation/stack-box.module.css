@@ -95,6 +95,15 @@
   background-color: var(--borderColor-done-muted);
 }
 
+.row[data-blocked='true'] .rail::after,
+.row[data-blocked='true'] + .row .rail::before {
+  background-color: var(--borderColor-attention-muted);
+}
+
+.blockedIcon {
+  color: var(--fgColor-attention);
+}
+
 .ring {
   box-sizing: border-box;
   inline-size: var(--base-size-8);
@@ -156,6 +165,10 @@
 
 .pillDraft {
   background-color: var(--bgColor-neutral-muted);
+}
+
+.pillBlocked {
+  background-color: var(--bgColor-attention-muted);
 }
 
 .base {

@@ -38,7 +38,7 @@ The checks request also says when the pull request last changed, so a saved conv
 
 - **It sits at the bottom of the conversation, after the timeline.** The "New since you last read" divider marks everything below it as new. With the section last, a divider at a new comment covers the section too, so one divider serves both. GitHub is testing a layout with checks at the top (observed 2026-12-05). If it ships to everyone, reconsider this placement and how the divider marks the section.
 - **A second divider marks checks that changed.** It shows above the section only when the pull request is unread, no timeline item is new, and a check started or finished after the anchor. The pane never shows two dividers, and a divider means "everything below is new". The stack box is the exception: it sits below this divider, which marks only the PR checks section. The wording says "changed" and not "failed", because the checks may have passed since.
-- **On a draft, the section says that it can't be merged,** even when the head commit has no checks. Without that, passing checks would read as ready to merge.
+- **On a draft, the section says that it can't be merged,** even when the head commit has no checks. Without that, passing checks would read as ready to merge. A pull request above a draft in its stack gets its own message for the same reason.
 - **The newest commit in the timeline shows the live overall result.** The saved conversation keeps each commit's result, but a finished check doesn't move the thread's update time, so the saved mark could say checks are still running while the section below says they passed. Until the checks request answers, or after it fails, the commit shows its saved mark.
 - **Lost access describes the pull request, not its checks.** When the checks request learns that the user lost access or the pull request is gone, the section disappears and the pane shows the error above the saved conversation.
 
@@ -57,11 +57,13 @@ A pull request that belongs to a GitHub stack ends its conversation with the sta
 - **It shows on merged and closed pull requests too,** unlike PR checks, because the rest of the stack can still be waiting after this one is done.
 - **The stack comes with the PR checks request and is never stored,** so it costs no request of its own. When GitHub refuses only the stack, the checks still show.
 - **The open pull request's row agrees with the PR checks section.** Both use the same result, which counts expected checks.
+- **A draft blocks every pull request above it.** Each open one above it that is not a draft itself says "Blocked downstack" in the stack box. When the open pull request is blocked, the PR checks section also says why, even with no checks, because its own passing checks would read as ready to merge.
 
 Known gaps:
 
 - The other pull requests' states and check statuses are as old as the last checks request. Opening the pull request again refreshes them.
 - Another pull request can read as passing while a required check hasn't started, because the app reads only the open pull request's checks in full.
+- "Blocked downstack" covers only drafts. A pull request held back by missing reviews, conflicts, or failing checks lower in the stack doesn't say so, because the app doesn't load the reviews, conflicts, or required checks of the others.
 - When the stack can't be read, nothing says that it is missing. On an open pull request, a failed checks request shows its error in the PR checks section. On a merged or closed one, it shows nothing. The conversation is complete without the stack.
 - The collapsed Need attention view shows no stack, because it sends no checks request.
 - The app reads only the first page of a stack. The box's heading links to the whole stack on GitHub.
