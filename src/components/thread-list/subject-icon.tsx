@@ -108,9 +108,9 @@ export function subjectVisual(thread: Thread): SubjectVisual {
   return { icon: SUBJECT_ICONS[thread.subjectType], tone: 'muted', state: null };
 }
 
-/** A row's state icon in its tone, for use outside a list. */
-export function ToneIcon({ icon: Visual, tone }: { icon: Icon; tone: SubjectVisual['tone'] | 'attention' }) {
-  return <Visual className={styles.icon} data-tone={tone} />;
+/** A row's state icon in its tone, for use outside a list. Pass `label` when no text beside the icon says what it means. */
+export function ToneIcon({ icon: Visual, tone, label }: { icon: Icon; tone: SubjectVisual['tone'] | 'attention'; label?: string }) {
+  return <Visual className={styles.icon} data-tone={tone} aria-label={label} />;
 }
 
 /** The icon a thread's row shows, for use outside a list. */

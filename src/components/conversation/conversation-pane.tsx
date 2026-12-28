@@ -27,7 +27,7 @@ import { NewUpdatesBanner } from './new-updates-banner';
 import { NothingOpen } from './nothing-open';
 import { PrChecks } from './pr-checks';
 import type { StackReport } from './pr-checks';
-import { StackBox } from './stack-box';
+import { StackBox, StackSection } from './stack-box';
 import { useAttentionExpansion } from './use-attention-expansion';
 import { useConversation } from './use-conversation';
 import type { FetchError } from '../../hooks/use-github-fetch';
@@ -268,6 +268,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
     // With a branch to delete, the Delete branch box at the top already says how the pull request ended.
     const showsFinishedPrompt = isFinished && conversation.branch === null;
     const shownStack = liveStack?.threadId === thread.id ? liveStack.report : null;
+    const stackFooter = shownStack === null ? undefined : <StackSection stack={shownStack.stack} result={shownStack.result} />;
     body =
       collapse !== undefined ? (
         <ConversationTimeline key={item?.key} conversation={conversation} collapse={collapse} />
@@ -287,6 +288,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
               key={`checks:${thread.id}`}
               className={styles.endBox}
               shown={!isFinished}
+              isDraft={thread.isDraft}
               threadId={thread.id}
               updatedAt={thread.updatedAt}
               checksUrl={`${conversation.htmlUrl}/checks`}
@@ -298,8 +300,8 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
               statedAbove={statedAboveChecks}
             />
           )}
-          {showsFinishedPrompt && <div className={conversation.state === 'merged' ? styles.mergedPrompt : styles.endBox}>{conversation.state === 'merged' ? <MergedPrompt /> : <ClosedPrompt />}</div>}
-          {shownStack !== null && <StackBox className={`${styles.endBox} ${styles.stackBox}`} stack={shownStack.stack} result={shownStack.result} />}
+          {showsFinishedPrompt && <div className={conversation.state === 'merged' ? styles.mergedPrompt : styles.endBox}>{conversation.state === 'merged' ? <MergedPrompt footer={stackFooter} /> : <ClosedPrompt footer={stackFooter} />}</div>}
+          {shownStack !== null && !showsFinishedPrompt && <StackBox className={`${styles.endBox} ${styles.stackBox}`} stack={shownStack.stack} result={shownStack.result} />}
         </>
       );
   } else if (missing) {

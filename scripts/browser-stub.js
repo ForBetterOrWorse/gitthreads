@@ -66,6 +66,9 @@
     thread('stack-quiet', 'Add the export settings page', 141, recent(2)),
     thread('stack-merged', 'Read the invoice totals from the new table', 132, recent(3, { subjectState: 'merged' })),
     thread('stack-branch', 'Create the invoice totals table', 131, recent(4, { subjectState: 'merged', branchDeletable: true })),
+    thread('stack-closed', 'Export to a spreadsheet', 142, recent(5, { subjectState: 'closed' })),
+    thread('stack-draft', 'Show unread counts in the menu', 152, recent(6, { isDraft: true, checkStatus: 'passing' })),
+    thread('stack-draft-quiet', 'Add the menu', 151, recent(7, { isDraft: true })),
     thread('plain', 'Add keyboard support to the date picker', 101, { checkStatus: 'passing' }),
     thread('unread', 'Speed up the build cache', 102, { unread: true, activityAt: at(-HOUR), updates: ['commented'] }),
     thread('due', 'Fix the flaky sign-in test', 103, { reminder: { dueAt: at(-HOUR), isDue: true, leavesAt: null } }),
@@ -193,11 +196,15 @@
     entry(141, 'Add the export settings page', 'export/settings', { checkStatus: null }),
     entry(140, 'Store the export format', 'export/format', { state: 'merged' }),
   ];
+  const menuStack = [entry(152, 'Show unread counts in the menu', 'menu/unread-counts', { isDraft: true, checkStatus: 'passing' }), entry(151, 'Add the menu', 'menu/base', { isDraft: true })];
   const stacks = {
     'stack-open': stack(7, 123, exportStack),
     'stack-quiet': stack(9, 141, settingsStack),
     'stack-merged': stack(8, 132, invoiceStack),
     'stack-branch': stack(8, 131, invoiceStack),
+    'stack-closed': stack(9, 142, settingsStack),
+    'stack-draft': stack(10, 152, menuStack),
+    'stack-draft-quiet': stack(10, 151, menuStack),
   };
   const run = (name, status, conclusion, isRequired = false) => ({
     name,
@@ -212,6 +219,7 @@
   });
   const checkRuns = {
     plain: [run('lint', 'completed', 'success')],
+    'stack-draft': [run('lint', 'completed', 'success')],
     'stack-open': [run('lint', 'completed', 'success'), run('security scan', 'expected', null, true)],
   };
   const branches = {

@@ -1,4 +1,4 @@
-import { AlertFillIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, DotFillIcon, GitMergeIcon, SkipIcon, StopIcon, XCircleFillIcon, XIcon } from '@primer/octicons-react';
+import { AlertFillIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, DotFillIcon, GitMergeIcon, GitPullRequestDraftIcon, SkipIcon, StopIcon, XCircleFillIcon, XIcon } from '@primer/octicons-react';
 import type { Icon } from '@primer/octicons-react';
 import { Label, Stack, VisuallyHidden } from '@primer/react';
 import { SkeletonText } from '@primer/react/experimental';
@@ -98,7 +98,22 @@ function CheckGroups({ groups }: { groups: CheckGroup[] }) {
   return groups.map(({ category, checks }) => <CollapsibleGroup key={category} checks={checks} />);
 }
 
-function ChecksBox({ checks }: { checks: PullRequestChecks }) {
+/** Something other than a check that keeps the pull request from merging. */
+function MergeNotice({ icon: NoticeIcon, title, description }: { icon: Icon; title: string; description?: string }) {
+  return (
+    <Stack direction="horizontal" align={description === undefined ? 'center' : 'start'} gap="condensed" padding="normal" className={styles.notice}>
+      <span className={styles.noticeIcon} aria-hidden="true">
+        <NoticeIcon size={16} />
+      </span>
+      <div className={styles.summary}>
+        <span className={styles.heading}>{title}</span>
+        {description !== undefined && <span className={styles.counts}>{description}</span>}
+      </div>
+    </Stack>
+  );
+}
+
+function ChecksBox({ checks, isDraft }: { checks: PullRequestChecks; isDraft: boolean }) {
   const [expanded, setExpanded] = useState(true);
   const bodyId = useId();
   const headingId = useId();
@@ -128,7 +143,7 @@ function ChecksBox({ checks }: { checks: PullRequestChecks }) {
   return (
     <div className={styles.boxWrapper}>
       {hasChecks && (
-        <span className={`${styles.tile} ${result === 'passed' ? styles.statusSuccess : styles.tileNeutral}`} aria-hidden="true">
+        <span className={`${styles.tile} ${result === 'passed' && !isDraft ? styles.statusSuccess : styles.tileNeutral}`} aria-hidden="true">
           <GitMergeIcon size={24} />
         </span>
       )}
@@ -163,14 +178,8 @@ function ChecksBox({ checks }: { checks: PullRequestChecks }) {
             </div>
           </>
         )}
-        {checks.mergeConflicts && (
-          <Stack direction="horizontal" align="center" gap="normal" padding="normal" className={hasChecks ? styles.conflictSeparated : undefined}>
-            <span className={styles.conflictIcon} aria-hidden="true">
-              <AlertFillIcon size={16} />
-            </span>
-            <span className={styles.heading}>This branch has conflicts that must be resolved</span>
-          </Stack>
-        )}
+        {checks.mergeConflicts && <MergeNotice icon={AlertFillIcon} title="This branch has conflicts that must be resolved" />}
+        {isDraft && <MergeNotice icon={GitPullRequestDraftIcon} title="This pull request is still a work in progress" description="Draft pull requests can't be merged." />}
       </div>
     </div>
   );
@@ -189,6 +198,8 @@ type PrChecksProps = {
   className?: string;
   /** `false` on a merged or closed pull request, whose checks can no longer block anything. They still load, because the answer also reports the head commit's result, an outdated conversation, and lost access. */
   shown: boolean;
+  /** A draft can't merge, so the section says so even when the head commit has no checks. */
+  isDraft?: boolean;
   threadId: string;
   /** The thread's update time. When it moves, the checks are fetched again. */
   updatedAt: string;
@@ -214,7 +225,7 @@ function describesPullRequest(error: FetchError): boolean {
 }
 
 /** Fetches the pull request's current checks when it mounts and again when the thread updates, held while the window is hidden. It stores none of them. */
-export function PrChecks({ className, shown, threadId, updatedAt, checksUrl, changedSince = null, onPullRequestError, onHeadCommit, onStack, onConversationOutdated, statedAbove }: PrChecksProps) {
+export function PrChecks({ className, shown, isDraft = false, threadId, updatedAt, checksUrl, changedSince = null, onPullRequestError, onHeadCommit, onStack, onConversationOutdated, statedAbove }: PrChecksProps) {
   async function fetchChecks(id: string): Promise<PullRequestChecks> {
     const answer = await fetchPrChecks(id);
     // Rust reports a change once, because it drops the saved copy then. So the pane is told here, even when the answer comes too late to show.
@@ -293,8 +304,8 @@ export function PrChecks({ className, shown, threadId, updatedAt, checksUrl, cha
     }
   }
 
-  // A pull request whose head commit has no checks and no conflicts has nothing to show.
-  if (!shown || pullRequestError !== null || (entry === null && !loading && data !== null && data.checks.length === 0 && !data.mergeConflicts)) {
+  // A pull request that has no checks and no conflicts, and is no draft, has nothing to show.
+  if (!shown || pullRequestError !== null || (entry === null && !loading && data !== null && data.checks.length === 0 && !data.mergeConflicts && !isDraft)) {
     return null;
   }
 
@@ -309,7 +320,7 @@ export function PrChecks({ className, shown, threadId, updatedAt, checksUrl, cha
       </div>
     );
   } else {
-    content = <ChecksBox checks={data} />;
+    content = <ChecksBox checks={data} isDraft={isDraft} />;
   }
 
   // A failed refetch keeps the old data, which the divider must not describe.

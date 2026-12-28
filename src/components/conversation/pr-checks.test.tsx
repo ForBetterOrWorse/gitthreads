@@ -112,6 +112,15 @@ describe('PrChecks', () => {
     expect(screen.queryByRole('link', { name: 'CI / skip (pull_request)' })).not.toBeInTheDocument();
   });
 
+  it('should say that a draft cannot be merged when the commit has no checks', async () => {
+    installTauriMocks({ fetch_pr_checks: () => checks({ state: null }) });
+    render(
+      <PrChecks shown isDraft threadId="t1" updatedAt={UPDATED_AT} checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} onHeadCommit={() => undefined} onStack={() => undefined} onConversationOutdated={() => undefined} statedAbove={[]} />
+    );
+
+    expect(await screen.findByText("Draft pull requests can't be merged.")).toBeVisible();
+  });
+
   it('should show nothing when the commit has no checks', async () => {
     installTauriMocks({ fetch_pr_checks: () => checks({ state: null }) });
     render(<PrChecks shown threadId="t1" updatedAt={UPDATED_AT} checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} onHeadCommit={() => undefined} onStack={() => undefined} onConversationOutdated={() => undefined} statedAbove={[]} />);

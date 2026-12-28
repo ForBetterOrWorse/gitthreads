@@ -31,6 +31,8 @@ const checks: PullRequestChecks = {
   stack,
 };
 
+const BRANCH = { name: 'branch-42', refId: 'ref-1', repoNameWithOwner: 'acme/frontend' };
+
 function stackBox() {
   return screen.findByRole('region', { name: 'Stack #7' });
 }
@@ -47,7 +49,7 @@ describe('StackBox', () => {
 
     const current = within(await stackBox()).getByRole('listitem', { current: true });
 
-    expect(current).toHaveTextContent('Checks running');
+    expect(within(current).getByRole('img', { name: 'Checks running' })).toBeVisible();
   });
 
   it('should list the stack top first, then the base branch, and link every pull request but the current one', async () => {
@@ -70,9 +72,14 @@ describe('StackBox', () => {
     ]);
   });
 
-  it('should show on a merged pull request whose branch can still be deleted', async () => {
-    const branch = { name: 'branch-42', refId: 'ref-1', repoNameWithOwner: 'acme/frontend' };
-    installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => makeConversation({ state: 'merged', branch }), fetch_pr_checks: () => checks });
+  // `findByRole` fails when the stack shows twice.
+  it.each([
+    { name: 'a merged pull request', state: 'merged', branch: null },
+    { name: 'a merged pull request whose branch can still be deleted', state: 'merged', branch: BRANCH },
+    { name: 'a closed pull request', state: 'closed', branch: null },
+    { name: 'a closed pull request whose branch can still be deleted', state: 'closed', branch: BRANCH },
+  ] as const)('should show once on $name', async ({ state, branch }) => {
+    installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => makeConversation({ state, branch }), fetch_pr_checks: () => checks });
     render(<ConversationPane />);
 
     expect(await stackBox()).toBeInTheDocument();

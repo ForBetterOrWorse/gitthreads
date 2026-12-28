@@ -1,15 +1,19 @@
-.box {
+.section {
   padding-block: var(--base-size-8);
+  background-color: var(--bgColor-inset);
+}
+
+.box {
+  overflow: hidden;
   border: var(--borderWidth-thin) solid var(--borderColor-default);
   border-radius: var(--borderRadius-medium);
-  background-color: var(--bgColor-inset);
 }
 
 .boxDone {
   border-color: var(--borderColor-done-emphasis);
 }
 
-.box .heading {
+.section .heading {
   padding-block: var(--base-size-4);
   padding-inline: var(--base-size-16);
   font-size: var(--text-body-size-small);
@@ -131,20 +135,27 @@
   font-size: var(--text-body-size-small);
 }
 
-.status,
-.check {
+.status {
   display: flex;
   align-items: center;
-}
-
-.status {
   gap: var(--base-size-8);
-  color: var(--fgColor-muted);
-  font-size: var(--text-body-size-small);
 }
 
-.check {
-  gap: var(--base-size-4);
+/* Primer's Label is an outline with no fill. */
+.pill {
+  border-color: transparent;
+}
+
+.pillMerged {
+  background-color: var(--bgColor-done-muted);
+}
+
+.pillClosed {
+  background-color: var(--bgColor-danger-muted);
+}
+
+.pillDraft {
+  background-color: var(--bgColor-neutral-muted);
 }
 
 .base {

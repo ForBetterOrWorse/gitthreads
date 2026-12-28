@@ -13,31 +13,36 @@ type PanelPromptProps = {
   description?: ReactNode;
   descriptionId?: string;
   actions?: ReactNode;
+  /** A section inside the box, below the title and actions. */
+  footer?: ReactNode;
   /** For a result that replaces the button that held focus: the box takes focus and is named by `label`. */
   focus?: { ref: Ref<HTMLElement>; label: string };
 };
 
 /** A bordered box with a title, an optional description, and actions, with an optional icon tile. The tile sits inside the box's start edge when the pane is narrow and outside it from 768px. */
-export function PanelPrompt({ tile, borderTone, title, description, descriptionId, actions, focus }: PanelPromptProps) {
+export function PanelPrompt({ tile, borderTone, title, description, descriptionId, actions, footer, focus }: PanelPromptProps) {
   const boxClass = borderTone === 'done' ? `${styles.box} ${styles.boxDone}` : styles.box;
   const content = (
     <>
-      {tile && (
-        <span className={`${styles.tile} ${TILE_TONES[tile.tone]}`} aria-hidden="true">
-          {tile.icon}
-        </span>
-      )}
-      <div className={styles.text}>
-        <Title level="section" as="h3">
-          {title}
-        </Title>
-        {description !== undefined && (
-          <p id={descriptionId} className={styles.description}>
-            {description}
-          </p>
+      <div className={styles.header}>
+        {tile && (
+          <span className={`${styles.tile} ${TILE_TONES[tile.tone]}`} aria-hidden="true">
+            {tile.icon}
+          </span>
         )}
+        <div className={styles.text}>
+          <Title level="section" as="h3">
+            {title}
+          </Title>
+          {description !== undefined && (
+            <p id={descriptionId} className={styles.description}>
+              {description}
+            </p>
+          )}
+        </div>
+        {actions !== undefined && <div className={styles.actions}>{actions}</div>}
       </div>
-      {actions !== undefined && <div className={styles.actions}>{actions}</div>}
+      {footer !== undefined && <div className={styles.footer}>{footer}</div>}
     </>
   );
   return (

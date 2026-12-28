@@ -14,9 +14,8 @@
   padding: var(--base-size-16);
 }
 
-/* Space between the stack box and a box above it. A finished pull request's box has its own margin, which collapses with this one. */
-.endBox + .stackBox,
-.mergedPrompt + .stackBox {
+/* Space between the stack box and the PR checks section above it. */
+.endBox + .stackBox {
   margin-block-start: var(--stack-gap-normal);
 }
 

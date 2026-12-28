@@ -26,14 +26,22 @@ function StackRow({ entry, checkStatus }: { entry: StackEntry; checkStatus: Thre
         </div>
         {(visual.state !== null || check !== null) && (
           <div className={styles.status}>
-            {entry.state === 'merged' && <Label variant="done">Merged</Label>}
-            {entry.state === 'closed' && <Label variant="danger">Closed</Label>}
-            {entry.isDraft && <Label variant="secondary">Draft</Label>}
-            {check !== null && (
-              <span className={styles.check}>
-                <ToneIcon icon={check.icon} tone={check.tone} />
-                {check.label}
-              </span>
+            {/* The check status comes first, so the state pills line up at the end of the rows. */}
+            {check !== null && <ToneIcon icon={check.icon} tone={check.tone} label={check.label} />}
+            {entry.state === 'merged' && (
+              <Label variant="done" className={`${styles.pill} ${styles.pillMerged}`}>
+                Merged
+              </Label>
+            )}
+            {entry.state === 'closed' && (
+              <Label variant="danger" className={`${styles.pill} ${styles.pillClosed}`}>
+                Closed
+              </Label>
+            )}
+            {entry.isDraft && (
+              <Label variant="secondary" className={`${styles.pill} ${styles.pillDraft}`}>
+                Draft
+              </Label>
             )}
           </div>
         )}
@@ -42,12 +50,11 @@ function StackRow({ entry, checkStatus }: { entry: StackEntry; checkStatus: Thre
   );
 }
 
-/** Every pull request of the stack, top first, then the branch the stack merges into. */
-export function StackBox({ stack, result, className }: StackReport & { className: string }) {
+/** Every pull request of the stack, top first, then the branch the stack merges into. It has no border, so it can sit inside another box. */
+export function StackSection({ stack, result }: StackReport) {
   const headingId = useId();
-  const currentMerged = stack.entries.some((entry) => entry.isCurrent && entry.state === 'merged');
   return (
-    <section aria-labelledby={headingId} className={`${styles.box} ${currentMerged ? styles.boxDone : ''} ${className}`}>
+    <section aria-labelledby={headingId} className={styles.section}>
       <Title level="box" as="h3" id={headingId} className={styles.heading}>
         <ExternalLink url={stack.url}>{`Stack #${stack.number}`}</ExternalLink>
       </Title>
@@ -68,5 +75,15 @@ export function StackBox({ stack, result, className }: StackReport & { className
         </li>
       </ol>
     </section>
+  );
+}
+
+/** The stack in a box of its own, for a pull request whose conversation doesn't end with a box that says how it ended. */
+export function StackBox({ stack, result, className }: StackReport & { className: string }) {
+  const currentMerged = stack.entries.some((entry) => entry.isCurrent && entry.state === 'merged');
+  return (
+    <div className={`${styles.box} ${currentMerged ? styles.boxDone : ''} ${className}`}>
+      <StackSection stack={stack} result={result} />
+    </div>
   );
 }
