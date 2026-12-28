@@ -2,9 +2,8 @@ import type { Check } from '../../ipc/bindings/Check';
 import type { CheckRollupState } from '../../ipc/bindings/CheckRollupState';
 
 export type CheckCategory = 'failing' | 'cancelled' | 'inProgress' | 'skipped' | 'neutral' | 'successful';
-export type GroupId = 'failing' | 'pending' | 'skipped' | 'successful';
 
-/** The order categories appear in the counts line and the status ring. A group's categories sit together. */
+/** The order categories appear in the counts line. */
 export const CATEGORY_ORDER: readonly CheckCategory[] = ['failing', 'cancelled', 'inProgress', 'skipped', 'neutral', 'successful'];
 
 const CATEGORY_WORD: Record<CheckCategory, string> = {
@@ -35,47 +34,6 @@ export function categoryOf(check: Check): CheckCategory {
     default:
       return 'neutral';
   }
-}
-
-function groupOf(category: CheckCategory): GroupId {
-  switch (category) {
-    case 'failing':
-    case 'cancelled':
-      return 'failing';
-    case 'inProgress':
-      return 'pending';
-    case 'skipped':
-    case 'neutral':
-      return 'skipped';
-    case 'successful':
-      return 'successful';
-  }
-}
-
-export type CheckGroup = { id: GroupId; title: string; checks: Check[] };
-
-function groupTitle(id: GroupId, checks: Check[]): string {
-  const noun = checks.length === 1 ? 'check' : 'checks';
-  switch (id) {
-    case 'failing':
-      return `${checks.length} failing ${noun}`;
-    case 'pending':
-      return `${checks.length} in progress ${noun}`;
-    case 'skipped':
-      return `${checks.length} ${checks.every((check) => categoryOf(check) === 'neutral') ? 'neutral' : 'skipped'} ${noun}`;
-    case 'successful':
-      return `${checks.length} successful ${noun}`;
-  }
-}
-
-const GROUP_ORDER: readonly GroupId[] = ['failing', 'pending', 'skipped', 'successful'];
-
-/** The non-empty groups in GitHub's order, each keeping the checks' own order. */
-export function groupChecks(checks: Check[]): CheckGroup[] {
-  return GROUP_ORDER.flatMap((id) => {
-    const members = checks.filter((check) => groupOf(categoryOf(check)) === id);
-    return members.length === 0 ? [] : [{ id, title: groupTitle(id, members), checks: members }];
-  });
 }
 
 export function categoryCounts(checks: Check[]): { category: CheckCategory; count: number }[] {

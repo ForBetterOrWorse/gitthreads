@@ -1,6 +1,6 @@
-import { AlertFillIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, DotFillIcon, SkipIcon, StopIcon, XCircleFillIcon } from '@primer/octicons-react';
+import { AlertFillIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, DotFillIcon, GitMergeIcon, SkipIcon, StopIcon, XCircleFillIcon } from '@primer/octicons-react';
 import type { Icon } from '@primer/octicons-react';
-import { Button, IconButton, Label, Stack, VisuallyHidden } from '@primer/react';
+import { Label, Stack, VisuallyHidden } from '@primer/react';
 import { SkeletonText } from '@primer/react/experimental';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { RefObject } from 'react';
@@ -18,12 +18,10 @@ import { NewDivider } from './conversation-timeline';
 import type { Tone } from './check-item';
 import type { HeadCommit } from './conversation-timeline';
 import { ExternalLink } from './external-link';
-import { categoryCounts, categoryOf, checkLabel, countsLine, groupChecks, resultText, summaryHeading } from './pr-checks-groups';
-import type { CheckCategory, CheckGroup } from './pr-checks-groups';
+import { categoryOf, checkLabel, countsLine, resultText, summaryHeading } from './pr-checks-groups';
+import type { CheckCategory } from './pr-checks-groups';
 import styles from './pr-checks.module.css';
 import { revealInScrollParent } from './reveal-in-scroll-parent';
-
-const RING_CLASS: Record<Tone, string> = { success: styles.ringSuccess, danger: styles.ringDanger, muted: styles.ringMuted, attention: styles.ringAttention };
 
 const APPEARANCE: Record<CheckCategory, { Icon: Icon; tone: Tone }> = {
   failing: { Icon: XCircleFillIcon, tone: 'danger' },
@@ -34,37 +32,25 @@ const APPEARANCE: Record<CheckCategory, { Icon: Icon; tone: Tone }> = {
   successful: { Icon: CheckIcon, tone: 'success' },
 };
 
-const RING_RADIUS = 14;
-const RING_CENTER = 16;
-const RING_GAP = 3;
-
-/** Arcs sized by each category's share of the checks. The heading and counts say the state, so the ring is decoration. */
-function StatusRing({ checks }: { checks: Check[] }) {
-  const counts = categoryCounts(checks);
-  const gap = counts.length > 1 ? RING_GAP : 0;
-  let start = 0;
+function StatusIcon({ state, checks }: { state: PullRequestChecks['state']; checks: Check[] }) {
+  if (state === 'success') {
+    return (
+      <span className={`${styles.statusIcon} ${styles.statusSuccess}`} aria-hidden="true">
+        <CheckIcon size={16} />
+      </span>
+    );
+  }
+  if (checks.some((check) => categoryOf(check) === 'failing')) {
+    return (
+      <span className={`${styles.statusIcon} ${styles.statusDanger}`} aria-hidden="true">
+        <XCircleFillIcon size={16} />
+      </span>
+    );
+  }
   return (
-    <svg viewBox="0 0 32 32" aria-hidden="true" className={styles.ring}>
-      {counts.map(({ category, count }) => {
-        const share = (count / checks.length) * 100;
-        const dash = share - gap;
-        const offset = -start;
-        start += share;
-        return (
-          <circle
-            key={category}
-            cx={RING_CENTER}
-            cy={RING_CENTER}
-            r={RING_RADIUS}
-            pathLength={100}
-            strokeDasharray={`${dash} ${100 - dash}`}
-            strokeDashoffset={offset}
-            transform={`rotate(-90 ${RING_CENTER} ${RING_CENTER})`}
-            className={`${styles.arc} ${RING_CLASS[APPEARANCE[category].tone]}`}
-          />
-        );
-      })}
-    </svg>
+    <span className={`${styles.statusIcon} ${styles.statusAttention}`} aria-hidden="true">
+      <DotFillIcon size={16} />
+    </span>
   );
 }
 
@@ -95,24 +81,6 @@ function useRevealOnExpand<T extends HTMLElement>(expanded: boolean, boxRef: Ref
   return ref;
 }
 
-function CheckGroupSection({ group, boxRef }: { group: CheckGroup; boxRef: RefObject<HTMLDivElement | null> }) {
-  const [expanded, setExpanded] = useState(group.id === 'failing');
-  const listId = useId();
-  const listRef = useRevealOnExpand<HTMLUListElement>(expanded, boxRef);
-  return (
-    <div className={styles.group}>
-      <Button variant="invisible" size="small" trailingAction={expanded ? ChevronDownIcon : ChevronRightIcon} aria-expanded={expanded} aria-controls={listId} onClick={() => setExpanded(!expanded)}>
-        {group.title}
-      </Button>
-      <ul id={listId} ref={listRef} hidden={!expanded} className={styles.list}>
-        {group.checks.map((check, index) => (
-          <CheckRow key={index} check={check} />
-        ))}
-      </ul>
-    </div>
-  );
-}
-
 function ChecksBox({ checks }: { checks: PullRequestChecks }) {
   const [expanded, setExpanded] = useState(true);
   const bodyId = useId();
@@ -120,38 +88,48 @@ function ChecksBox({ checks }: { checks: PullRequestChecks }) {
   const bodyRef = useRevealOnExpand<HTMLDivElement>(expanded, boxRef);
   const hidden = checks.totalCount - checks.checks.length;
   const hasChecks = checks.checks.length > 0;
+  const tone = checks.state === 'success' ? styles.statusSuccess : checks.checks.some((check) => categoryOf(check) === 'failing') ? styles.statusDanger : styles.statusAttention;
   return (
-    <div ref={boxRef} className={styles.box}>
+    <div className={styles.boxWrapper}>
       {hasChecks && (
-        <>
-          <Stack direction="horizontal" align="center" gap="normal" padding="normal">
-            <StatusRing checks={checks.checks} />
-            <span className={styles.summary}>
-              <span className={styles.heading}>{summaryHeading(checks.state, checks.checks)}</span>
-              <span className={styles.counts}>{countsLine(checks.checks)}</span>
+        <span className={`${styles.tile} ${tone}`} aria-hidden="true">
+          <GitMergeIcon size={24} />
+        </span>
+      )}
+      <div ref={boxRef} className={styles.box}>
+        {hasChecks && (
+          <>
+            <button type="button" aria-label="PR checks details" aria-expanded={expanded} aria-controls={bodyId} onClick={() => setExpanded(!expanded)} className={styles.header}>
+              <StatusIcon state={checks.state} checks={checks.checks} />
+              <span className={styles.summary}>
+                <span className={styles.heading}>{summaryHeading(checks.state, checks.checks)}</span>
+                <span className={styles.counts}>{countsLine(checks.checks)}</span>
+              </span>
+              {expanded ? <ChevronDownIcon size={16} className={styles.chevron} /> : <ChevronRightIcon size={16} className={styles.chevron} />}
+            </button>
+            <div id={bodyId} ref={bodyRef} hidden={!expanded} className={styles.body}>
+              <ul className={styles.list}>
+                {checks.checks.map((check, index) => (
+                  <CheckRow key={index} check={check} />
+                ))}
+              </ul>
+              {hidden > 0 && (
+                <p className={styles.more}>
+                  Showing {checks.checks.length} of {checks.totalCount} checks. <ExternalLink url={checks.checksUrl}>See all checks on GitHub</ExternalLink>
+                </p>
+              )}
+            </div>
+          </>
+        )}
+        {checks.mergeConflicts && (
+          <Stack direction="horizontal" align="center" gap="normal" padding="normal" className={hasChecks ? styles.conflictSeparated : undefined}>
+            <span className={styles.conflictIcon} aria-hidden="true">
+              <AlertFillIcon size={16} />
             </span>
-            <IconButton icon={expanded ? ChevronDownIcon : ChevronRightIcon} variant="invisible" aria-label="PR checks details" aria-expanded={expanded} aria-controls={bodyId} onClick={() => setExpanded(!expanded)} />
+            <span className={styles.heading}>This branch has conflicts that must be resolved</span>
           </Stack>
-          <div id={bodyId} ref={bodyRef} hidden={!expanded} className={styles.body}>
-            {groupChecks(checks.checks).map((group) => (
-              <CheckGroupSection key={group.id} group={group} boxRef={boxRef} />
-            ))}
-            {hidden > 0 && (
-              <p className={styles.more}>
-                Showing {checks.checks.length} of {checks.totalCount} checks. <ExternalLink url={checks.checksUrl}>See all checks on GitHub</ExternalLink>
-              </p>
-            )}
-          </div>
-        </>
-      )}
-      {checks.mergeConflicts && (
-        <Stack direction="horizontal" align="center" gap="normal" padding="normal" className={hasChecks ? styles.conflictSeparated : undefined}>
-          <span className={styles.conflictIcon} aria-hidden="true">
-            <AlertFillIcon size={16} />
-          </span>
-          <span className={styles.heading}>This branch has conflicts that must be resolved</span>
-        </Stack>
-      )}
+        )}
+      </div>
     </div>
   );
 }

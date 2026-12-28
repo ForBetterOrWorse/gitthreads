@@ -45,25 +45,13 @@ describe('PrChecks', () => {
     useWindowVisibilityStore.setState({ hidden: false });
   });
 
-  it('should start the failing group expanded and the others collapsed', async () => {
+  it('should show every check directly in the expanded box', async () => {
     installTauriMocks({ fetch_pr_checks: () => mixed });
     render(<PrChecks threadId="t1" updatedAt={UPDATED_AT} checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} onHeadCommit={() => undefined} onConversationOutdated={() => undefined} statedAbove={[]} />);
 
-    expect(await screen.findByRole('button', { name: '1 failing check' })).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByRole('button', { name: '1 successful check' })).toHaveAttribute('aria-expanded', 'false');
-    expect(screen.getByRole('button', { name: '1 skipped check' })).toHaveAttribute('aria-expanded', 'false');
-    expect(screen.getByRole('link', { name: 'CI / boom (pull_request)' })).toBeVisible();
-    expect(screen.queryByRole('link', { name: 'CI / ok (pull_request)' })).not.toBeInTheDocument();
-  });
-
-  it('should show a group as expanded after its button is pressed', async () => {
-    installTauriMocks({ fetch_pr_checks: () => mixed });
-    render(<PrChecks threadId="t1" updatedAt={UPDATED_AT} checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} onHeadCommit={() => undefined} onConversationOutdated={() => undefined} statedAbove={[]} />);
-
-    await userEvent.click(await screen.findByRole('button', { name: '1 successful check' }));
-
-    expect(screen.getByRole('button', { name: '1 successful check' })).toHaveAttribute('aria-expanded', 'true');
+    expect(await screen.findByRole('link', { name: 'CI / boom (pull_request)' })).toBeVisible();
     expect(screen.getByRole('link', { name: 'CI / ok (pull_request)' })).toBeVisible();
+    expect(screen.getByText('CI / skip (pull_request)')).toBeVisible();
   });
 
   it('should collapse and expand the whole box from the header button', async () => {
@@ -75,16 +63,14 @@ describe('PrChecks', () => {
     await userEvent.click(toggle);
 
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    expect(screen.queryByRole('button', { name: '1 failing check' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'CI / boom (pull_request)' })).not.toBeInTheDocument();
   });
 
   it('should not render a check without a url as a link', async () => {
     installTauriMocks({ fetch_pr_checks: () => mixed });
     render(<PrChecks threadId="t1" updatedAt={UPDATED_AT} checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} onHeadCommit={() => undefined} onConversationOutdated={() => undefined} statedAbove={[]} />);
 
-    await userEvent.click(await screen.findByRole('button', { name: '1 skipped check' }));
-
-    expect(screen.getByText('CI / skip (pull_request)')).toBeVisible();
+    expect(await screen.findByText('CI / skip (pull_request)')).toBeVisible();
     expect(screen.queryByRole('link', { name: 'CI / skip (pull_request)' })).not.toBeInTheDocument();
   });
 

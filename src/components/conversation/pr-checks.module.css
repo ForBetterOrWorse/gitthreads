@@ -1,3 +1,25 @@
+.boxWrapper {
+  position: relative;
+}
+
+.tile {
+  display: none;
+}
+
+@container (min-width: 768px) {
+  .tile {
+    display: grid;
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-end: calc(100% + var(--base-size-16));
+    inline-size: var(--base-size-40);
+    block-size: var(--base-size-40);
+    place-items: center;
+    border-radius: var(--borderRadius-medium);
+    color: var(--fgColor-onEmphasis);
+  }
+}
+
 .box {
   overflow: hidden;
   border: var(--borderWidth-thin) solid var(--borderColor-default);
@@ -5,31 +27,26 @@
   background-color: var(--bgColor-default);
 }
 
-.ring {
+.statusIcon {
+  display: inline-grid;
   flex: none;
   inline-size: 2rem;
   block-size: 2rem;
+  place-items: center;
+  border-radius: var(--borderRadius-full);
+  color: var(--fgColor-onEmphasis);
 }
 
-.arc {
-  fill: none;
-  stroke-width: 4;
+.statusSuccess {
+  background-color: var(--bgColor-success-emphasis);
 }
 
-.ringDanger {
-  stroke: var(--fgColor-danger);
+.statusDanger {
+  background-color: var(--bgColor-danger-emphasis);
 }
 
-.ringAttention {
-  stroke: var(--fgColor-attention);
-}
-
-.ringMuted {
-  stroke: var(--fgColor-muted);
-}
-
-.ringSuccess {
-  stroke: var(--fgColor-success);
+.statusAttention {
+  background-color: var(--bgColor-attention-emphasis);
 }
 
 .summary {
@@ -37,6 +54,35 @@
   flex: 1;
   flex-direction: column;
   min-inline-size: 0;
+}
+
+.header {
+  display: grid;
+  grid-template-columns: 2rem minmax(0, 1fr) 1.25rem;
+  align-items: center;
+  gap: var(--base-size-8);
+  inline-size: 100%;
+  padding: var(--base-size-16);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--fgColor-default);
+  text-align: start;
+  cursor: pointer;
+}
+
+.header:hover {
+  background-color: var(--bgColor-muted);
+}
+
+.header:focus-visible {
+  outline: var(--borderWidth-thick) solid var(--borderColor-accent-emphasis);
+  outline-offset: calc(-1 * var(--borderWidth-thick));
+}
+
+.chevron {
+  align-self: start;
+  color: var(--fgColor-muted);
 }
 
 .heading {
@@ -49,25 +95,10 @@
 }
 
 .body {
-  padding-block: var(--base-size-12);
-  padding-inline: var(--base-size-16);
+  padding-block: var(--base-size-8);
+  padding-inline: var(--base-size-24);
   border-block-start: var(--borderWidth-thin) solid var(--borderColor-default);
   background-color: var(--bgColor-inset);
-}
-
-.group + .group {
-  margin-block-start: var(--base-size-4);
-}
-
-.group > button {
-  margin-inline-start: calc(-1 * var(--base-size-8));
-  color: var(--fgColor-muted);
-  font-weight: var(--base-text-weight-semibold);
-}
-
-/* Primer fills an invisible button while aria-expanded is true; GitHub's group toggles show the fill only on hover. */
-.group > button[aria-expanded='true']:not(:hover) {
-  background-color: transparent;
 }
 
 .list {

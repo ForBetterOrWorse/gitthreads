@@ -1,33 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { Check } from '../../ipc/bindings/Check';
-import { categoryOf, checkLabel, compactDuration, countsLine, groupChecks, resultText, summaryHeading } from './pr-checks-groups';
+import { categoryOf, checkLabel, compactDuration, countsLine, resultText, summaryHeading } from './pr-checks-groups';
 
 function check(overrides: Partial<Check> = {}): Check {
   return { name: 'lint', workflowName: 'CI', event: 'pull_request', status: 'completed', conclusion: 'success', startedAt: null, completedAt: null, url: null, isRequired: false, ...overrides };
 }
 
-const fixture: Check[] = [
-  check({ name: 'ok-1', conclusion: 'success' }),
-  check({ name: 'skip', conclusion: 'skipped' }),
-  check({ name: 'running', status: 'inProgress', conclusion: null }),
-  check({ name: 'cancel', conclusion: 'cancelled' }),
-  check({ name: 'ok-2', conclusion: 'success' }),
-  check({ name: 'boom', conclusion: 'failure' }),
-];
-
-describe('groupChecks', () => {
-  it('should order groups failing, pending, skipped, successful and put a cancelled check in failing', () => {
-    const groups = groupChecks(fixture);
-
-    expect(groups.map((group) => group.id)).toEqual(['failing', 'pending', 'skipped', 'successful']);
-    expect(groups[0].checks.map((item) => item.name)).toEqual(['cancel', 'boom']);
-    expect(groups.map((group) => group.title)).toEqual(['2 failing checks', '1 in progress check', '1 skipped check', '2 successful checks']);
-  });
-
-  it('should leave out empty groups', () => {
-    expect(groupChecks([check()]).map((group) => group.id)).toEqual(['successful']);
-  });
-
+describe('categoryOf', () => {
   it.each(['failure', 'timedOut', 'startupFailure', 'actionRequired'] as const)('should count a %s conclusion as failing', (conclusion) => {
     expect(categoryOf(check({ conclusion }))).toBe('failing');
   });

@@ -1,6 +1,19 @@
 .row {
-  padding-block: var(--base-size-8);
+  position: relative;
+  isolation: isolate;
+  padding-block: var(--base-size-6);
   font: var(--text-body-shorthand-medium);
+}
+
+.row:has(.link):hover::before,
+.row:has(.link:focus-visible)::before {
+  position: absolute;
+  z-index: -1;
+  inset-block: 0;
+  inset-inline: calc(-1 * var(--base-size-8));
+  border-radius: var(--borderRadius-medium);
+  background-color: var(--bgColor-muted);
+  content: '';
 }
 
 .row + .row {
@@ -42,7 +55,9 @@
   text-decoration: none;
 }
 
-.link:hover {
+.row:hover .link,
+.link:focus-visible {
+  color: var(--fgColor-accent);
   text-decoration: underline;
 }
 

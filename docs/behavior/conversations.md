@@ -26,7 +26,7 @@ A conversation shows a thread's GitHub project events, such as being added to a 
 
 ### Pull request checks
 
-A pull request conversation ends with the PR checks section: the current result of every check on the pull request's head commit, grouped the way GitHub's pull request page groups them. It answers "can this merge, and if not, what failed?" without leaving the app.
+A pull request conversation ends with the PR checks section: the current result of every check on the pull request's head commit. It answers "can this merge, and if not, what failed?" without leaving the app.
 
 The section shows current state, not history. The data comes from the pull request itself, not from CI notifications, and the app fetches it on open and again when the open pull request updates, and never stores it (`docs/adr/2026-12-05-pr-checks.md`). The overall result is GitHub's own rollup for the commit, not a count of the rows, because GitHub can weigh a check, such as a cancelled required one, differently.
 
