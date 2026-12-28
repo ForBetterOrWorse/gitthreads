@@ -7,7 +7,7 @@ An ADR keeps the reason for a decision that shapes later work. A decision gets o
 
 Name that cost or constraint, or skip the ADR.
 
-Having weighed alternatives is not a test, because every design choice has some. How a feature looks, reads, and responds, including how it shows an error, goes in the reference doc that covers it, with the reason: `docs/behavior.md`, `docs/error-handling.md`, `docs/architecture.md`, or `.claude/rules/ui.md`.
+Having weighed alternatives is not a test, because every design choice has some. How a feature looks, reads, and responds, including how it shows an error, goes in the reference doc that covers it, with the reason: `docs/behavior/`, `docs/error-handling.md`, `docs/architecture.md`, or `.claude/rules/ui.md`.
 
 When one change makes both kinds of decision, the ADR holds only the ones that pass, and the reference doc holds the rest. A later change to the rest is then an edit to that doc, not a new ADR.
 
