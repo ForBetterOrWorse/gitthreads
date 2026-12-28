@@ -66,8 +66,8 @@ describe('news handlers', () => {
 
     it('should include a wide table, a code block, and a YouTube embed', async () => {
       const { text } = await getFeed('', 'blog');
-      expect(text.match(/<th>/g)?.length).toBeGreaterThanOrEqual(6);
-      expect(text).toContain('<pre><code>');
+      expect(text.match(/<th scope="col">/g)?.length).toBeGreaterThanOrEqual(5);
+      expect(text).toMatch(/<pre[^>]*><code/);
       expect(text).toContain('data-video-play=""');
     });
   });

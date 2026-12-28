@@ -117,12 +117,17 @@
     alertRules: ['bookmarked', 'need-attention', 'your-prs', 'your-issues', 'repositories', 'reminders'].map((key) => ({ scope: 'group', key, enabled: true })).concat([{ scope: 'category', key: 'mention', enabled: true }]),
   };
   const post = (guid, title, kind, age, extra = {}) => ({ guid, source: 'changelog', title, url: `https://github.blog/changelog/${guid}`, publishedAt: at(-age), kind, labels: ['Actions'], read: false, bookmarked: false, done: false, ...extra });
+  // Real posts from GitHub's changelog and blog, with made-up ages. Never invent one, because it would show false news about GitHub.
   state.posts = [
-    post('runner', 'Larger runners start faster', 'Improvement', 3 * HOUR),
-    post('retire', 'Node 20 is being retired on Actions runners', 'Retired', 5 * HOUR, { labels: ['Actions', 'Runners'] }),
-    post('models', 'Pick a model for each repository', 'Release', DAY, { labels: ['Copilot'], read: true }),
-    post('scan', 'How secret scanning finds leaked tokens', 'Security', 2 * DAY, { source: 'blog', url: 'https://github.blog/security/scan', labels: [] }),
-    post('cache', 'The old cache service shuts down', 'Retired', 12 * DAY, { read: true }),
+    post('2026-11-19-red-hat-enterprise-linux-runner-images-now-generally-available', 'Red Hat Enterprise Linux runner images now generally available', 'Improvement', 3 * HOUR),
+    post('2026-11-30-deprecating-redirect-uri-fragments-for-oauth-and-github-apps', 'Deprecating redirect URI fragments for OAuth and GitHub Apps', 'Retired', 5 * HOUR, { labels: ['Application Security'] }),
+    post('2026-11-18-customize-github-copilot-for-your-team', 'Customize GitHub Copilot for your team', 'Release', DAY, { labels: ['Copilot'], read: true }),
+    post('private-vulnerability-reporting', 'Private vulnerability reporting is reshaping open source security on GitHub', 'Security', 2 * DAY, {
+      source: 'blog',
+      url: 'https://blog.github.com/security/vulnerability-research/private-vulnerability-reporting-is-reshaping-open-source-security-on-github/',
+      labels: [],
+    }),
+    post('2026-12-01-deprecation-of-org-model-targeting-rules-preview', 'Targeted organization model rules are closing down', 'Retired', 12 * DAY, { labels: ['Enterprise Management Tools', 'Copilot'], read: true }),
   ];
   const idle = { state: 'idle', lastUpdatedAt: at(-60_000), firstSyncLeft: null };
   const stub = { state, calls: [], fail: new Set(), protectedBranches: new Set(), focused: true, searchDelay: 0, doneDelay: 0 };
