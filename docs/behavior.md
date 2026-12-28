@@ -501,7 +501,32 @@ GitThreads updates itself on every supported system, with no setting to turn it 
 - **The notice grows more prominent the longer a ready version waits, and never turns red.** Red means an error or a destructive action, and a red Restart item would read as destructive.
 - **The wait counts from the first ready version, across newer releases and relaunches.** The app clears its downloaded packages at every launch, and a user whose install needs a password quits without installing. A clock kept only in memory would start them over at every launch.
 
+After an update, the empty conversation pane announces the new version and offers its release notes in a dialog. The announcement lasts until the user closes the notes or the app relaunches, and opening a thread covers it.
+
+- **The announcement uses space nobody is using.** Many users don't care what changed, so it never opens the notes by itself, covers no content, and adds no lasting control. About always has the notes.
+- **No dot on the account avatar for release notes.** That dot means only that a new version is ready.
+- **The line under the button changes from one update to the next.** It tells the user, playfully, that skipping the notes is fine.
+- **An account's first launch announces nothing,** because nothing changed for that user. Each account sees the announcement once.
+
 When a newer GitThreads saved the local data, the app opens on an out-of-date screen that offers the update directly (`docs/adr/2026-11-23-out-of-date-launch.md`).
+
+## Tips
+
+A tip teaches something the screen doesn't show, in space that is otherwise empty. A control can be in plain view and still need one: the clock icon shows that reminders exist, not when they help. There are two places:
+
+- **The empty conversation pane shows a daily tip,** from a fixed list. A tip is left out when it can't help this user, such as a shortcut while shortcuts are off, or Auto-done for a user who has a rule.
+- **A search of all repositories that finds nothing suggests the command palette,** because the palette finds the Done threads that list search leaves out. With shortcuts off nothing opens the palette, so there is no suggestion.
+
+Decisions:
+
+- **One new tip a day.** A desktop inbox stays open for days, so a new tip per launch could be too rare, and a new one each time the pane empties would draw the eye. The date picks the tip, so nothing is stored.
+- **Only the failed search picks a tip by situation.** It shows clearly what the user wants. Any other event would need guessing.
+- **One tip on screen at most.** The failed search's tip replaces the daily one, and so does the announcement of a new version.
+- **A tip offers and doesn't explain.** It names the key, the control, or the Settings page in a sentence or two. A feature that needs an explanation gets no tip, which is why bookmarks have none.
+- **No tip for a single action key,** such as `e` for Done. One alone would look arbitrary, and a tip for each would crowd out the rest. The tip for the Keyboard shortcuts dialog covers them all.
+- **About half the tips don't need shortcuts,** so a user who turns shortcuts off still gets a different tip each day.
+- **No tips in other empty lists or in GitHub news.** Several empty lists already offer a button, such as Clear filters, and a tip would compete with it.
+- **No setting turns tips off.** One quiet line a day in unused space doesn't need one.
 
 ## Data
 

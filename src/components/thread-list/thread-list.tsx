@@ -1,14 +1,17 @@
 import { SkeletonText } from '@primer/react/experimental';
 import { useEffect, useMemo, useRef } from 'react';
 import { openItemsOnGithub } from '../conversation/open-on-github';
+import { useStartOfToday } from '../../hooks/use-start-of-today';
 import { ATTENTION_LABELS } from '../../inbox/build-nav-tree';
 import { HiddenHeading } from '../hidden-heading';
+import { SearchTip } from '../tips/search-tip';
 import { useGithubUnavailableReason } from '../../hooks/use-rate-limit-hold';
 import { runTriageAction } from '../../inbox/run-triage-action';
 import { sectionStarts } from '../../inbox/date-sections';
 import { openItem } from '../../inbox/open-item';
 import { isTeamList, listNoun, selectItems, showsReminders, showsRepoName, teamsInList, showsDone, type ListNoun } from '../../inbox/select-items';
 import { listRows, useInboxStore, type TriageKind } from '../../store/inbox-store';
+import { usePreferencesStore } from '../../store/preferences-store';
 import { selectLoadingInbox, useSyncStore } from '../../store/sync-store';
 import { NO_FILTERS, useViewStore, type NavKey } from '../../store/view-store';
 import styles from './thread-list.module.css';
@@ -27,7 +30,6 @@ import { useAnnounceResults } from './use-announce-results';
 import { useListNavigation } from './use-list-navigation';
 import { useRowMotion } from './use-row-motion';
 import { useSectionedVirtualizer } from './use-sectioned-virtualizer';
-import { useStartOfToday } from './use-start-of-today';
 
 const SKELETON_ROWS = 6;
 
@@ -96,6 +98,8 @@ export function ThreadList() {
   const inReminders = showsReminders(nav, scope, query);
   const heights = useMemo(() => items.map((item) => rowHeight(item.thread, showRepoName, inReminders)), [items, showRepoName, inReminders]);
   const today = useStartOfToday();
+  // The tip names a shortcut, so it would be no help with them off.
+  const shortcutsOn = usePreferencesStore((state) => state.singleKeyShortcuts);
   // Date headers assume a newest-first list, which Reminders is not.
   const headers = useMemo(() => (inReminders ? items.map(() => null) : sectionStarts(items, new Date(today))), [items, today, inReminders]);
   const noun = listNoun(nav, scope, query);
@@ -184,7 +188,7 @@ export function ThreadList() {
         return scope === 'view' ? (
           <EmptyList heading={`No ${noun}s match "${query.trim()}" in this list`} action={{ label: 'Search all repositories', onClick: () => view.setScope('all') }} />
         ) : (
-          <EmptyList heading={`No ${noun}s match "${query.trim()}" in all repositories`} />
+          <EmptyList heading={`No ${noun}s match "${query.trim()}" in all repositories`} tip={shortcutsOn ? <SearchTip /> : undefined} />
         );
       }
       // Read and Unread together show every entry, so only one of them alone can empty the list.

@@ -7,11 +7,8 @@ import { DiagnosticLogDialog } from '../dialogs/diagnostic-log-dialog';
 import { ExternalLinkButton } from '../external-button';
 import { Title } from '../title';
 import styles from './about-settings.module.css';
-import { parseReleaseNotes } from './release-notes';
-
-function formatDate(date: string): string {
-  return new Date(`${date}T00:00:00Z`).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' });
-}
+import { formatReleaseDate, parseReleaseNotes } from './release-notes';
+import { ReleaseNotesGroups } from './release-notes-groups';
 
 export function AboutHeading() {
   const currentVersion = useAppUpdateStore((state) => state.appUpdate?.currentVersion);
@@ -65,24 +62,11 @@ export function AboutSettings() {
           </Title>
           {notes ? (
             <Text size="small" className={styles.muted}>
-              Released {formatDate(notes.date)}
+              Released {formatReleaseDate(notes.date)}
             </Text>
           ) : null}
         </Stack>
-        {notes
-          ? notes.groups.map((group) => (
-              <Stack key={group.title} gap="condensed">
-                <Title level="box" as="h4">
-                  {group.title}
-                </Title>
-                <ul className={styles.items}>
-                  {group.items.map((item) => (
-                    <li key={item}>{item}</li>
-                  ))}
-                </ul>
-              </Stack>
-            ))
-          : null}
+        {notes ? <ReleaseNotesGroups groups={notes.groups} headingLevel="h4" /> : null}
         <hr className={styles.divider} />
         <Text className={styles.muted}>
           Looking for an earlier version? <ExternalLinkButton link={{ url: RELEASES_URL }}>See all release notes on GitHub</ExternalLinkButton>.

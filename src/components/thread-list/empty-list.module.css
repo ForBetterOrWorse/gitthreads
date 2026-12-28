@@ -13,3 +13,10 @@
 .action {
   margin-block-start: var(--base-size-16);
 }
+
+/* Level with the daily tip at the bottom of the conversation pane. */
+.tip {
+  position: absolute;
+  inset-block-end: var(--base-size-16);
+  inset-inline: var(--base-size-16);
+}

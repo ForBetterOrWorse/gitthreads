@@ -22,6 +22,7 @@ import { ConversationTimeline, firstNewItemId, showImageFailed } from './convers
 import type { HeadCommit } from './conversation-timeline';
 import { DeleteBranchBanner } from './delete-branch-banner';
 import { NewUpdatesBanner } from './new-updates-banner';
+import { NothingOpen } from './nothing-open';
 import { PrChecks } from './pr-checks';
 import { useAttentionExpansion } from './use-attention-expansion';
 import { useConversation } from './use-conversation';
@@ -200,7 +201,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
     return (
       <div className={styles.pane}>
         <div className={styles.empty}>
-          <MissingContent title={`Select ${noun === 'item' ? 'an item' : 'a thread'} to read it`} />
+          <NothingOpen prompt={`Select ${noun === 'item' ? 'an item' : 'a thread'} to read it`} />
         </div>
       </div>
     );

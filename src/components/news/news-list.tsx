@@ -1,6 +1,7 @@
 import { BookmarkFillIcon, BookmarkIcon, CheckIcon, DotFillIcon, DotIcon, ReadIcon, TagIcon } from '@primer/octicons-react';
 import { ActionBar } from '@primer/react';
 import { useMemo } from 'react';
+import { useStartOfToday } from '../../hooks/use-start-of-today';
 import { labelsOf, mixesSources, postsInScope, selectPosts } from '../../news/select-posts';
 import { sectionStartsOf } from '../../inbox/date-sections';
 import type { NewsPost } from '../../ipc/bindings/NewsPost';
@@ -22,7 +23,6 @@ import { useAnnounceResults } from '../thread-list/use-announce-results';
 import { useListNavigation } from '../thread-list/use-list-navigation';
 import { useRowMotion } from '../thread-list/use-row-motion';
 import { useSectionedVirtualizer } from '../thread-list/use-sectioned-virtualizer';
-import { useStartOfToday } from '../thread-list/use-start-of-today';
 import styles from './news-list.module.css';
 import { newsScopeLabel } from './news-kind';
 import { NewsRow } from './news-row';

@@ -325,7 +325,7 @@ Zustand stores in `src/store/` hold the UI's state, and components read them thr
 
 - **`sync-store` is the only place the sync status lives.** Components select only the fields they show, because the status changes on every finished check. It keeps the last failure through the retry that follows, so the app banner stays up until the sync settles.
 - **`window-visibility-store` combines several signals,** because no single one says whether the window can be seen (`docs/platform-notes.md`, "Window lifecycle"). The open thread's refetch waits on it (`docs/adr/2026-12-06-refetch-while-hidden.md`).
-- **Preferences live in `localStorage`,** which is per webview store, so per account. Expanded sidebar rows and panel widths are conveniences, not user data, so backups leave them out.
+- **Preferences live in `localStorage`,** which is per webview store, so per account. Expanded sidebar rows and panel widths are conveniences, not user data, so backups leave them out. The version the last launch ran is kept there too, and `whats-new-store` compares it with the running one to announce an update.
 
 ### Held changes
 

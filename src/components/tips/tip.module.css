@@ -1,0 +1,16 @@
+.tip {
+  font-size: var(--text-body-size-small);
+  color: var(--fgColor-muted);
+}
+
+/* As tall as one line of the text, so the icon stays with the first line when the tip wraps. */
+.icon {
+  display: flex;
+  align-items: center;
+  block-size: 1lh;
+}
+
+.text {
+  margin: 0;
+  text-wrap: pretty;
+}

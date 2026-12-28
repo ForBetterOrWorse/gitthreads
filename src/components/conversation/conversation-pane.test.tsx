@@ -54,6 +54,7 @@ describe('ConversationPane', () => {
 
   it('should ask to select an item when nothing is open in a Need attention view', () => {
     useViewStore.setState({ nav: { kind: 'attention' } });
+    installTauriMocks({});
     render(<ConversationPane />);
 
     expect(screen.getByRole('heading', { name: 'Select an item to read it' })).toBeInTheDocument();

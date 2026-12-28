@@ -4,6 +4,7 @@ import type { AppUpdate } from '../ipc/bindings/AppUpdate';
 import type { AppUpdateError } from '../ipc/bindings/AppUpdateError';
 import { getAppUpdate, restartToUpdate } from '../ipc/commands';
 import { onAppUpdateChanged } from '../ipc/events';
+import { useWhatsNewStore } from './whats-new-store';
 
 /** Why Restart to update did not install. A package file that was gone is downloaded again first, so a download can fail too. */
 export type InstallFailure = Extract<AppUpdateError['kind'], 'installFailed' | 'offline' | 'downloadFailed'>;
@@ -21,7 +22,7 @@ type AppUpdateStoreState = {
   installFailures: number;
   /** Why the latest install failed. Read only while `installFailures` is above 0. */
   lastInstallFailure: InstallFailure;
-  /** Reads the initial state. An `app-update-changed` event that arrived first wins. */
+  /** Reads the initial state, and records the running version so an update is announced. An `app-update-changed` event that arrived first wins. */
   load: () => Promise<void>;
   subscribe: () => Promise<UnlistenFn>;
   /** Installs the ready version and restarts. Resolves only when the install did not happen. */
@@ -37,6 +38,7 @@ export const useAppUpdateStore = create<AppUpdateStoreState>()((set, get) => ({
   load: async () => {
     const appUpdate = await getAppUpdate();
     set((state) => (state.appUpdate === null ? { appUpdate } : state));
+    useWhatsNewStore.getState().recordLaunch(appUpdate.currentVersion);
   },
   subscribe: () => onAppUpdateChanged((appUpdate) => set({ appUpdate })),
   restartToUpdate: async () => {
