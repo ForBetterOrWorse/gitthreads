@@ -1,0 +1,9 @@
+{
+  "env": {
+    "GH_TOKEN": "blocked-in-agent-sessions"
+  },
+  "permissions": {
+    "deny": ["Bash(gh)", "Bash(gh *)", "Bash(*/gh *)"],
+    "ask": ["Bash(git push)", "Bash(git push *)"]
+  }
+}
