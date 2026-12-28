@@ -13,7 +13,6 @@ import { type ActionId, type DescribableError, describeGithubError } from '../fe
 import type { MessageAction } from '../feedback/message';
 import { MessageBanner } from '../feedback/message-banner';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
-import { AUTO_MERGE_TITLE, autoMergeDescription } from './auto-merge';
 import { CheckItem } from './check-item';
 import { NewDivider } from './conversation-timeline';
 import type { Tone } from './check-item';
@@ -120,7 +119,7 @@ function isBlockedByDraft(checks: PullRequestChecks, isDraft: boolean): boolean 
   return !isDraft && checks.stack !== null && checks.stack.entries.some((entry) => entry.isCurrent && entry.blockedByDraft);
 }
 
-/** Everything that decides whether the pull request can merge, in one box: its checks, what blocks it, its stack, and auto-merge. */
+/** Everything that decides whether the pull request can merge, in one box: its checks, what blocks it, and its stack or, outside a stack, its auto-merge. A stack marks auto-merge on its own rows. */
 function ChecksBox({ checks, isDraft }: { checks: PullRequestChecks; isDraft: boolean }) {
   const [expanded, setExpanded] = useState(true);
   const bodyId = useId();
@@ -133,7 +132,6 @@ function ChecksBox({ checks, isDraft }: { checks: PullRequestChecks; isDraft: bo
   const hasChecks = checks.checks.length > 0;
   const result = overallResult(checks.state, checks.checks);
   const blockedByDraft = isBlockedByDraft(checks, isDraft);
-  const stackEntries = checks.stack?.entries ?? [];
   const { Icon: ResultIcon, className: resultClass } = RESULT_APPEARANCE[result];
 
   // With reduced motion the body opens at once and no transition ends, so this reveals it. Otherwise the body has no height yet, and handleTransitionEnd reveals it.
@@ -196,16 +194,7 @@ function ChecksBox({ checks, isDraft }: { checks: PullRequestChecks; isDraft: bo
             <StackSection stack={checks.stack} result={hasChecks ? result : null} />
           </div>
         )}
-        {checks.autoMerge && (
-          <MergeNotice
-            icon={ClockIcon}
-            title={AUTO_MERGE_TITLE}
-            description={autoMergeDescription(
-              stackEntries,
-              stackEntries.find((entry) => entry.isCurrent)
-            )}
-          />
-        )}
+        {checks.stack === null && checks.autoMerge && <MergeNotice icon={ClockIcon} title="Auto-merge enabled" description="This pull request will automatically merge when it meets the merge requirements." />}
       </div>
     </div>
   );

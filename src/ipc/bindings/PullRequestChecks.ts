@@ -21,8 +21,8 @@ headRefOid: string,
  */
 mergeConflicts: boolean, 
 /**
- * Whether GitHub will merge this open pull request by itself once it meets the merge
- * requirements. Auto-merge on a pull request higher in the stack covers it too.
+ * Whether auto-merge was turned on for this open pull request itself. In a stack, each entry
+ * says whether auto-merge covers it.
  */
 autoMerge: boolean, 
 /**

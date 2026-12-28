@@ -85,15 +85,14 @@ describe('StackBox', () => {
     expect(within(screen.getByRole('region', { name: 'PR checks' })).getByText('A pull request below it in the stack is still a draft.')).toBeVisible();
   });
 
-  it('should count and mark only the pull requests that merge automatically with the current one', async () => {
+  it('should mark only the pull requests that auto-merge covers', async () => {
     const autoMergeStack = { ...stack, entries: [entry(43, 'Top change'), entry(42, 'Middle change', { isCurrent: true, autoMerge: true }), entry(41, 'Bottom change', { autoMerge: true }), entry(40, 'Merged change', { state: 'merged' })] };
     installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => makeConversation(), fetch_pr_checks: () => ({ ...checks, autoMerge: true, stack: autoMergeStack }) });
     render(<ConversationPane />);
 
     const rows = within(await stackBox()).getAllByRole('listitem');
 
-    expect(rows.filter((row) => within(row).queryByRole('button', { name: 'Auto-merge is on' }) !== null)).toEqual([rows[1], rows[2]]);
-    expect(screen.getByText('This pull request and 1 other in the stack will merge automatically when they all meet the merge requirements.')).toBeVisible();
+    expect(rows.filter((row) => within(row).queryByRole('button', { name: 'Auto-merge enabled' }) !== null)).toEqual([rows[1], rows[2]]);
   });
 
   it('should explain auto-merge from the clock of a pull request other than the current one', async () => {
@@ -102,9 +101,9 @@ describe('StackBox', () => {
     render(<ConversationPane />);
     const [topRow] = within(await stackBox()).getAllByRole('listitem');
 
-    await userEvent.click(within(topRow).getByRole('button', { name: 'Auto-merge is on' }));
+    await userEvent.click(within(topRow).getByRole('button', { name: 'Auto-merge enabled' }));
 
-    expect(await screen.findByRole('dialog', { name: 'Auto-merge is on' })).toHaveAccessibleDescription('This pull request and 2 others in the stack will merge automatically when they all meet the merge requirements.');
+    expect(await screen.findByRole('dialog', { name: 'Auto-merge enabled' })).toHaveAccessibleDescription('This pull request and 2 others in the stack will automatically merge when they all meet the merge requirements.');
   });
 
   // `findByRole` fails when the stack shows twice.

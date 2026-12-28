@@ -1,9 +1,12 @@
 import { AnchoredOverlay, IconButton, Stack, Text } from '@primer/react';
-import { XIcon } from '@primer/octicons-react';
 import type { Icon } from '@primer/octicons-react';
-import { useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import styles from './info-popup-button.module.css';
 import { Title } from './title';
+
+/** Primer's medium overlay width, and the overlay's gap to its button, in px. */
+const MEDIUM_WIDTH = 320;
+const GAP = 4;
 
 type InfoPopupButtonProps = {
   icon: Icon;
@@ -14,28 +17,48 @@ type InfoPopupButtonProps = {
   /** Shown above the text. */
   title?: string;
   paragraphs: string[];
-  width?: 'small' | 'medium';
+  /** `below` suits a toolbar button. `before` suits a button at the end of a row, which is then as tall as the row and keeps its popup beside it. */
+  placement?: 'below' | 'before';
 };
 
-/** Opens a short explanation on click, not on hover, so keyboard, touch, and screen reader users can all read it. */
-export function InfoPopupButton({ icon, label, popupLabel, title, paragraphs, width = 'medium' }: InfoPopupButtonProps) {
-  const [open, setOpen] = useState(false);
+/**
+ * An icon button that opens a short explanation. It opens on click, not on hover, so keyboard, touch, and screen reader users can
+ * all read it. The popup has no Close button: Escape, a click outside, and a second click on the button close it.
+ */
+export function InfoPopupButton({ icon, label, popupLabel, title, paragraphs, placement = 'below' }: InfoPopupButtonProps) {
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  /** The popup's width while it is open, and `null` while it is closed. */
+  const [width, setWidth] = useState<'small' | 'medium' | null>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
   const textId = useId();
-  const close = () => setOpen(false);
+  const before = placement === 'before';
+
+  const open = () => {
+    const button = buttonRef.current!;
+    const pane = before ? button.closest('[data-pane-body]') : null;
+    // In a narrow conversation pane, a medium popup before its button would run over the thread list.
+    const room = pane === null ? MEDIUM_WIDTH : button.getBoundingClientRect().left - GAP - pane.getBoundingClientRect().left;
+    setWidth(room < MEDIUM_WIDTH ? 'small' : 'medium');
+  };
 
   return (
     <AnchoredOverlay
-      open={open}
-      onOpen={() => setOpen(true)}
-      onClose={close}
-      align="end"
-      width={width}
-      renderAnchor={(props) => <IconButton {...props} icon={icon} aria-label={label} variant="invisible" size="small" />}
+      open={width !== null}
+      onOpen={open}
+      onClose={() => setWidth(null)}
+      side={before ? 'outside-left' : 'outside-bottom'}
+      align={before ? 'start' : 'end'}
+      anchorOffset={GAP}
+      width={width ?? 'medium'}
+      anchorRef={buttonRef}
+      renderAnchor={(props) => <IconButton {...props} icon={icon} aria-label={label} variant="invisible" size="small" className={before ? styles.rowButton : undefined} />}
       focusZoneSettings={{ disabled: true }}
+      // Nothing in the popup takes focus on its own, and without focus inside it a screen reader wouldn't read it.
+      focusTrapSettings={{ initialFocusRef: contentRef }}
       overlayProps={{ role: 'dialog', 'aria-label': popupLabel, 'aria-describedby': textId, 'aria-modal': true }}
     >
-      <div className={styles.panel}>
-        <Stack gap="condensed" className={styles.text}>
+      <div ref={contentRef} tabIndex={-1} className={styles.content}>
+        <Stack gap="condensed" padding="normal">
           {title !== undefined && (
             <Title level="box" as="h4">
               {title}
@@ -49,8 +72,6 @@ export function InfoPopupButton({ icon, label, popupLabel, title, paragraphs, wi
             ))}
           </Stack>
         </Stack>
-        {/* It has focus when the panel opens, and a tooltip would take the first Escape. */}
-        <IconButton icon={XIcon} aria-label="Close" variant="invisible" size="small" unsafeDisableTooltip onClick={close} />
       </div>
     </AnchoredOverlay>
   );

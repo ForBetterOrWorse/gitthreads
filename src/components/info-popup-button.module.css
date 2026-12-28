@@ -1,17 +1,19 @@
-.panel {
-  display: flex;
-  gap: var(--base-size-8);
-  align-items: flex-start;
-  padding-block: var(--base-size-12);
-  padding-inline: var(--base-size-16) var(--base-size-8);
-}
-
-/* Centers the first line on the Close button, with the same space below the last line. */
-.text {
-  flex: 1;
-  margin-block: var(--base-size-4);
+/* It takes focus only when the popup opens, and the popup appearing already shows where focus went. */
+.content:focus {
+  outline: none;
 }
 
 .paragraph {
   margin: 0;
+}
+
+/* As tall as its row. Only the corners at the row's end are round, to match the row's own. */
+.rowButton {
+  flex: none;
+  align-self: stretch;
+  inline-size: var(--base-size-32);
+  block-size: auto;
+  border-radius: 0;
+  border-start-end-radius: var(--borderRadius-medium);
+  border-end-end-radius: var(--borderRadius-medium);
 }

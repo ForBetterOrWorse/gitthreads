@@ -141,7 +141,7 @@ describe('PrChecks', () => {
     installTauriMocks({ fetch_pr_checks: () => checks({ state: null, autoMerge: true }) });
     render(<PrChecks shown threadId="t1" updatedAt={UPDATED_AT} checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} onHeadCommit={() => undefined} onStack={() => undefined} onConversationOutdated={() => undefined} statedAbove={[]} />);
 
-    expect(await screen.findByText('This pull request will merge automatically when it meets the merge requirements.')).toBeVisible();
+    expect(await screen.findByText('This pull request will automatically merge when it meets the merge requirements.')).toBeVisible();
   });
 
   it('should keep the conflict visible when check details are collapsed', async () => {

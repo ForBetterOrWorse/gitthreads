@@ -2371,8 +2371,8 @@ pub struct PullRequestChecks {
     pub head_ref_oid: String,
     /// Whether GitHub reports that the pull request has merge conflicts.
     pub merge_conflicts: bool,
-    /// Whether GitHub will merge this open pull request by itself once it meets the merge
-    /// requirements. Auto-merge on a pull request higher in the stack covers it too.
+    /// Whether auto-merge was turned on for this open pull request itself. In a stack, each entry
+    /// says whether auto-merge covers it.
     pub auto_merge: bool,
     /// The first 100 reported checks, then the required ones that have not reported.
     pub checks: Vec<Check>,
