@@ -5,7 +5,7 @@ import type { OwnerGroupKey } from '../inbox/sidebar-rows';
 import type { AttentionCategory } from '../ipc/bindings/AttentionCategory';
 import { sizedAvatarUrl } from './sized-avatar-url';
 
-/** The icons of the inbox sidebar's rows. The settings pages show the same ones, so a row reads the same in both places. */
+/** The icons of Need attention's categories on the settings pages. In the sidebar, nested rows are text only. */
 export const ATTENTION_ICONS: Record<AttentionCategory, ReactNode> = {
   mention: <MentionIcon />,
   'team-mention': <PeopleIcon />,
@@ -16,6 +16,7 @@ export const ATTENTION_ICONS: Record<AttentionCategory, ReactNode> = {
   'security-alert': <ShieldIcon />,
 };
 
+/** The icons of the inbox sidebar's rows. The settings pages show the same ones, so a row reads the same in both places. */
 export const PRIORITY_ICONS = {
   bookmarked: <BookmarkIcon />,
   reminders: <ClockIcon />,

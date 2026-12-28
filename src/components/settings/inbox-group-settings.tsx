@@ -19,7 +19,7 @@ export type SwitchNode = {
   key: string;
   name: string;
   description?: string;
-  /** The icon or avatar the inbox sidebar shows for this row. */
+  /** The inbox sidebar's icon or avatar for this row. A category or repository has one only here, because nested sidebar rows are text only. */
   icon?: ReactNode;
   children: SwitchNode[];
   /** Shown in the children's place while there are none. */
@@ -84,6 +84,10 @@ function buildSwitchTree(groups: ReturnType<typeof buildNavTree>['groups'], word
     done: [[{ scope: 'group', key: 'done', name: 'Done', icon: PRIORITY_ICONS.done, description: wording.done, children: [] }]],
     priority: [
       [
+        { scope: 'group', key: 'your-prs', name: 'Your PRs', icon: PRIORITY_ICONS['your-prs'], description: wording.yourPrs, children: [] },
+        { scope: 'group', key: 'your-issues', name: 'Your issues', icon: PRIORITY_ICONS['your-issues'], description: wording.yourIssues, children: [] },
+      ],
+      [
         {
           scope: 'group',
           key: 'need-attention',
@@ -99,10 +103,6 @@ function buildSwitchTree(groups: ReturnType<typeof buildNavTree>['groups'], word
             children: [],
           })),
         },
-      ],
-      [
-        { scope: 'group', key: 'your-prs', name: 'Your PRs', icon: PRIORITY_ICONS['your-prs'], description: wording.yourPrs, children: [] },
-        { scope: 'group', key: 'your-issues', name: 'Your issues', icon: PRIORITY_ICONS['your-issues'], description: wording.yourIssues, children: [] },
       ],
     ],
     viewer: ownerGroup('viewer', groups.viewer, wording),

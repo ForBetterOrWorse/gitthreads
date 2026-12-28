@@ -96,7 +96,7 @@ describe('AlertSettings', () => {
     { page: 'bookmarked' as const, names: ['Bookmarked'] },
     {
       page: 'priority' as const,
-      names: ['Need attention', 'Mentioned you', 'Mentioned your team', 'Requested your review', 'Assigned you', 'Approval requests', 'Security alerts', 'Your PRs', 'Your issues'],
+      names: ['Your PRs', 'Your issues', 'Need attention', 'Mentioned you', 'Mentioned your team', 'Requested your review', 'Assigned you', 'Approval requests', 'Security alerts'],
     },
     { page: 'viewer' as const, names: ['All your repositories'] },
     { page: 'organizations' as const, names: ['All organizations', 'acme'] },
