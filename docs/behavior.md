@@ -30,28 +30,28 @@ GitThreads reads the same notification threads as GitHub's web inbox. The GitHub
 
 Each Need attention category, and the rule that gives a thread that category:
 
-| Category                     | Closest GitHub reason | Rule                                                                                      |
-| ---------------------------- | --------------------- | ----------------------------------------------------------------------------------------- |
-| Mentioned you                | `mention`             | A comment mentions `@<login>`. On a commit or release, GitHub's reason is `mention`.      |
-| Mentioned your team          | `team_mention`        | A comment mentions one of the user's teams and not the user.                              |
-| Requested your review        | `review_requested`    | A review request names the user. GitHub's reason covers personal and team requests alike. |
-| Requested your team's review | `review_requested`    | A review request names one of the user's teams and not the user.                          |
-| Assigned you                 | `assign`              | Someone assigned the user.                                                                |
-| Approval requests            | `approval_requested`  | GitHub's reason is `approval_requested`.                                                  |
-| Security alerts              | `security_alert`      | GitHub's reason is `security_alert`, or the thread is a security advisory.                |
+| Category              | Closest GitHub reason | Rule                                                                                      |
+| --------------------- | --------------------- | ----------------------------------------------------------------------------------------- |
+| Mentioned you         | `mention`             | A comment mentions `@<login>`. On a commit or release, GitHub's reason is `mention`.      |
+| Mentioned your team   | `team_mention`        | A comment mentions one of the user's teams and not the user.                              |
+| Requested your review | `review_requested`    | A review request names the user. GitHub's reason covers personal and team requests alike. |
+| Requested team review | `review_requested`    | A review request names one of the user's teams and not the user.                          |
+| Assigned you          | `assign`              | Someone assigned the user.                                                                |
+| Approval requests     | `approval_requested`  | GitHub's reason is `approval_requested`.                                                  |
+| Security alerts       | `security_alert`      | GitHub's reason is `security_alert`, or the thread is a security advisory.                |
 
 Assignments have no team category, because GitHub can't assign a team. A team can be added to a security advisory as a collaborator, and a notification about that is a Security alert (`docs/adr/2026-12-27-no-team-assignment-category.md`).
 
 Approval requests, Security alerts, and mentions on commits and releases come from GitHub's `reason`. A security advisory, such as a privately reported vulnerability, is a Security alert whatever its reason, because GitHub gives it the reason of an ordinary thread, such as `comment`. Every other category comes from the thread's events since the user last read it, and ignores `reason`, so a thread whose reason is `assign` can still have a Mentioned you item. A thread with any other reason and no such event has no category.
 
-- **Requested your team's review is apart from Requested your review, and quiet.** GitHub usually adds team requests from code owner rules. In a large org they arrive on most pull requests and rarely ask anything of the user, so mixing them in would bury the requests that name the user. The category keeps its list, but never marks a thread unread, counts in the badge or in Need attention's count, or alerts, and its sidebar row starts Off. Users who review for their team turn the row on.
+- **Requested team review is apart from Requested your review, and quiet.** GitHub usually adds team requests from code owner rules. In a large org they arrive on most pull requests and rarely ask anything of the user, so mixing them in would bury the requests that name the user. The category keeps its list, but never marks a thread unread, counts in the badge or in Need attention's count, or alerts, and its sidebar row starts Off. Users who review for their team turn the row on.
 - **Each team category is one list, not one per team.** A user in a large org can belong to dozens of teams, and a row per team would push the repositories out of view. Each item names its teams instead.
 
 ## Lists and counts
 
 A list holds rows. A row is one notification thread, or a pull request's own thread together with its CI notifications (see "CI notifications"). This doc says thread where the difference doesn't matter.
 
-The sidebar is Inbox, Bookmarked, Reminders, and Done, then the Priority lists (Your PRs, Your issues, Need attention), then repositories grouped by owner into Your repositories, Organizations, and People. Bookmarked and Reminders sit beside Inbox, as Saved does on GitHub, because they are collections the user keeps, not work waiting on them. Reminders shows only while a thread has a reminder, and a user who has it open when the last one goes lands in Inbox. The sidebar is one tree, so it reads and moves like a desktop app's sidebar: the arrow keys move through every section, and Tab leaves it.
+The sidebar is Inbox, Bookmarked, Reminders, and Done, then the Priority lists (Your PRs, Your issues, Need attention), then, under Repositories, every owner with its repositories. The user's account comes first, because its repositories are the ones they look after, and organizations and people follow in one list from A to Z. Priority and Repositories are names, not rows, and don't fold. Bookmarked and Reminders sit beside Inbox, as Saved does on GitHub, because they are collections the user keeps, not work waiting on them. Reminders shows only while a thread has a reminder, and a user who has it open when the last one goes lands in Inbox. The sidebar is one tree, so it reads and moves like a desktop app's sidebar: the arrow keys move through every section, and Tab leaves it.
 
 Each thread has one home list, so the user can tell where it went:
 
@@ -110,7 +110,7 @@ The user can close a thread without marking it done, which leaves the conversati
 
 The sidebar collapses to a narrow strip of icons, for a user who wants the width for the list and the conversation. The strip has the same lists as the sidebar and moves with the same keys, on the inbox and the news screen.
 
-- **Repositories sit in a menu per owner group.** Repositories have no icons of their own to tell them apart, and a user can have dozens.
+- **Repositories sit in one menu, under their owners.** Repositories have no icons of their own to tell them apart, and a user can have dozens.
 - **Need attention is a menu too.** The whole list takes a second click, in exchange for reaching a category without expanding the sidebar.
 - **Choosing a list leaves the sidebar collapsed.** The strip is a way to work, not a shortcut to the full sidebar.
 - **No button or setting collapses the sidebar.** The user drags or arrow-keys its border, or presses Cmd+Shift+S (Ctrl+Shift+S on Windows and Linux). A button would take a place in the footer for something most users set once.
@@ -421,7 +421,7 @@ A new CI notification likewise stays out until the app has looked up its pull re
 
 Settings has a switch for every list, Need attention category, owner, and repository. A row alerts only while it and every row above it are On. By default only Need attention and Reminders alert, so a new install alerts on what asks something of the user or what the user asked for, and nothing else.
 
-- Need attention alerts on a new event in an enabled category, except Requested your team's review.
+- Need attention alerts on a new event in an enabled category, except Requested team review.
 - Your PRs and Your issues alert on a merge or close, and on a real update while the thread is unread. A failed run of the user's pull request follows the Your PRs switch.
 - Bookmarked, owners, and repositories alert on a real update on an unread thread that lives there, like Watching a repository on GitHub.
 - Reminders alerts when a reminder comes due. No other switch affects it, so turning off a repository's alerts doesn't silence a reminder on one of its threads. A click opens the thread in Reminders.

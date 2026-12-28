@@ -1,21 +1,10 @@
-import { BookmarkIcon, CheckIcon, ClockIcon, CodeReviewIcon, EyeIcon, FlameIcon, GitPullRequestIcon, HubotIcon, IssueOpenedIcon, MentionIcon, OrganizationIcon, PeopleIcon, PersonIcon, RepoIcon, ShieldIcon } from '@primer/octicons-react';
+import { BookmarkIcon, CheckIcon, ClockIcon, CodeReviewIcon, EyeIcon, FlameIcon, GitPullRequestIcon, HubotIcon, IssueOpenedIcon, MentionIcon, OrganizationIcon, PeopleIcon, PersonIcon, ShieldIcon } from '@primer/octicons-react';
 import { Avatar } from '@primer/react';
-import { useState, type ElementType, type ReactNode } from 'react';
-import type { OwnerGroupKey } from '../inbox/sidebar-rows';
+import { useState, type ReactNode } from 'react';
 import type { AttentionCategory } from '../ipc/bindings/AttentionCategory';
 import { sizedAvatarUrl } from './sized-avatar-url';
 
 /** The icons of the inbox sidebar's rows. The settings pages show the same ones, so a row reads the same in both places. */
-export const ATTENTION_ICONS: Record<AttentionCategory, ReactNode> = {
-  mention: <MentionIcon />,
-  'team-mention': <PeopleIcon />,
-  'review-requested': <EyeIcon />,
-  'team-review-requested': <PeopleIcon />,
-  assign: <PersonIcon />,
-  'approval-requested': <CodeReviewIcon />,
-  'security-alert': <ShieldIcon />,
-};
-
 export const PRIORITY_ICONS = {
   bookmarked: <BookmarkIcon />,
   reminders: <ClockIcon />,
@@ -25,11 +14,15 @@ export const PRIORITY_ICONS = {
   'your-issues': <IssueOpenedIcon />,
 } as const;
 
-/** The icons of the owner groups, for the collapsed sidebar and the settings pages. In the expanded sidebar, a group's row is a text heading. */
-export const OWNER_GROUP_ICONS: Record<OwnerGroupKey, ElementType> = {
-  viewer: RepoIcon,
-  organizations: OrganizationIcon,
-  people: PeopleIcon,
+/** The icons of the rows under Need attention. */
+export const ATTENTION_ICONS: Record<AttentionCategory, ReactNode> = {
+  mention: <MentionIcon />,
+  'team-mention': <PeopleIcon />,
+  'review-requested': <EyeIcon />,
+  'team-review-requested': <PeopleIcon />,
+  assign: <PersonIcon />,
+  'approval-requested': <CodeReviewIcon />,
+  'security-alert': <ShieldIcon />,
 };
 
 /** The avatar, or the fallback icon while there is no URL or when the image fails to load. */

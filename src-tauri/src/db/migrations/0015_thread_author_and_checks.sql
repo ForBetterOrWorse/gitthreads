@@ -140,3 +140,31 @@ ALTER TABLE thread ADD COLUMN deployment_workflow TEXT;
 ALTER TABLE thread ADD COLUMN deployment_run_number INTEGER;
 -- The `updated_at` the last lookup of that deployment was for. What it found counts only while the two are equal.
 ALTER TABLE thread ADD COLUMN deployment_checked_for TEXT;
+
+-- One alert group, `repositories`, takes the place of `viewer`, `organizations`, and `people`. When only
+-- some of the three were On, each known owner of the others gets an Off rule, so the same repositories
+-- alert as before.
+WITH owner (login, old_group) AS (
+    SELECT login, 'viewer' FROM account
+    UNION
+    SELECT repo_owner, CASE owner_type WHEN 'User' THEN 'people' ELSE 'organizations' END FROM thread
+    WHERE NOT EXISTS (SELECT 1 FROM account WHERE login = repo_owner COLLATE NOCASE)
+)
+INSERT INTO alert_rule (scope, key, enabled)
+SELECT 'owner',
+    COALESCE((SELECT key FROM alert_rule WHERE scope = 'owner' AND key = login COLLATE NOCASE), login),
+    0
+FROM owner
+WHERE EXISTS (
+        SELECT 1 FROM alert_rule
+        WHERE scope = 'group' AND key IN ('viewer', 'organizations', 'people') AND enabled)
+    AND NOT EXISTS (SELECT 1 FROM alert_rule WHERE scope = 'group' AND key = old_group AND enabled)
+GROUP BY login COLLATE NOCASE
+ON CONFLICT (scope, key) DO UPDATE SET enabled = 0;
+
+INSERT INTO alert_rule (scope, key, enabled)
+SELECT 'group', 'repositories', MAX(enabled) FROM alert_rule
+WHERE scope = 'group' AND key IN ('viewer', 'organizations', 'people')
+GROUP BY scope
+ON CONFLICT (scope, key) DO UPDATE SET enabled = excluded.enabled;
+DELETE FROM alert_rule WHERE scope = 'group' AND key IN ('viewer', 'organizations', 'people');

@@ -20,7 +20,7 @@ export type SwitchNode = {
   name: string;
   description?: string;
   /** The icon or avatar the inbox sidebar shows for this row. */
-  icon?: ReactNode;
+  icon: ReactNode;
   children: SwitchNode[];
   /** Shown in the children's place while there are none. */
   empty?: EmptyMessage;
@@ -29,8 +29,6 @@ export type SwitchNode = {
 type EmptyMessage = { heading: string; description: string };
 
 export type SwitchWrite = { node: SwitchNode; enabled: boolean };
-
-type OwnerGroupKey = 'viewer' | 'organizations' | 'people';
 
 export type GroupWording = {
   /** Only Desktop alerts describes it. Sidebar explains it in the page intro. */
@@ -43,8 +41,7 @@ export type GroupWording = {
   /** Only Desktop alerts describes these two. */
   yourPrs?: string;
   yourIssues?: string;
-  /** Each group's switch names its own group, so it never reads as every repository in the inbox. */
-  ownerGroups: Record<OwnerGroupKey, { name: string; description: string }>;
+  repositories: string;
 };
 
 /** Only a category whose name doesn't explain itself. */
@@ -52,37 +49,32 @@ const CATEGORY_DESCRIPTIONS: Partial<Record<AttentionCategory, string>> = {
   'approval-requested': 'Deployments waiting for your approval.',
 };
 
-const EMPTY_GROUPS: Record<OwnerGroupKey, EmptyMessage> = {
-  viewer: { heading: 'No repositories yet', description: 'Repositories you own show here when your inbox has notifications from them.' },
-  organizations: { heading: 'No organizations yet', description: 'Organizations show here when your inbox has notifications from their repositories.' },
-  people: { heading: 'No people yet', description: 'People show here when your inbox has notifications from their repositories.' },
-};
+const NO_REPOSITORIES: EmptyMessage = { heading: 'No repositories yet', description: 'Repositories show here when your inbox has notifications from them.' };
 
 type IsOn = (scope: AlertScope, key: string) => boolean;
 type HasFailed = (scope: AlertScope, key: string) => boolean;
 
-function ownerNode(owner: OwnerNode, square: boolean): SwitchNode {
+function ownerNode(owner: OwnerNode): SwitchNode {
   return {
     scope: 'owner',
     key: owner.login,
     name: owner.login,
-    icon: <OwnerLogo avatarUrl={owner.avatarUrl} square={square} />,
+    icon: <OwnerLogo avatarUrl={owner.avatarUrl} square={owner.square} />,
     children: owner.repos.map((repo) => ({ scope: 'repo', key: repo.fullName, name: repo.name, icon: <RepoIcon />, children: [] })),
   };
 }
 
-/** A group's own switch heads its page and gates every owner below it. */
-function ownerGroup(key: OwnerGroupKey, owners: OwnerNode[], wording: GroupWording): SwitchNode[][] {
-  return [[{ scope: 'group', key, ...wording.ownerGroups[key], children: owners.map((owner) => ownerNode(owner, key === 'organizations')), empty: EMPTY_GROUPS[key] }]];
-}
-
 /** The boxes on each page, each with its rows in the order the inbox sidebar shows them. */
-function buildSwitchTree(groups: ReturnType<typeof buildNavTree>['groups'], wording: GroupWording, categories: readonly AttentionCategory[]): Record<AlertPage | SidebarPage, SwitchNode[][]> {
+function buildSwitchTree(owners: OwnerNode[], wording: GroupWording, categories: readonly AttentionCategory[]): Record<AlertPage | SidebarPage, SwitchNode[][]> {
   return {
     bookmarked: [[{ scope: 'group', key: 'bookmarked', name: 'Bookmarked', icon: PRIORITY_ICONS.bookmarked, description: wording.bookmarked, children: [] }]],
     reminders: [[{ scope: 'group', key: 'reminders', name: 'Reminders', icon: PRIORITY_ICONS.reminders, description: wording.reminders, children: [] }]],
     done: [[{ scope: 'group', key: 'done', name: 'Done', icon: PRIORITY_ICONS.done, description: wording.done, children: [] }]],
     priority: [
+      [
+        { scope: 'group', key: 'your-prs', name: 'Your PRs', icon: PRIORITY_ICONS['your-prs'], description: wording.yourPrs, children: [] },
+        { scope: 'group', key: 'your-issues', name: 'Your issues', icon: PRIORITY_ICONS['your-issues'], description: wording.yourIssues, children: [] },
+      ],
       [
         {
           scope: 'group',
@@ -100,14 +92,8 @@ function buildSwitchTree(groups: ReturnType<typeof buildNavTree>['groups'], word
           })),
         },
       ],
-      [
-        { scope: 'group', key: 'your-prs', name: 'Your PRs', icon: PRIORITY_ICONS['your-prs'], description: wording.yourPrs, children: [] },
-        { scope: 'group', key: 'your-issues', name: 'Your issues', icon: PRIORITY_ICONS['your-issues'], description: wording.yourIssues, children: [] },
-      ],
     ],
-    viewer: ownerGroup('viewer', groups.viewer, wording),
-    organizations: ownerGroup('organizations', groups.organizations, wording),
-    people: ownerGroup('people', groups.people, wording),
+    repositories: [[{ scope: 'group', key: 'repositories', name: 'All repositories', icon: <RepoIcon />, description: wording.repositories, children: owners.map(ownerNode), empty: NO_REPOSITORIES }]],
   };
 }
 
@@ -201,7 +187,7 @@ export function InboxGroupSettings({ page, isOn, hasFailed, onChange, wording, c
   const threads = useInboxStore((state) => state.threads);
   const pending = useInboxStore((state) => state.pending);
   const accountLogin = useSessionStore((state) => state.session?.account?.login);
-  const boxes = useMemo(() => buildSwitchTree(buildNavTree(applyPending(threads, pending), accountLogin).groups, wording, categories)[page], [threads, pending, accountLogin, page, wording, categories]);
+  const boxes = useMemo(() => buildSwitchTree(buildNavTree(applyPending(threads, pending), accountLogin).owners, wording, categories)[page], [threads, pending, accountLogin, page, wording, categories]);
 
   return (
     <Stack gap="normal">

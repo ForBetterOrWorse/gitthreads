@@ -1,6 +1,0 @@
-/* Like GitHub's sidebar section labels: small, muted, semibold. */
-.title {
-  font-size: var(--text-body-size-small);
-  font-weight: var(--base-text-weight-semibold);
-  color: var(--fgColor-muted);
-}

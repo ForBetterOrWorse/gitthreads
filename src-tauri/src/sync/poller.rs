@@ -759,7 +759,6 @@ impl Syncer {
                 &after_events,
                 baseline.last_success_at.as_deref(),
                 &rules,
-                &row.account.login,
             );
             let next = queued.then_some(TickBaseline {
                 threads: after,
@@ -4958,7 +4957,7 @@ mod tests {
         {
             let db = lock_db(&harness.shared.db);
             let conn = db.as_ref().unwrap();
-            alert_rules::set(conn, AlertScope::Group, alert_rules::ORGANIZATIONS, true).unwrap();
+            alert_rules::set(conn, AlertScope::Group, alert_rules::REPOSITORIES, true).unwrap();
             alert_rules::set(conn, AlertScope::Owner, "O", true).unwrap();
         }
         let mut syncer = harness.syncer();
@@ -5932,7 +5931,7 @@ mod tests {
         let db = lock_db(&harness.shared.db);
         let conn = db.as_ref().unwrap();
         alert_rules::set(conn, AlertScope::Group, alert_rules::YOUR_PRS, true).unwrap();
-        alert_rules::set(conn, AlertScope::Group, alert_rules::ORGANIZATIONS, true).unwrap();
+        alert_rules::set(conn, AlertScope::Group, alert_rules::REPOSITORIES, true).unwrap();
         drop(db);
         harness
     }

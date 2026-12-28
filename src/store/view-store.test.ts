@@ -27,14 +27,14 @@ describe('view store', () => {
   });
 
   it('should show Settings on the section last shown when none is given', () => {
-    useViewStore.getState().openSettings('alerts-people');
+    useViewStore.getState().openSettings('alerts-repositories');
     useViewStore.getState().closeSettings();
     expect(useViewStore.getState().screen).toBe('inbox');
 
     useViewStore.getState().openSettings();
 
     expect(useViewStore.getState().screen).toBe('settings');
-    expect(useViewStore.getState().settingsSection).toBe('alerts-people');
+    expect(useViewStore.getState().settingsSection).toBe('alerts-repositories');
   });
 
   it('should clear the selection and the source filter but keep the other filters and query when a changelog type is chosen', () => {

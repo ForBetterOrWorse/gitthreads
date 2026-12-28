@@ -1634,7 +1634,6 @@ pub struct AlertRow {
     pub subject_state: Option<SubjectState>,
     pub repo_full_name: String,
     pub repo_owner: String,
-    pub owner_type: OwnerType,
 }
 
 /// Every notification that is in the inbox and not queued as Done, newest activity first, with what
@@ -1646,7 +1645,7 @@ pub fn alert_rows(conn: &Connection) -> rusqlite::Result<Vec<AlertRow>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT t.id, t.subject_title, t.activity_at,
                 {THREAD_UNREAD_SQL}, t.bookmarked, t.is_author, t.subject_type,
-                t.subject_state, t.repo_full_name, t.repo_owner, t.owner_type,
+                t.subject_state, t.repo_full_name, t.repo_owner,
                 t.ci_from_viewer_pr, {ROW_KEY_SQL}, {done} AS done,
                 t.reminder_at IS NOT NULL AS has_reminder,
                 {THREAD_CHECKED_SQL} AS checked, {QUIET_RUN_SQL} AS quiet_run,
@@ -1663,7 +1662,7 @@ pub fn alert_rows(conn: &Connection) -> rusqlite::Result<Vec<AlertRow>> {
         .query_map([], |row| {
             let alert = AlertRow {
                 id: row.get(0)?,
-                row_key: row.get(12)?,
+                row_key: row.get(11)?,
                 title: row.get(1)?,
                 is_done: false,
                 // NULL only before the first check, and no such thread is in the inbox.
@@ -1671,12 +1670,11 @@ pub fn alert_rows(conn: &Connection) -> rusqlite::Result<Vec<AlertRow>> {
                 unread: row.get(3)?,
                 bookmarked: false,
                 is_author: row.get(5)?,
-                is_from_viewer_pr: row.get(11)?,
+                is_from_viewer_pr: row.get(10)?,
                 subject_type: parse_subject_type(row, 6)?,
                 subject_state: parse_optional(row, 7, SubjectState::from_db)?,
                 repo_full_name: row.get(8)?,
                 repo_owner: row.get(9)?,
-                owner_type: parse_text(10, &row.get::<_, String>(10)?, OwnerType::from_db)?,
             };
             Ok((alert, standing(row)?, row.get::<_, bool>("alertable")?))
         })?

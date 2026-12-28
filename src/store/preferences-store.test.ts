@@ -132,6 +132,19 @@ describe('usePreferencesStore', () => {
       expect(store.getState().sidebarRows).toEqual({ 'owner:mock-org': false });
     });
 
+    it.each<{ saved: Record<string, boolean>; rows: Record<string, boolean> }>([
+      { saved: { 'group:viewer': false, 'group:organizations': false, 'group:people': false }, rows: { 'group:repositories': false } },
+      { saved: { 'group:organizations': false, 'owner:mock-org': false }, rows: { 'owner:mock-org': false } },
+      { saved: { 'group:viewer': false, 'group:people': false }, rows: {} },
+    ])('should turn the saved switches $saved of the three old owner groups into $rows, from storage and from a backup', async ({ saved, rows }) => {
+      localStorage.setItem(ROWS_KEY, JSON.stringify(saved));
+      const stored = await loadStore();
+      expect(stored.getState().sidebarRows).toEqual(rows);
+
+      stored.getState().replaceSidebarRows(saved);
+      expect(stored.getState().sidebarRows).toEqual(rows);
+    });
+
     it.each(['{not json', '[true]', '"text"', 'null'])('should use defaults for stored %s', async (stored) => {
       localStorage.setItem(ROWS_KEY, stored);
       const store = await loadStore();

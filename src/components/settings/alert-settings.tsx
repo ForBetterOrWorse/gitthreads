@@ -17,11 +17,7 @@ const WORDING: GroupWording = {
   yourPrs: 'Send an alert when a pull request you opened gets new activity, fails a workflow run, or is merged or closed.',
   yourIssues: 'Send an alert when an issue you opened gets new activity or is closed.',
   // The groups add up, so an owner's switch doesn't stop the alerts the other groups send for the same repositories.
-  ownerGroups: {
-    viewer: { name: 'All your repositories', description: `Turning this off stops alerts for all your repositories. ${OTHER_ALERTS}` },
-    organizations: { name: 'All organizations', description: `Turning this off stops alerts for all organizations. ${OTHER_ALERTS}` },
-    people: { name: 'All people', description: `Turning this off stops alerts for all people's repositories. ${OTHER_ALERTS}` },
-  },
+  repositories: `Turning this off stops alerts for all repositories. ${OTHER_ALERTS}`,
 };
 
 /** A page with one setting has no intro, because the setting's description says it all. */

@@ -8,19 +8,15 @@ pub const NEED_ATTENTION: &str = "need-attention";
 pub const YOUR_PRS: &str = "your-prs";
 pub const YOUR_ISSUES: &str = "your-issues";
 pub const BOOKMARKED: &str = "bookmarked";
-pub const VIEWER: &str = "viewer";
-pub const ORGANIZATIONS: &str = "organizations";
-pub const PEOPLE: &str = "people";
+pub const REPOSITORIES: &str = "repositories";
 pub const REMINDERS: &str = "reminders";
 
-pub const GROUP_KEYS: [&str; 8] = [
+pub const GROUP_KEYS: [&str; 6] = [
     NEED_ATTENTION,
     YOUR_PRS,
     YOUR_ISSUES,
     BOOKMARKED,
-    VIEWER,
-    ORGANIZATIONS,
-    PEOPLE,
+    REPOSITORIES,
     REMINDERS,
 ];
 
@@ -153,7 +149,7 @@ mod tests {
         set(&conn, AlertScope::Group, YOUR_PRS, true).unwrap();
         set(&conn, AlertScope::Group, NEED_ATTENTION, false).unwrap();
         let rules = list(&conn).unwrap();
-        assert_eq!(rules.len(), 14);
+        assert_eq!(rules.len(), 12);
         assert_eq!(
             enabled_of(&rules, AlertScope::Category, "assign"),
             Some(false)
@@ -171,9 +167,9 @@ mod tests {
         set(&conn, AlertScope::Repo, "acme/web", true).unwrap();
         set(&conn, AlertScope::Owner, "acme", false).unwrap();
         let rules = list(&conn).unwrap();
-        assert_eq!(&rules[..14], defaults().as_slice());
+        assert_eq!(&rules[..12], defaults().as_slice());
         assert_eq!(
-            rules[14..],
+            rules[12..],
             [
                 rule(AlertScope::Owner, "acme", false),
                 rule(AlertScope::Repo, "acme/web", true),

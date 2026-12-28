@@ -61,12 +61,12 @@ const tree = buildNavTree(
 const logins = (owners: { login: string }[]) => owners.map((owner) => owner.login);
 
 describe('sidebarShown', () => {
-  it("should leave out Requested your team's review with nothing stored and show everything else", () => {
+  it('should leave out Requested team review with nothing stored and show everything else', () => {
     const shown = sidebarShown(tree, {});
 
     expect(shown.categories).toEqual(['mention', 'team-mention', 'review-requested', 'assign', 'approval-requested', 'security-alert']);
     expect(shown).toMatchObject({ bookmarked: true, yourPrs: true, yourIssues: true, needAttention: true });
-    expect(logins(shown.groups.organizations)).toEqual(['acme']);
+    expect(logins(shown.owners)).toEqual(['me', 'acme', 'bob']);
   });
 
   it('should leave out a priority group, a category, and a repo that are Off', () => {
@@ -76,7 +76,7 @@ describe('sidebarShown', () => {
     expect(shown.bookmarked).toBe(false);
     expect(shown.categories).not.toContain('mention');
     expect(shown.categories).toContain('team-review-requested');
-    expect(shown.groups.organizations[0].repos.map((repo) => repo.name)).toEqual(['web']);
+    expect(shown.owners[1].repos.map((repo) => repo.name)).toEqual(['web']);
   });
 
   it('should take every category with Need attention when it is Off', () => {
@@ -86,20 +86,18 @@ describe('sidebarShown', () => {
     expect(shown.categories).toEqual([]);
   });
 
-  it('should take the repos with an owner that is Off and every owner with a group that is Off', () => {
-    const shown = sidebarShown(tree, { 'owner:acme': false, 'group:people': false });
+  it('should take the repos with an owner that is Off and every owner with Repositories Off', () => {
+    expect(logins(sidebarShown(tree, { 'owner:acme': false }).owners)).toEqual(['me', 'bob']);
 
-    expect(logins(shown.groups.organizations)).toEqual([]);
-    expect(logins(shown.groups.people)).toEqual([]);
-    expect(logins(shown.groups.viewer)).toEqual(['me']);
+    expect(sidebarShown(tree, { 'group:repositories': false }).owners).toEqual([]);
   });
 
   it('should keep the counts of rows that stay, even when a repo under them is Off', () => {
     const shown = sidebarShown(tree, { 'repo:acme/api': false });
 
-    expect(shown.groups.organizations[0].repos.map((repo) => repo.name)).toEqual(['web']);
-    expect(shown.groups.organizations[0].unread).toBe(tree.groups.organizations[0].unread);
-    expect(tree.groups.organizations[0].repos.map((repo) => repo.name)).toEqual(['api', 'web']);
+    expect(shown.owners[1].repos.map((repo) => repo.name)).toEqual(['web']);
+    expect(shown.owners[1].unread).toBe(tree.owners[1].unread);
+    expect(tree.owners[1].repos.map((repo) => repo.name)).toEqual(['api', 'web']);
   });
 });
 
@@ -115,8 +113,8 @@ describe('isNavShown', () => {
     ['a category on a fresh account is On', { kind: 'attention', category: 'mention' }, {}, true],
     ['a repo that is Off', { kind: 'repo', repo: 'acme/web' }, { 'repo:acme/web': false }, false],
     ['a repo whose owner is Off', { kind: 'repo', repo: 'acme/web' }, { 'owner:acme': false }, false],
-    ['a repo whose owner group is Off', { kind: 'repo', repo: 'bob/lib' }, { 'group:people': false }, false],
-    ['a repo in a group that is not Off', { kind: 'repo', repo: 'bob/lib' }, { 'group:organizations': false }, true],
+    ['a repo with Repositories Off', { kind: 'repo', repo: 'bob/lib' }, { 'group:repositories': false }, false],
+    ['a repo when only another owner is Off', { kind: 'repo', repo: 'bob/lib' }, { 'owner:acme': false }, true],
     ['a repo with no threads whose owner is Off', { kind: 'repo', repo: 'gone/repo' }, { 'owner:gone': false }, false],
   ] as const)('should say %s is shown: %s', (_name, nav, rows, expected) => {
     expect(isNavShown(nav, tree, rows)).toBe(expected);

@@ -85,11 +85,11 @@ describe('SettingsPage', () => {
   });
 
   it('should show the Desktop alerts list open when one of its pages is current', () => {
-    useViewStore.setState({ settingsSection: 'alerts-people' });
+    useViewStore.setState({ settingsSection: 'alerts-repositories' });
     render(<SettingsPage onBack={closeSettings} />);
 
     expect(screen.getByRole('treeitem', { name: 'Desktop alerts' })).toHaveAttribute('aria-expanded', 'true');
-    expect(pageIn('Desktop alerts', 'People')).toHaveAttribute('aria-current', 'true');
+    expect(pageIn('Desktop alerts', 'Repositories')).toHaveAttribute('aria-current', 'true');
   });
 
   it('should show only the chosen Desktop alerts page', async () => {
