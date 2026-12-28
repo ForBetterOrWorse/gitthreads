@@ -1,4 +1,4 @@
-import { AlertFillIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, DotFillIcon, GitMergeIcon, GitPullRequestDraftIcon, SkipIcon, StackRemoveIcon, StopIcon, XCircleFillIcon, XIcon } from '@primer/octicons-react';
+import { AlertFillIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, ClockIcon, DotFillIcon, GitMergeIcon, GitPullRequestDraftIcon, SkipIcon, StackRemoveIcon, StopIcon, XCircleFillIcon, XIcon } from '@primer/octicons-react';
 import type { Icon } from '@primer/octicons-react';
 import { Label, Stack, VisuallyHidden } from '@primer/react';
 import { SkeletonText } from '@primer/react/experimental';
@@ -98,7 +98,7 @@ function CheckGroups({ groups }: { groups: CheckGroup[] }) {
   return groups.map(({ category, checks }) => <CollapsibleGroup key={category} checks={checks} />);
 }
 
-/** Something other than a check that keeps the pull request from merging. */
+/** Something other than a check that decides whether or when the pull request merges. */
 function MergeNotice({ icon: NoticeIcon, title, description }: { icon: Icon; title: string; description?: string }) {
   return (
     <Stack direction="horizontal" align={description === undefined ? 'center' : 'start'} gap="condensed" padding="normal" className={styles.notice}>
@@ -116,6 +116,15 @@ function MergeNotice({ icon: NoticeIcon, title, description }: { icon: Icon; tit
 /** A draft gives its own reason, so it is never also blocked by another one. The inbox row's draft state can be older than the stack's. */
 function isBlockedByDraft(checks: PullRequestChecks, isDraft: boolean): boolean {
   return !isDraft && checks.stack !== null && checks.stack.entries.some((entry) => entry.isCurrent && entry.blockedByDraft);
+}
+
+/** Auto-merge on a stacked pull request covers the ones below it too, and they all merge together. */
+function autoMergeDescription(stack: PullRequestStack | null): string {
+  const others = stack === null ? 0 : stack.entries.filter((entry) => entry.autoMerge && !entry.isCurrent).length;
+  if (others === 0) {
+    return 'This pull request will merge automatically when it meets the merge requirements.';
+  }
+  return `This pull request and ${others} ${others === 1 ? 'other' : 'others'} in the stack will merge automatically when they all meet the merge requirements.`;
 }
 
 function ChecksBox({ checks, isDraft }: { checks: PullRequestChecks; isDraft: boolean }) {
@@ -187,6 +196,7 @@ function ChecksBox({ checks, isDraft }: { checks: PullRequestChecks; isDraft: bo
         {checks.mergeConflicts && <MergeNotice icon={AlertFillIcon} title="This branch has conflicts that must be resolved" />}
         {isDraft && <MergeNotice icon={GitPullRequestDraftIcon} title="This pull request is still a work in progress" description="Draft pull requests can't be merged." />}
         {blockedByDraft && <MergeNotice icon={StackRemoveIcon} title="This pull request can't be merged yet" description="A pull request below it in the stack is still a draft." />}
+        {checks.autoMerge && <MergeNotice icon={ClockIcon} title="Auto-merge is on" description={autoMergeDescription(checks.stack)} />}
       </div>
     </div>
   );
@@ -311,8 +321,8 @@ export function PrChecks({ className, shown, isDraft = false, threadId, updatedA
     }
   }
 
-  // A pull request that has no checks and no conflicts, is no draft, and isn't blocked by one, has nothing to show.
-  if (!shown || pullRequestError !== null || (entry === null && !loading && data !== null && data.checks.length === 0 && !data.mergeConflicts && !isDraft && !isBlockedByDraft(data, isDraft))) {
+  // A pull request that has no checks, no conflicts, and no auto-merge, is no draft, and isn't blocked by one, has nothing to show.
+  if (!shown || pullRequestError !== null || (entry === null && !loading && data !== null && data.checks.length === 0 && !data.mergeConflicts && !data.autoMerge && !isDraft && !isBlockedByDraft(data, isDraft))) {
     return null;
   }
 

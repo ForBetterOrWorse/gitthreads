@@ -10,7 +10,7 @@ import { makeConversation, makeThread } from './conversation-fixtures';
 import { ConversationPane } from './conversation-pane';
 
 function entry(number: number, title: string, overrides: Partial<StackEntry> = {}): StackEntry {
-  return { number, title, url: `https://github.com/acme/frontend/pull/${number}`, headRefName: `branch-${number}`, state: 'open', isDraft: false, checkStatus: null, isCurrent: false, blockedByDraft: false, ...overrides };
+  return { number, title, url: `https://github.com/acme/frontend/pull/${number}`, headRefName: `branch-${number}`, state: 'open', isDraft: false, checkStatus: null, isCurrent: false, blockedByDraft: false, autoMerge: false, ...overrides };
 }
 
 const stack: PullRequestStack = {
@@ -24,6 +24,7 @@ const checks: PullRequestChecks = {
   state: 'success',
   headRefOid: 'abcdef0123456789abcdef0123456789abcdef01',
   mergeConflicts: false,
+  autoMerge: false,
   checks: [{ name: 'scan', workflowName: null, event: null, status: 'expected', conclusion: null, startedAt: null, completedAt: null, url: null, isRequired: true }],
   totalCount: 1,
   checksUrl: 'https://github.com/acme/frontend/pull/42/checks',
@@ -81,6 +82,17 @@ describe('StackBox', () => {
 
     expect(within(current).getByText('Blocked downstack')).toBeVisible();
     expect(within(screen.getByRole('region', { name: 'PR checks' })).getByText('A pull request below it in the stack is still a draft.')).toBeVisible();
+  });
+
+  it('should count and mark only the pull requests that merge automatically with the current one', async () => {
+    const autoMergeStack = { ...stack, entries: [entry(43, 'Top change'), entry(42, 'Middle change', { isCurrent: true, autoMerge: true }), entry(41, 'Bottom change', { autoMerge: true }), entry(40, 'Merged change', { state: 'merged' })] };
+    installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => makeConversation(), fetch_pr_checks: () => ({ ...checks, autoMerge: true, stack: autoMergeStack }) });
+    render(<ConversationPane />);
+
+    const rows = within(await stackBox()).getAllByRole('listitem');
+
+    expect(rows.filter((row) => within(row).queryByRole('img', { name: 'Auto-merge on' }) !== null)).toEqual([rows[1], rows[2]]);
+    expect(screen.getByText('This pull request and 1 other in the stack will merge automatically when they all meet the merge requirements.')).toBeVisible();
   });
 
   // `findByRole` fails when the stack shows twice.

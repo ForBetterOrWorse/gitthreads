@@ -44,8 +44,15 @@ struct RawChecksPullRequest {
     /// `None` when the base branch was deleted.
     #[serde(rename = "baseRef")]
     base_ref: Option<RawBaseRef>,
+    /// Set when auto-merge was turned on for this pull request itself.
+    #[serde(rename = "autoMergeRequest")]
+    auto_merge_request: Option<RawAutoMergeRequest>,
     stack: Option<RawStack>,
 }
+
+/// Only its presence matters.
+#[derive(Debug, Deserialize)]
+struct RawAutoMergeRequest {}
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -78,6 +85,8 @@ struct RawStackPullRequest {
     head_ref_name: String,
     status_check_rollup: Option<CheckStatusRollup>,
     base_ref: Option<RawBaseRef>,
+    /// Set when auto-merge was turned on for this pull request or for one above it.
+    auto_merge_request: Option<RawAutoMergeRequest>,
 }
 
 impl RawStack {
@@ -346,6 +355,7 @@ fn parse_stack_entry(
             .map(CheckStatusRollup::status),
         is_current: entry.number == current_number,
         blocked_by_draft: false,
+        auto_merge: state == SubjectState::Open && entry.auto_merge_request.is_some(),
     })
 }
 
@@ -391,6 +401,7 @@ fn parse(
 ) -> PullRequestChecks {
     // GitHub keeps computing mergeability after a pull request closes, but shows conflicts only while it is open.
     let merge_conflicts = pull_request.state == "OPEN" && pull_request.mergeable == "CONFLICTING";
+    let own_auto_merge = pull_request.state == "OPEN" && pull_request.auto_merge_request.is_some();
     let (state, contexts, reported) = match pull_request.status_check_rollup {
         Some(RawRollup { state, contexts }) => (
             Some(rollup_state(&state)),
@@ -425,15 +436,21 @@ fn parse(
             }
         }
     }
+    let stack = stack.map(|stack| parse_stack(stack, repo_url, number));
+    let stack_auto_merge = stack
+        .iter()
+        .flat_map(|stack| &stack.entries)
+        .any(|entry| entry.is_current && entry.auto_merge);
     PullRequestChecks {
         state,
         head_ref_oid: pull_request.head_ref_oid,
         merge_conflicts,
+        auto_merge: own_auto_merge || stack_auto_merge,
         checks,
         total_count,
         checks_url,
         conversation_outdated,
-        stack: stack.map(|stack| parse_stack(stack, repo_url, number)),
+        stack,
     }
 }
 
@@ -880,6 +897,7 @@ mod tests {
             check_status: None,
             is_current: false,
             blocked_by_draft: false,
+            auto_merge: false,
         }
     }
 
@@ -954,6 +972,39 @@ mod tests {
             .collect();
 
         assert_eq!(blocked, [7, 4]);
+    }
+
+    #[test]
+    fn should_report_auto_merge_only_on_open_pull_requests_it_covers() {
+        let on = json!({"enabledAt": UPDATED_AT});
+        for (name, state, own, current, expected) in [
+            ("turned on for it", "OPEN", &on, &Value::Null, true),
+            ("covered from above", "OPEN", &Value::Null, &on, true),
+            ("not covered", "OPEN", &Value::Null, &Value::Null, false),
+            ("already merged", "MERGED", &on, &on, false),
+        ] {
+            let mut data = with_stack(json!([
+                stack_entry(1, 5, json!({"state": "MERGED", "autoMergeRequest": on})),
+                stack_entry(2, 6, json!({"autoMergeRequest": on})),
+                stack_entry(3, 7, json!({"state": state, "autoMergeRequest": current})),
+                stack_entry(4, 8, json!({})),
+            ]));
+            data["repository"]["pullRequest"]["state"] = json!(state);
+            data["repository"]["pullRequest"]["autoMergeRequest"] = own.clone();
+
+            let checks = parsed(&data);
+
+            assert_eq!(checks.auto_merge, expected, "{name}");
+            let covered: Vec<i64> = checks
+                .stack
+                .unwrap()
+                .entries
+                .iter()
+                .filter(|entry| entry.number != 7 && entry.auto_merge)
+                .map(|entry| entry.number)
+                .collect();
+            assert_eq!(covered, [6], "{name}");
+        }
     }
 
     #[test]

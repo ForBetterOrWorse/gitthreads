@@ -25,6 +25,7 @@ function checks(overrides: Partial<PullRequestChecks> = {}): PullRequestChecks {
     state: 'failure',
     headRefOid: 'abcdef0123456789abcdef0123456789abcdef01',
     mergeConflicts: false,
+    autoMerge: false,
     checks: [],
     totalCount: overrides.checks?.length ?? 0,
     checksUrl: 'https://github.com/acme/frontend/pull/42/checks',
@@ -134,6 +135,13 @@ describe('PrChecks', () => {
     render(<PrChecks shown threadId="t1" updatedAt={UPDATED_AT} checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} onHeadCommit={() => undefined} onStack={() => undefined} onConversationOutdated={() => undefined} statedAbove={[]} />);
 
     expect(await screen.findByText('This branch has conflicts that must be resolved')).toBeVisible();
+  });
+
+  it('should say that auto-merge is on when the commit has no checks', async () => {
+    installTauriMocks({ fetch_pr_checks: () => checks({ state: null, autoMerge: true }) });
+    render(<PrChecks shown threadId="t1" updatedAt={UPDATED_AT} checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} onHeadCommit={() => undefined} onStack={() => undefined} onConversationOutdated={() => undefined} statedAbove={[]} />);
+
+    expect(await screen.findByText('This pull request will merge automatically when it meets the merge requirements.')).toBeVisible();
   });
 
   it('should keep the conflict visible when check details are collapsed', async () => {

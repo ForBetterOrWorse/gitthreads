@@ -527,6 +527,8 @@ export interface MockStackEntry {
   isDraft: boolean;
   headRefName: string;
   checkState: MockStatusContext['state'] | null;
+  /** Whether auto-merge covers it, turned on for it or for a pull request above it. */
+  autoMerge?: boolean;
   /** The checks that a ruleset on this pull request's base branch requires. */
   requiredChecks?: readonly string[];
 }
@@ -562,6 +564,8 @@ export interface MockPullRequestConversation {
   /** The checks that a ruleset on the base branch requires. */
   requiredChecks?: readonly string[];
   mergeConflicts?: boolean;
+  /** Whether auto-merge was turned on for it. */
+  autoMerge?: boolean;
   /** Unset for a pull request in no stack. */
   stack?: MockStack;
 }
@@ -3083,7 +3087,7 @@ interface MockCase {
   stack?: MockStackCase;
 }
 
-type MockStackCase = 'open' | 'merged' | 'mergedByUser';
+type MockStackCase = 'open' | 'autoMerge' | 'merged' | 'mergedByUser';
 
 const mergedEntry = (number: number, title: string, headRefName: string): MockStackEntry => ({ number, title, state: 'MERGED', isDraft: false, headRefName, checkState: 'SUCCESS' });
 
@@ -3099,6 +3103,15 @@ const stackCases: Record<MockStackCase, { description: string; stack: MockStack 
         { number: 102, title: 'Add the settings screen with search, keyboard navigation, and a reset button for each section', state: 'OPEN', isDraft: true, headRefName: 'feat/settings-screen', checkState: 'PENDING' },
         { number: 103, title: 'Sync settings between devices', state: 'OPEN', isDraft: false, headRefName: 'feat/settings-sync', checkState: 'FAILURE' },
       ],
+    },
+  },
+  autoMerge: {
+    description: 'An open pull request at the top of a stack that merges automatically once a required check passes.',
+    stack: {
+      number: 4,
+      baseRefName: 'main',
+      below: [{ number: 131, title: 'Add the digest table', state: 'OPEN', isDraft: false, headRefName: 'feat/digest-table', checkState: 'SUCCESS', autoMerge: true, requiredChecks: ['integration-tests'] }],
+      above: [],
     },
   },
   merged: {
@@ -3186,6 +3199,7 @@ const mockCases: readonly MockCase[] = [
   { number: 51, title: 'Stack: middle of an open stack', type: 'PullRequest', stack: 'open' },
   { number: 52, title: 'Stack: fully merged, branch already deleted', type: 'PullRequest', stack: 'merged' },
   { number: 53, title: 'Stack: your merged pull request with a branch to delete', type: 'PullRequest', stack: 'mergedByUser' },
+  { number: 54, title: 'Stack: auto-merge on', type: 'PullRequest', stack: 'autoMerge' },
 ];
 
 /** Outside the range of drawn repository ids, so it never matches a generated one. */
@@ -3299,6 +3313,7 @@ function mockCasePullRequest(mockCase: MockCase, { repo, self, other, createdAt,
     headRepository: { nameWithOwner: repo.full_name, viewerPermission: 'WRITE', defaultBranchRef: { name: 'main' } },
     timeline: unreadableReference ? [referenceComment('first', other, createdAt), referenceComment('second', other, createdAt)] : [],
     requiredChecks: unreportedChecks,
+    autoMerge: stack === 'autoMerge',
     stack: stack && stackCases[stack].stack,
     checks: unreportedChecks
       ? null

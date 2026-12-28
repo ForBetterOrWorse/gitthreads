@@ -21,6 +21,11 @@ headRefOid: string,
  */
 mergeConflicts: boolean, 
 /**
+ * Whether GitHub will merge this open pull request by itself once it meets the merge
+ * requirements. Auto-merge on a pull request higher in the stack covers it too.
+ */
+autoMerge: boolean, 
+/**
  * The first 100 reported checks, then the required ones that have not reported.
  */
 checks: Array<Check>, 

@@ -9,6 +9,9 @@ query PullRequestChecks($owner: String!, $name: String!, $number: Int!) {
       mergeable
       headRefOid
       updatedAt
+      autoMergeRequest {
+        enabledAt
+      }
       baseRef {
         ...BaseRefRequiredChecks
       }
@@ -25,6 +28,9 @@ query PullRequestChecks($owner: String!, $name: String!, $number: Int!) {
               state
               isDraft
               headRefName
+              autoMergeRequest(includeStack: true) {
+                enabledAt
+              }
               statusCheckRollup {
                 state
               }

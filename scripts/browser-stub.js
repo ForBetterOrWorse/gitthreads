@@ -71,6 +71,9 @@
     thread('stack-draft-quiet', 'Add the menu', 151, recent(7, { isDraft: true })),
     thread('stack-blocked', 'Filter the audit log by person', 163, recent(8, { checkStatus: 'passing' })),
     thread('stack-blocked-quiet', 'Show the audit log', 162, recent(9)),
+    thread('stack-auto-merge', 'Send the weekly digest', 172, recent(10, { checkStatus: 'running' })),
+    thread('stack-above-auto-merge', 'Let people pause the digest', 173, recent(11, { checkStatus: 'passing' })),
+    thread('auto-merge', 'Update the contributor guide', 181, recent(12)),
     thread('plain', 'Add keyboard support to the date picker', 101, { checkStatus: 'passing' }),
     thread('unread', 'Speed up the build cache', 102, { unread: true, activityAt: at(-HOUR), updates: ['commented'] }),
     thread('due', 'Fix the flaky sign-in test', 103, { reminder: { dueAt: at(-HOUR), isDue: true, leavesAt: null } }),
@@ -179,6 +182,7 @@
     checkStatus: null,
     isCurrent: false,
     blockedByDraft: false,
+    autoMerge: false,
     ...extra,
   });
   const stack = (number, currentNumber, entries) => ({
@@ -205,6 +209,12 @@
     entry(162, 'Show the audit log', 'audit/page', { blockedByDraft: true }),
     entry(161, 'Record every settings change', 'audit/record', { isDraft: true, checkStatus: 'passing' }),
   ];
+  const digestStack = [
+    entry(173, 'Let people pause the digest', 'digest/pause', { checkStatus: 'passing' }),
+    entry(172, 'Send the weekly digest', 'digest/send', { checkStatus: 'running', autoMerge: true }),
+    entry(171, 'Collect the week in one report', 'digest/report', { checkStatus: 'passing', autoMerge: true }),
+    entry(170, 'Add the digest table', 'digest/table', { state: 'merged' }),
+  ];
   const stacks = {
     'stack-open': stack(7, 123, exportStack),
     'stack-quiet': stack(9, 141, settingsStack),
@@ -215,6 +225,8 @@
     'stack-draft-quiet': stack(10, 151, menuStack),
     'stack-blocked': stack(11, 163, auditStack),
     'stack-blocked-quiet': stack(11, 162, auditStack),
+    'stack-auto-merge': stack(12, 172, digestStack),
+    'stack-above-auto-merge': stack(12, 173, digestStack),
   };
   const run = (name, status, conclusion, isRequired = false) => ({
     name,
@@ -232,6 +244,8 @@
     'stack-draft': [run('lint', 'completed', 'success')],
     'stack-blocked': [run('lint', 'completed', 'success')],
     'stack-open': [run('lint', 'completed', 'success'), run('security scan', 'expected', null, true)],
+    'stack-auto-merge': [run('lint', 'completed', 'success'), run('security scan', 'expected', null, true)],
+    'stack-above-auto-merge': [run('lint', 'completed', 'success')],
   };
   const branches = {
     seen: { name: 'release-notes', refId: 'ref-seen', repoNameWithOwner: 'acme/frontend' },
@@ -374,6 +388,7 @@
         state: checks.length > 0 ? 'success' : null,
         headRefOid: '0'.repeat(40),
         mergeConflicts: false,
+        autoMerge: threadId === 'auto-merge' || threadId === 'stack-auto-merge',
         checks,
         totalCount: checks.length,
         checksUrl: '',

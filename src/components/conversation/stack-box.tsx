@@ -1,4 +1,4 @@
-import { NoEntryFillIcon } from '@primer/octicons-react';
+import { ClockIcon, NoEntryFillIcon } from '@primer/octicons-react';
 import { BranchName, Label } from '@primer/react';
 import { useId } from 'react';
 import type { StackEntry } from '../../ipc/bindings/StackEntry';
@@ -23,10 +23,11 @@ function StackRow({ entry, checkStatus }: { entry: StackEntry; checkStatus: Thre
           <div className={styles.title}>{entry.isCurrent ? entry.title : <ExternalLink url={entry.url}>{entry.title}</ExternalLink>}</div>
           <div className={styles.meta}>{`#${entry.number} · ${entry.headRefName}`}</div>
         </div>
-        {(visual.state !== null || check !== null || entry.blockedByDraft) && (
+        {(visual.state !== null || check !== null || entry.blockedByDraft || entry.autoMerge) && (
           <div className={styles.status}>
-            {/* The check status comes first, so the state pills line up at the end of the rows. */}
+            {/* The icons come first, so the state pills line up at the end of the rows. */}
             {check !== null && <ToneIcon icon={check.icon} tone={check.tone} label={check.label} />}
+            {entry.autoMerge && <ToneIcon icon={ClockIcon} tone="muted" label="Auto-merge on" />}
             {entry.state === 'merged' && (
               <Label variant="done" className={`${styles.pill} ${styles.pillMerged}`}>
                 Merged
