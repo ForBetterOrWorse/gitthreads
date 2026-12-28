@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { startOfDay } from '../../inbox/date-sections';
-import { useWindowFocusStore } from '../../store/window-focus-store';
+import { startOfDay } from '../inbox/date-sections';
+import { useWindowFocusStore } from '../store/window-focus-store';
 
 function todayMs(): number {
   return startOfDay(new Date()).getTime();

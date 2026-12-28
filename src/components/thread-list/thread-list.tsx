@@ -1,6 +1,7 @@
 import { SkeletonText } from '@primer/react/experimental';
 import { useEffect, useMemo, useRef } from 'react';
 import { openItemsOnGithub } from '../conversation/open-on-github';
+import { useStartOfToday } from '../../hooks/use-start-of-today';
 import { ATTENTION_LABELS } from '../../inbox/build-nav-tree';
 import { HiddenHeading } from '../hidden-heading';
 import { useGithubUnavailableReason } from '../../hooks/use-rate-limit-hold';
@@ -27,7 +28,6 @@ import { useAnnounceResults } from './use-announce-results';
 import { useListNavigation } from './use-list-navigation';
 import { useRowMotion } from './use-row-motion';
 import { useSectionedVirtualizer } from './use-sectioned-virtualizer';
-import { useStartOfToday } from './use-start-of-today';
 
 const SKELETON_ROWS = 6;
 

@@ -5,6 +5,7 @@ import { useId, useRef, useState } from 'react';
 import { useWhatsNewStore } from '../../store/whats-new-store';
 import { WhatsNewDialog } from '../dialogs/whats-new-dialog';
 import { MissingContent } from '../feedback/missing-content';
+import { DailyTip } from '../tips/daily-tip';
 import styles from './nothing-open.module.css';
 
 /** Shakes once each time the pointer reaches it. A shake that has started finishes, because stopping halfway would make the icon jump. */
@@ -22,7 +23,7 @@ type NothingOpenProps = {
   prompt: string;
 };
 
-/** The conversation pane with nothing open. After an update, it announces the new version until the user closes the release notes. */
+/** The conversation pane with nothing open, with a daily tip below the prompt. After an update, it announces the new version until the user closes the release notes. */
 export function NothingOpen({ prompt }: NothingOpenProps) {
   const announcement = useWhatsNewStore((state) => state.announcement);
   const dismiss = useWhatsNewStore((state) => state.dismiss);
@@ -37,7 +38,14 @@ export function NothingOpen({ prompt }: NothingOpenProps) {
   }
 
   if (announcement === null) {
-    return <MissingContent ref={rootRef} title={prompt} />;
+    return (
+      <div className={styles.idle}>
+        <MissingContent ref={rootRef} title={prompt} />
+        <div className={styles.dailyTip}>
+          <DailyTip />
+        </div>
+      </div>
+    );
   }
 
   return (

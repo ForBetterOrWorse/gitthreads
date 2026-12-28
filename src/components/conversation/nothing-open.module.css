@@ -1,3 +1,15 @@
+.idle {
+  position: relative;
+  block-size: 100%;
+}
+
+/* Out of the flow, so the prompt stays where it is with or without a tip. The prompt is centered 16px above the middle. */
+.dailyTip {
+  position: absolute;
+  inset-block-start: calc(50% + var(--base-size-24));
+  inset-inline: 0;
+}
+
 .root {
   display: flex;
   flex-direction: column;
