@@ -54,7 +54,7 @@ export type NewUpdatesRefusal = { rowKey: string; holdId: number; message: strin
 export type ReminderTarget = { rowKey: string; itemKey: string; opener: HTMLElement | null };
 
 /** The Sidebar settings pages, one per part of the inbox sidebar that can be hidden. */
-export type SidebarPage = 'bookmarked' | 'done' | 'priority' | 'viewer' | 'organizations' | 'people';
+export type SidebarPage = 'bookmarked' | 'done' | 'priority' | 'repositories';
 
 /** The Desktop alerts settings pages. Inbox and Done have none, because they have no alert of their own. Reminders has no Sidebar page, because its row shows whenever a reminder exists. */
 export type AlertPage = Exclude<SidebarPage, 'done'> | 'reminders';

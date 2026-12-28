@@ -51,7 +51,7 @@ Approval requests, Security alerts, and mentions on commits and releases come fr
 
 A list holds rows. A row is one notification thread, or a pull request's own thread together with its CI notifications (see "CI notifications"). This doc says thread where the difference doesn't matter.
 
-The sidebar is Inbox, Bookmarked, Reminders, and Done, then the Priority lists (Your PRs, Your issues, Need attention), then, under Repositories, the owner groups Your repositories, Organizations, and People. Priority and Repositories are names, not rows. They don't fold, so the rows under them are the sidebar's top level and match the collapsed sidebar's icons one to one. Bookmarked and Reminders sit beside Inbox, as Saved does on GitHub, because they are collections the user keeps, not work waiting on them. Reminders shows only while a thread has a reminder, and a user who has it open when the last one goes lands in Inbox. The sidebar is one tree, so it reads and moves like a desktop app's sidebar: the arrow keys move through every section, and Tab leaves it.
+The sidebar is Inbox, Bookmarked, Reminders, and Done, then the Priority lists (Your PRs, Your issues, Need attention), then, under Repositories, every owner with its repositories. The user's account comes first, because its repositories are the ones they look after, and organizations and people follow in one list from A to Z. Priority and Repositories are names, not rows, and don't fold. Bookmarked and Reminders sit beside Inbox, as Saved does on GitHub, because they are collections the user keeps, not work waiting on them. Reminders shows only while a thread has a reminder, and a user who has it open when the last one goes lands in Inbox. The sidebar is one tree, so it reads and moves like a desktop app's sidebar: the arrow keys move through every section, and Tab leaves it.
 
 Each thread has one home list, so the user can tell where it went:
 
@@ -110,7 +110,7 @@ The user can close a thread without marking it done, which leaves the conversati
 
 The sidebar collapses to a narrow strip of icons, for a user who wants the width for the list and the conversation. The strip has the same lists as the sidebar and moves with the same keys, on the inbox and the news screen.
 
-- **Repositories sit in a menu per owner group.** Repositories have no icons of their own to tell them apart, and a user can have dozens.
+- **Repositories sit in one menu, under their owners.** Repositories have no icons of their own to tell them apart, and a user can have dozens.
 - **Need attention is a menu too.** The whole list takes a second click, in exchange for reaching a category without expanding the sidebar.
 - **Choosing a list leaves the sidebar collapsed.** The strip is a way to work, not a shortcut to the full sidebar.
 - **No button or setting collapses the sidebar.** The user drags or arrow-keys its border, or presses Cmd+Shift+S (Ctrl+Shift+S on Windows and Linux). A button would take a place in the footer for something most users set once.

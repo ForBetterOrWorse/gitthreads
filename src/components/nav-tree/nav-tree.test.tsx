@@ -116,7 +116,13 @@ describe('NavTree', () => {
   });
 
   describe('owner groups', () => {
-    const mixed: Thread[] = [thread({ id: 'o1', orgLogin: 'zeta' }), thread({ id: 'o2', orgLogin: 'Acme' }), thread({ id: 'p1', orgLogin: 'friend', ownerType: 'user' }), thread({ id: 'y1', orgLogin: 'mockuser', ownerType: 'user' })];
+    const mixed: Thread[] = [
+      thread({ id: 'o1', orgLogin: 'zeta' }),
+      thread({ id: 'o2', orgLogin: 'Acme' }),
+      thread({ id: 'p1', orgLogin: 'friend', ownerType: 'user' }),
+      thread({ id: 'y1', orgLogin: 'mockuser', ownerType: 'user', repoFullName: 'mockuser/web', repoName: 'web' }),
+      thread({ id: 'y2', orgLogin: 'mockuser', ownerType: 'user', repoFullName: 'mockuser/api', repoName: 'api' }),
+    ];
 
     beforeEach(() => {
       useSessionStore.setState({ session: { status: 'signedIn', account: { id: 1, login: 'mockuser', avatarUrl: '' }, authMethod: 'pat', tokenExpiresAt: null, mockMode: true } });
@@ -135,7 +141,7 @@ describe('NavTree', () => {
       expect(screen.getByRole('treeitem', { name: 'Your PRs' })).toHaveFocus();
 
       await user.keyboard('{End}');
-      expect(screen.getByRole('treeitem', { name: 'friend, 1 unread' })).toHaveFocus();
+      expect(screen.getByRole('treeitem', { name: 'zeta, 1 unread' })).toHaveFocus();
     });
 
     it('should name the groups of top-level rows for assistive technology', () => {
@@ -144,7 +150,7 @@ describe('NavTree', () => {
       const priority = within(screen.getByRole('group', { name: 'Priority' }));
       expect(priority.getByRole('treeitem', { name: 'Need attention' })).toHaveAttribute('aria-level', '1');
       const repositories = within(screen.getByRole('group', { name: 'Repositories' }));
-      expect(repositories.getByRole('treeitem', { name: 'Organizations' })).toHaveAttribute('aria-level', '1');
+      expect(repositories.getByRole('treeitem', { name: 'friend, 1 unread' })).toHaveAttribute('aria-level', '1');
     });
 
     it('should put only roles WebKit accepts between the tree and its rows, or VoiceOver reads every row as a group', () => {
@@ -158,25 +164,11 @@ describe('NavTree', () => {
       }
     });
 
-    it('should list the owners of each section A to Z', () => {
+    it("should list the user's account first, then every other owner A to Z", () => {
       render(<NavTree />);
 
-      const owners = (section: string) =>
-        within(screen.getByRole('treeitem', { name: section }))
-          .getAllByRole('treeitem')
-          .map((item) => item.getAttribute('aria-label'));
-      expect(owners('Your repositories')).toEqual(['mockuser, 1 unread']);
-      expect(owners('Organizations')).toEqual(['Acme, 1 unread', 'zeta, 1 unread']);
-      expect(owners('People')).toEqual(['friend, 1 unread']);
-    });
-
-    it('should hide a section with no owners', () => {
-      useInboxStore.setState({ threads: [thread({ id: 'o1' })] });
-      render(<NavTree />);
-
-      expect(screen.getByRole('treeitem', { name: 'Organizations' })).toBeInTheDocument();
-      expect(screen.queryByRole('treeitem', { name: 'Your repositories' })).not.toBeInTheDocument();
-      expect(screen.queryByRole('treeitem', { name: 'People' })).not.toBeInTheDocument();
+      const owners = within(screen.getByRole('group', { name: 'Repositories' })).getAllByRole('treeitem');
+      expect(owners.map((item) => item.getAttribute('aria-label'))).toEqual(['mockuser, 2 unread', 'Acme, 1 unread', 'friend, 1 unread', 'zeta, 1 unread']);
     });
 
     it('should expand an owner without changing the nav when it is clicked', async () => {
@@ -221,7 +213,6 @@ describe('NavTree', () => {
     it.each([
       { list: 'a Need attention category', parentId: 'attention', parent: /^Need attention/, nav: { kind: 'attention', category: 'mention' } as NavKey },
       { list: 'a repo', parentId: 'owner:acme', parent: /^acme/, nav: { kind: 'repo', repo: 'acme/frontend' } as NavKey },
-      { list: "a repo's section", parentId: 'section:organizations', parent: 'Organizations', nav: { kind: 'repo', repo: 'acme/frontend' } as NavKey },
     ])('should expand the parent of $list each time it is selected, after a manual collapse too', ({ parentId, parent, nav }) => {
       useInboxStore.setState({ threads });
       useViewStore.getState().setNav(nav);
@@ -246,7 +237,7 @@ describe('NavTree', () => {
 
       await user.click(screen.getByRole('treeitem', { name: 'acme, 2 unread' }));
 
-      const items = within(screen.getByRole('treeitem', { name: 'Organizations' })).getAllByRole('treeitem');
+      const items = within(screen.getByRole('group', { name: 'Repositories' })).getAllByRole('treeitem');
       expect(items.map((item) => item.getAttribute('aria-label'))).toEqual(['acme, 2 unread', 'api, 1 unread', 'web, 1 unread']);
     });
 

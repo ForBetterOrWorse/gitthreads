@@ -82,13 +82,13 @@ describe('buildNavTree', () => {
   it('should take the owner avatar from the first thread that has one', () => {
     const tree = buildNavTree([makeThread({ orgAvatarUrl: '' }), makeThread({ orgAvatarUrl: 'https://a/1' }), makeThread({ orgAvatarUrl: 'https://a/2' })], 'me');
 
-    expect(tree.groups.organizations[0].avatarUrl).toBe('https://a/1');
+    expect(tree.owners[0].avatarUrl).toBe('https://a/1');
   });
 
   it('should count only unread threads per owner', () => {
     const tree = buildNavTree([makeThread(), makeThread({ unread: false })], 'me');
 
-    expect(tree.groups.organizations).toEqual([{ login: 'acme', avatarUrl: '', unread: 1, repos: [{ fullName: 'acme/web', name: 'web', unread: 1 }] }]);
+    expect(tree.owners).toEqual([{ login: 'acme', avatarUrl: '', square: true, unread: 1, repos: [{ fullName: 'acme/web', name: 'web', unread: 1 }] }]);
   });
 
   it('should count unread attention items per category, one thread counting once in each category it has', () => {
@@ -103,7 +103,7 @@ describe('buildNavTree', () => {
   it('should leave Done threads out of every count except Bookmarked', () => {
     const tree = buildNavTree([makeThread({ isDone: true }), makeThread({ isDone: true, attention: [item('mention')] }), makeThread({ isDone: true, bookmarked: true }), makeThread({ bookmarked: true })], 'me');
 
-    expect(tree.groups.organizations[0].unread).toBe(1);
+    expect(tree.owners[0].unread).toBe(1);
     expect(tree.attention.unread).toBe(0);
     expect(tree.bookmarkedUnread).toBe(2);
   });
@@ -114,51 +114,25 @@ describe('buildNavTree', () => {
     expect(tree.inboxUnread).toBe(2);
   });
 
-  describe('owner groups', () => {
-    it('should put the signed-in account in You, ignoring case', () => {
-      const tree = buildNavTree([makeThread({ orgLogin: 'MockUser', ownerType: 'user' })], 'mockuser');
-
-      expect(logins(tree.groups.viewer)).toEqual(['MockUser']);
-      expect(tree.groups.people).toEqual([]);
-    });
-
-    it('should put the account in You even when the repo is typed as an organization', () => {
-      const tree = buildNavTree([makeThread({ orgLogin: 'me', ownerType: 'organization' })], 'me');
-
-      expect(logins(tree.groups.viewer)).toEqual(['me']);
-      expect(tree.groups.organizations).toEqual([]);
-    });
-
-    it('should put other user-typed owners in People and the rest in Organizations', () => {
-      const tree = buildNavTree([makeThread({ orgLogin: 'friend', ownerType: 'user' }), makeThread({ orgLogin: 'acme' })], 'me');
-
-      expect(logins(tree.groups.people)).toEqual(['friend']);
-      expect(logins(tree.groups.organizations)).toEqual(['acme']);
-      expect(tree.groups.viewer).toEqual([]);
-    });
-
-    it('should put no owner in You while there is no account', () => {
-      const tree = buildNavTree([makeThread({ orgLogin: 'me', ownerType: 'user' })], undefined);
-
-      expect(tree.groups.viewer).toEqual([]);
-      expect(logins(tree.groups.people)).toEqual(['me']);
-    });
-
-    it('should sort each group A to Z ignoring case, whatever the unread counts', () => {
+  describe('owners', () => {
+    it('should list the signed-in account first, ignoring case, then organizations and people together A to Z, whatever the unread counts', () => {
       const tree = buildNavTree(
-        [
-          makeThread({ orgLogin: 'beta' }),
-          makeThread({ orgLogin: 'Alpha', unread: false }),
-          makeThread({ orgLogin: 'gamma' }),
-          makeThread({ orgLogin: 'gamma' }),
-          makeThread({ orgLogin: 'zed', ownerType: 'user' }),
-          makeThread({ orgLogin: 'Amy', ownerType: 'user' }),
-        ],
-        'me'
+        [makeThread({ orgLogin: 'gamma' }), makeThread({ orgLogin: 'gamma' }), makeThread({ orgLogin: 'beta', ownerType: 'user' }), makeThread({ orgLogin: 'Alpha', unread: false }), makeThread({ orgLogin: 'MockUser', ownerType: 'user' })],
+        'mockuser'
       );
 
-      expect(logins(tree.groups.organizations)).toEqual(['Alpha', 'beta', 'gamma']);
-      expect(logins(tree.groups.people)).toEqual(['Amy', 'zed']);
+      expect(tree.owners.map((owner) => [owner.login, owner.square])).toEqual([
+        ['MockUser', false],
+        ['Alpha', true],
+        ['beta', false],
+        ['gamma', true],
+      ]);
+    });
+
+    it('should list every owner A to Z while there is no account', () => {
+      const tree = buildNavTree([makeThread({ orgLogin: 'me', ownerType: 'user' }), makeThread()], undefined);
+
+      expect(logins(tree.owners)).toEqual(['acme', 'me']);
     });
   });
 
@@ -168,30 +142,30 @@ describe('buildNavTree', () => {
     it('should group repos under their owner A to Z by name, ignoring case', () => {
       const tree = buildNavTree([repoThread('web'), repoThread('Api'), repoThread('docs'), repoThread('web'), makeThread({ orgLogin: 'beta', repoFullName: 'beta/app', repoName: 'app' })], 'me');
 
-      expect(tree.groups.organizations.map((owner) => [owner.login, owner.repos.map((repo) => repo.name)])).toEqual([
+      expect(tree.owners.map((owner) => [owner.login, owner.repos.map((repo) => repo.name)])).toEqual([
         ['acme', ['Api', 'docs', 'web']],
         ['beta', ['app']],
       ]);
-      expect(tree.groups.organizations[0].repos[2]).toEqual({ fullName: 'acme/web', name: 'web', unread: 2 });
+      expect(tree.owners[0].repos[2]).toEqual({ fullName: 'acme/web', name: 'web', unread: 2 });
     });
 
     it('should leave out repos whose threads are all Done', () => {
       const tree = buildNavTree([repoThread('web'), repoThread('old', { isDone: true }), repoThread('older', { isDone: true, bookmarked: true })], 'me');
 
-      expect(tree.groups.organizations[0].repos.map((repo) => repo.name)).toEqual(['web']);
+      expect(tree.owners[0].repos.map((repo) => repo.name)).toEqual(['web']);
     });
 
     it('should keep a repo with only read threads at zero unread', () => {
       const tree = buildNavTree([repoThread('web', { unread: false })], 'me');
 
-      expect(tree.groups.organizations[0].repos).toEqual([{ fullName: 'acme/web', name: 'web', unread: 0 }]);
+      expect(tree.owners[0].repos).toEqual([{ fullName: 'acme/web', name: 'web', unread: 0 }]);
     });
 
     it('should set the owner unread to the sum of its repos unread', () => {
       const tree = buildNavTree([repoThread('web'), repoThread('web'), repoThread('api'), repoThread('docs', { unread: false })], 'me');
 
-      expect(tree.groups.organizations[0].unread).toBe(3);
-      expect(tree.groups.organizations[0].repos.map((repo) => repo.unread)).toEqual([1, 0, 2]);
+      expect(tree.owners[0].unread).toBe(3);
+      expect(tree.owners[0].repos.map((repo) => repo.unread)).toEqual([1, 0, 2]);
     });
   });
 
@@ -214,13 +188,13 @@ describe('buildNavTree', () => {
     it('should leave authored threads out of their repo and hide a repo and owner with nothing left', () => {
       const tree = buildNavTree([authoredPr(), authoredIssue({ orgLogin: 'beta', repoFullName: 'beta/api', repoName: 'api' }), makeThread({ repoFullName: 'acme/docs', repoName: 'docs' })], 'me');
 
-      expect(tree.groups.organizations.map((owner) => [owner.login, owner.repos.map((repo) => repo.name)])).toEqual([['acme', ['docs']]]);
+      expect(tree.owners.map((owner) => [owner.login, owner.repos.map((repo) => repo.name)])).toEqual([['acme', ['docs']]]);
     });
 
     it('should leave a thread with an approval request or security alert out of its repo, even when authored', () => {
       const tree = buildNavTree([makeThread({ attention: [item('approval-requested')] }), authoredPr({ attention: [item('security-alert')] })], 'me');
 
-      expect(tree.groups.organizations).toEqual([]);
+      expect(tree.owners).toEqual([]);
       expect(tree.authored).toEqual({ prs: 0, issues: 0 });
       expect(tree.attention.unread).toBe(2);
     });
@@ -228,7 +202,7 @@ describe('buildNavTree', () => {
     it('should keep a thread with only event items in its repo list count', () => {
       const tree = buildNavTree([makeThread({ attention: [item('mention')] })], 'me');
 
-      expect(tree.groups.organizations[0].repos).toEqual([{ fullName: 'acme/web', name: 'web', unread: 1 }]);
+      expect(tree.owners[0].repos).toEqual([{ fullName: 'acme/web', name: 'web', unread: 1 }]);
     });
   });
 

@@ -360,7 +360,7 @@ The inbox sidebar, the news screen's left pane, and the Settings page's left pan
 
 - **The inbox and news trees share one store of expanded rows,** keyed by tree item id and kept across launches, so their group ids must not collide.
 - **Every top-level row has an icon, and nested rows are text only,** as in GitHub's settings. The exception is an owner's logo, which identifies the account. Primer's guidelines want icons on all rows of a tree or on none, but an icon on every row hides which rows are the top level.
-- **A nested row starts under its parent's label** (`SidebarTree`). The indent alone shows the hierarchy, so the trees have no dividers. Primer's own indent is too small for that.
+- **The trees keep Primer's own indent and level lines.** Those and the group names show the hierarchy, so the trees have no dividers.
 - **A group name is not a row** (`SidebarGroup`). It labels a `group` element around its top-level rows, so the arrow keys skip it, it doesn't fold, and a screen reader can announce it on the way in. The collapsed strip names its groups the same way and shows them with a gap.
 - **Settings starts with its groups folded on each visit.** Users open it rarely and for one page, so a short list helps more than the last state. Focus starts on the current page's row, so the arrow keys work at once.
 - **Tree item ids are also element ids.** The inbox or news tree stays mounted behind Settings, so Settings ids have their own prefix.

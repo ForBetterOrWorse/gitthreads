@@ -86,10 +86,10 @@ describe('open view when a sidebar row turns Off', () => {
     expect(useViewStore.getState().nav).toEqual({ kind: 'inbox' });
   });
 
-  it('should move to Inbox when the owner group of the open repo turns Off', () => {
+  it('should move to Inbox when Repositories turns Off under an open repo', () => {
     open({ kind: 'repo', repo: 'acme/web' });
 
-    usePreferencesStore.getState().setSidebarRows([{ id: 'group:organizations', on: false }]);
+    usePreferencesStore.getState().setSidebarRows([{ id: 'group:repositories', on: false }]);
 
     expect(useViewStore.getState().nav).toEqual({ kind: 'inbox' });
   });

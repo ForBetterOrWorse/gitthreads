@@ -7,13 +7,13 @@ use tauri_plugin_notification::{ActionPerformed, NotificationExt};
 
 use crate::db::account;
 use crate::db::alert_rules::{
-    BOOKMARKED, NEED_ATTENTION, ORGANIZATIONS, PEOPLE, REMINDERS, VIEWER, YOUR_ISSUES, YOUR_PRS,
+    BOOKMARKED, NEED_ATTENTION, REMINDERS, REPOSITORIES, YOUR_ISSUES, YOUR_PRS,
 };
 use crate::db::attention_events::AttentionEventKey;
 use crate::db::threads::{self, AlertRow};
 use crate::dto::{
-    AlertClicked, AlertRule, AlertScope, AlertTarget, AttentionCategory, OwnerType, SubjectState,
-    SubjectType, Thread,
+    AlertClicked, AlertRule, AlertScope, AlertTarget, AttentionCategory, SubjectState, SubjectType,
+    Thread,
 };
 use crate::state::{AppState, lock_db};
 use crate::window;
@@ -91,36 +91,6 @@ pub(crate) fn is_strictly_newer(candidate: &str, baseline: &str) -> bool {
     ) {
         (Ok(candidate), Ok(baseline)) => candidate > baseline,
         _ => false,
-    }
-}
-
-/// The group a repository owner sits under.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OwnerGroup {
-    Viewer,
-    People,
-    Organizations,
-}
-
-impl OwnerGroup {
-    fn key(self) -> &'static str {
-        match self {
-            OwnerGroup::Viewer => VIEWER,
-            OwnerGroup::People => PEOPLE,
-            OwnerGroup::Organizations => ORGANIZATIONS,
-        }
-    }
-
-    /// The account's own login is You (logins compare case-insensitively), other user accounts are
-    /// People, and everything else is Organizations.
-    pub fn of(owner: &str, owner_type: OwnerType, account_login: &str) -> Self {
-        if owner.eq_ignore_ascii_case(account_login) {
-            OwnerGroup::Viewer
-        } else if owner_type == OwnerType::User {
-            OwnerGroup::People
-        } else {
-            OwnerGroup::Organizations
-        }
     }
 }
 
@@ -207,8 +177,8 @@ impl AlertRules {
         self.fixed(AlertScope::Group, REMINDERS)
     }
 
-    pub fn resolve_repo(&self, owner_group: OwnerGroup, owner: &str, repo: &str) -> bool {
-        self.fixed(AlertScope::Group, owner_group.key())
+    pub fn resolve_repo(&self, owner: &str, repo: &str) -> bool {
+        self.fixed(AlertScope::Group, REPOSITORIES)
             && self.open(AlertScope::Owner, owner)
             && self.open(AlertScope::Repo, repo)
     }
@@ -250,8 +220,8 @@ fn closed_kind(row: &AlertRow, previous: Option<&AlertRow>) -> Option<AlertKind>
 ///    that was unknown before is no event. A workflow run of the user's pull request counts as new
 ///    activity in Your PRs.
 /// 3. Bookmarked: new activity in an unread notification of a bookmarked row, when Bookmarked is On.
-/// 4. Owner or repo: new activity in an unread thread whose home is its repo, when its group,
-///    owner, and repo rules are all On. A row lifted to another list alerts through that list, with
+/// 4. Owner or repo: new activity in an unread thread whose home is its repo, when the
+///    Repositories, owner, and repo rules are all On. A row lifted to another list alerts through that list, with
 ///    every notification of the row.
 ///
 /// Of the notifications of one row, the one with the best trigger in the order above raises the
@@ -267,7 +237,6 @@ pub fn new_alert_items(
     after_keys: &[AttentionEventKey],
     last_success_at: Option<&str>,
     rules: &AlertRules,
-    account_login: &str,
 ) -> Vec<AlertItem> {
     let Some(last_success_at) = last_success_at else {
         return Vec::new();
@@ -326,10 +295,9 @@ pub fn new_alert_items(
                 .then_some(AlertKind::Bookmarked)
         };
         let repo = || {
-            let group = OwnerGroup::of(&row.repo_owner, row.owner_type, account_login);
             (is_new_activity
                 && home_of(row, lifted.contains(row.row_key.as_str())) == Home::Repo
-                && rules.resolve_repo(group, &row.repo_owner, &row.repo_full_name))
+                && rules.resolve_repo(&row.repo_owner, &row.repo_full_name))
             .then(|| AlertKind::Repo(row.repo_full_name.clone()))
         };
         let kind = need_attention()
@@ -532,7 +500,6 @@ mod tests {
     const LAST: Option<&str> = Some("2026-11-16T06:00:00Z");
     const NEW: &str = "2026-11-16T07:00:00Z";
     const OLD: &str = "2026-11-16T05:00:00Z";
-    const ME: &str = "octo";
 
     fn row(id: &str) -> AlertRow {
         AlertRow {
@@ -549,7 +516,6 @@ mod tests {
             subject_state: Some(SubjectState::Open),
             repo_full_name: "acme/web".to_owned(),
             repo_owner: "acme".to_owned(),
-            owner_type: OwnerType::Organization,
         }
     }
 
@@ -587,7 +553,7 @@ mod tests {
     }
 
     fn alerts_with(before: &[AlertRow], after: &[AlertRow], rules: &AlertRules) -> Vec<AlertItem> {
-        new_alert_items(before, after, &[], &[], LAST, rules, ME)
+        new_alert_items(before, after, &[], &[], LAST, rules)
     }
 
     fn alerts(before: &[AlertRow], after: &[AlertRow]) -> Vec<AlertItem> {
@@ -602,7 +568,7 @@ mod tests {
         rules: &AlertRules,
     ) -> Vec<AlertItem> {
         let rows = [row("1"), row("2")];
-        new_alert_items(&rows, &rows, before_keys, after_keys, LAST, rules, ME)
+        new_alert_items(&rows, &rows, before_keys, after_keys, LAST, rules)
     }
 
     fn event_alerts(
@@ -638,7 +604,7 @@ mod tests {
             (AlertScope::Owner, "acme", true),
             (AlertScope::Repo, "acme/web", true),
         ]);
-        assert!(!repo.resolve_repo(OwnerGroup::Organizations, "acme", "acme/web"));
+        assert!(!repo.resolve_repo("acme", "acme/web"));
     }
 
     #[test]
@@ -646,9 +612,9 @@ mod tests {
         let category = rules(&[(AlertScope::Category, "security-alert", false)]);
         assert!(!category.resolve_category(AttentionCategory::SecurityAlert));
         assert!(category.resolve_category(AttentionCategory::ApprovalRequested));
-        let owner = rules(&[group_on(ORGANIZATIONS), (AlertScope::Owner, "acme", false)]);
-        assert!(!owner.resolve_repo(OwnerGroup::Organizations, "acme", "acme/web"));
-        assert!(owner.resolve_repo(OwnerGroup::Organizations, "other", "other/web"));
+        let owner = rules(&[group_on(REPOSITORIES), (AlertScope::Owner, "acme", false)]);
+        assert!(!owner.resolve_repo("acme", "acme/web"));
+        assert!(owner.resolve_repo("other", "other/web"));
     }
 
     #[test]
@@ -676,45 +642,43 @@ mod tests {
             alerts_with(&[], &after, &rules(&[group_on(YOUR_PRS)])),
             vec![item("1", AlertKind::YourPullRequest)]
         );
-        assert!(alerts_with(&[], &after, &rules(&[group_on(ORGANIZATIONS)])).is_empty());
+        assert!(alerts_with(&[], &after, &rules(&[group_on(REPOSITORIES)])).is_empty());
     }
 
     #[test]
     fn should_resolve_a_repo_only_when_group_owner_and_repo_are_all_on() {
-        let org = OwnerGroup::Organizations;
-        let group = rules(&[group_on(ORGANIZATIONS)]);
-        assert!(group.resolve_repo(org, "acme", "acme/web"));
-        assert!(!group.resolve_repo(OwnerGroup::People, "bob", "bob/x"));
+        let group = rules(&[group_on(REPOSITORIES)]);
+        assert!(group.resolve_repo("acme", "acme/web"));
         let repo_off = rules(&[
-            group_on(ORGANIZATIONS),
+            group_on(REPOSITORIES),
             (AlertScope::Repo, "acme/web", false),
         ]);
-        assert!(!repo_off.resolve_repo(org, "acme", "acme/web"));
-        assert!(repo_off.resolve_repo(org, "acme", "acme/api"));
+        assert!(!repo_off.resolve_repo("acme", "acme/web"));
+        assert!(repo_off.resolve_repo("acme", "acme/api"));
         let all_on = rules(&[
-            group_on(ORGANIZATIONS),
+            group_on(REPOSITORIES),
             (AlertScope::Owner, "acme", true),
             (AlertScope::Repo, "acme/web", true),
         ]);
-        assert!(all_on.resolve_repo(org, "acme", "acme/web"));
+        assert!(all_on.resolve_repo("acme", "acme/web"));
     }
 
     #[test]
     fn should_count_missing_owner_and_repo_rows_as_on() {
-        let r = rules(&[group_on(VIEWER)]);
-        assert!(r.resolve_repo(OwnerGroup::Viewer, "octo", "octo/me"));
-        assert!(r.resolve_repo(OwnerGroup::Viewer, "octo", "octo/other"));
+        let r = rules(&[group_on(REPOSITORIES)]);
+        assert!(r.resolve_repo("octo", "octo/me"));
+        assert!(r.resolve_repo("octo", "octo/other"));
     }
 
     #[test]
     fn should_compare_owner_and_repo_keys_case_insensitively() {
         let r = rules(&[
-            group_on(ORGANIZATIONS),
+            group_on(REPOSITORIES),
             (AlertScope::Owner, "Acme", true),
             (AlertScope::Repo, "Acme/Web", false),
         ]);
-        assert!(!r.resolve_repo(OwnerGroup::Organizations, "acme", "acme/web"));
-        assert!(r.resolve_repo(OwnerGroup::Organizations, "ACME", "acme/api"));
+        assert!(!r.resolve_repo("acme", "acme/web"));
+        assert!(r.resolve_repo("ACME", "acme/api"));
     }
 
     // Need attention
@@ -823,14 +787,14 @@ mod tests {
         done.is_done = true;
         let after = [mention_key("1", "c1", NEW)];
 
-        assert!(new_alert_items(&[], &[done], &[], &after, LAST, &rules(&[]), ME).is_empty());
+        assert!(new_alert_items(&[], &[done], &[], &after, LAST, &rules(&[])).is_empty());
     }
 
     #[test]
     fn should_not_alert_without_a_previous_success_time() {
         let after = [mention_key("1", "c1", NEW)];
 
-        assert!(new_alert_items(&[], &[row("1")], &[], &after, None, &rules(&[]), ME).is_empty());
+        assert!(new_alert_items(&[], &[row("1")], &[], &after, None, &rules(&[])).is_empty());
     }
 
     #[test]
@@ -972,7 +936,7 @@ mod tests {
     fn should_not_raise_a_repo_alert_for_an_authored_thread() {
         let mut pr = authored("1", SubjectType::PullRequest, Some(SubjectState::Open));
         pr.activity_at = NEW.to_owned();
-        let repo_on = rules(&[group_on(ORGANIZATIONS)]);
+        let repo_on = rules(&[group_on(REPOSITORIES)]);
 
         assert!(alerts_with(&[], &[pr], &repo_on).is_empty());
     }
@@ -982,13 +946,13 @@ mod tests {
         let mut thread = row("1");
         thread.activity_at = NEW.to_owned();
         let repo_on = rules(&[
-            group_on(ORGANIZATIONS),
+            group_on(REPOSITORIES),
             (AlertScope::Category, "approval-requested", false),
             (AlertScope::Category, "security-alert", false),
         ]);
         let lifted_by = |category| {
             let events = [key("1", "n", category, OLD)];
-            new_alert_items(&[], &[thread.clone()], &[], &events, LAST, &repo_on, ME)
+            new_alert_items(&[], &[thread.clone()], &[], &events, LAST, &repo_on)
         };
 
         assert!(lifted_by(AttentionCategory::ApprovalRequested).is_empty());
@@ -1004,11 +968,11 @@ mod tests {
     fn should_raise_a_repo_alert_again_once_a_lifting_event_is_cleared() {
         let mut thread = row("1");
         thread.activity_at = NEW.to_owned();
-        let repo_on = rules(&[group_on(ORGANIZATIONS)]);
+        let repo_on = rules(&[group_on(REPOSITORIES)]);
 
         // A cleared event is absent from `alert_keys`, so the thread is back in its repo.
         assert_eq!(
-            new_alert_items(&[], &[thread], &[], &[], LAST, &repo_on, ME),
+            new_alert_items(&[], &[thread], &[], &[], LAST, &repo_on),
             vec![item("1", AlertKind::Repo("acme/web".to_owned()))]
         );
     }
@@ -1067,17 +1031,10 @@ mod tests {
 
     // Owner and repo
 
-    fn in_repo(
-        id: &str,
-        owner: &str,
-        repo: &str,
-        owner_type: OwnerType,
-        activity_at: &str,
-    ) -> AlertRow {
+    fn in_repo(id: &str, owner: &str, repo: &str, activity_at: &str) -> AlertRow {
         AlertRow {
             repo_owner: owner.to_owned(),
             repo_full_name: repo.to_owned(),
-            owner_type,
             activity_at: activity_at.to_owned(),
             ..row(id)
         }
@@ -1085,21 +1042,9 @@ mod tests {
 
     #[test]
     fn should_alert_on_new_activity_in_a_repo_whose_owner_rule_is_on() {
-        let before = [in_repo(
-            "1",
-            "acme",
-            "acme/web",
-            OwnerType::Organization,
-            OLD,
-        )];
-        let after = [in_repo(
-            "1",
-            "acme",
-            "acme/web",
-            OwnerType::Organization,
-            NEW,
-        )];
-        let on = rules(&[group_on(ORGANIZATIONS), (AlertScope::Owner, "acme", true)]);
+        let before = [in_repo("1", "acme", "acme/web", OLD)];
+        let after = [in_repo("1", "acme", "acme/web", NEW)];
+        let on = rules(&[group_on(REPOSITORIES), (AlertScope::Owner, "acme", true)]);
 
         assert!(alerts(&before, &after).is_empty());
         assert_eq!(
@@ -1110,32 +1055,14 @@ mod tests {
     }
 
     #[test]
-    fn should_alert_through_the_owner_group_for_you_people_and_organizations() {
-        let rows = [
-            in_repo("1", "OCTO", "OCTO/me", OwnerType::User, NEW),
-            in_repo("2", "bob", "bob/x", OwnerType::User, NEW),
-            in_repo("3", "acme", "acme/web", OwnerType::Organization, NEW),
-        ];
-
-        for (group, id) in [(VIEWER, "1"), (PEOPLE, "2"), (ORGANIZATIONS, "3")] {
-            let items = alerts_with(&[], &rows, &rules(&[group_on(group)]));
-            assert_eq!(items.len(), 1, "{group}");
-            assert_eq!(items[0].thread_id, id);
-        }
-    }
-
-    #[test]
     fn should_not_alert_for_a_repo_that_resolves_off_or_for_read_threads() {
         let rules = rules(&[
-            group_on(ORGANIZATIONS),
+            group_on(REPOSITORIES),
             (AlertScope::Repo, "acme/web", false),
         ]);
-        let mut read = in_repo("2", "acme", "acme/api", OwnerType::Organization, NEW);
+        let mut read = in_repo("2", "acme", "acme/api", NEW);
         read.unread = false;
-        let after = [
-            in_repo("1", "acme", "acme/web", OwnerType::Organization, NEW),
-            read,
-        ];
+        let after = [in_repo("1", "acme", "acme/web", NEW), read];
 
         assert!(alerts_with(&[], &after, &rules).is_empty());
     }
@@ -1152,7 +1079,7 @@ mod tests {
         let keys = [mention_key("1", "c1", NEW)];
 
         assert_eq!(
-            new_alert_items(&[], &after, &[], &keys, LAST, &r, ME),
+            new_alert_items(&[], &after, &[], &keys, LAST, &r),
             vec![need("1", AttentionCategory::Mention)]
         );
     }
@@ -1162,7 +1089,7 @@ mod tests {
         let r = rules(&[
             group_on(YOUR_PRS),
             group_on(BOOKMARKED),
-            group_on(ORGANIZATIONS),
+            group_on(REPOSITORIES),
         ]);
         let before = [authored(
             "1",
@@ -1176,7 +1103,7 @@ mod tests {
             ..authored("1", SubjectType::PullRequest, Some(SubjectState::Merged))
         };
         let alert = |rows: &[AlertRow], keys: &[AttentionEventKey]| {
-            new_alert_items(&before, rows, &[], keys, LAST, &r, ME)
+            new_alert_items(&before, rows, &[], keys, LAST, &r)
         };
 
         assert_eq!(
@@ -1217,7 +1144,7 @@ mod tests {
 
     #[test]
     fn should_raise_one_alert_per_row_for_the_best_trigger_and_then_the_newest() {
-        let r = rules(&[group_on(YOUR_PRS), group_on(ORGANIZATIONS)]);
+        let r = rules(&[group_on(YOUR_PRS), group_on(REPOSITORIES)]);
         let newer = "2026-11-16T08:00:00Z";
         let yours = |id: &str, at: &str| AlertRow {
             subject_type: SubjectType::CheckSuite,
@@ -1240,7 +1167,7 @@ mod tests {
         let after = [yours("run", newer), of_pull_request("own", NEW)];
         let keys = [mention_key("own", "c1", NEW)];
         assert_eq!(
-            new_alert_items(&[], &after, &[], &keys, LAST, &r, ME),
+            new_alert_items(&[], &after, &[], &keys, LAST, &r),
             vec![AlertItem {
                 thread_id: "own".to_owned(),
                 kind: AlertKind::NeedAttention(AttentionCategory::Mention),
@@ -1262,8 +1189,7 @@ mod tests {
                 &keys,
                 &keys,
                 LAST,
-                &rules(&[group_on(ORGANIZATIONS)]),
-                ME
+                &rules(&[group_on(REPOSITORIES)])
             )
             .is_empty()
         );
@@ -1279,7 +1205,7 @@ mod tests {
         let keys = [mention_key("1", "c1", NEW)];
 
         assert_eq!(
-            new_alert_items(&[], &after, &[], &keys, LAST, &r, ME),
+            new_alert_items(&[], &after, &[], &keys, LAST, &r),
             vec![item("1", AlertKind::Bookmarked)]
         );
     }

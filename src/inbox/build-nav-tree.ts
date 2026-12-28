@@ -5,7 +5,8 @@ import { reminderState } from './reminder-state';
 
 /** `avatarUrl` is empty until a sync has stored the owner's logo for one of the owner's threads. */
 export type RepoNode = { fullName: string; name: string; unread: number };
-export type OwnerNode = { login: string; avatarUrl: string; unread: number; repos: RepoNode[] };
+/** `square` is true for an organization, whose logo is square. A person's is round. */
+export type OwnerNode = { login: string; avatarUrl: string; square: boolean; unread: number; repos: RepoNode[] };
 export type NavTree = {
   /** Unread threads in Inbox, which shows each thread once. The dock badge counts the same. */
   inboxUnread: number;
@@ -17,7 +18,8 @@ export type NavTree = {
   remindersDue: number;
   /** Unread threads in Your PRs and Your issues. */
   authored: { prs: number; issues: number };
-  groups: { viewer: OwnerNode[]; organizations: OwnerNode[]; people: OwnerNode[] };
+  /** The signed-in account first, then every other owner A to Z. */
+  owners: OwnerNode[];
 };
 
 export const ATTENTION_ORDER: AttentionCategory[] = ['mention', 'team-mention', 'review-requested', 'team-review-requested', 'assign', 'approval-requested', 'security-alert'];
@@ -53,7 +55,7 @@ export function buildNavTree(threads: Thread[], accountLogin: string | undefined
   let hasReminders = false;
   let remindersDue = 0;
   const authored = { prs: 0, issues: 0 };
-  const owners = new Map<string, { node: OwnerNode; ownerType: Thread['ownerType'] }>();
+  const ownersByLogin = new Map<string, OwnerNode>();
 
   for (const thread of threads) {
     const unread = isThreadUnread(thread);
@@ -90,37 +92,28 @@ export function buildNavTree(threads: Thread[], accountLogin: string | undefined
     if (home === 'attention') {
       continue;
     }
-    let owner = owners.get(thread.orgLogin);
+    let owner = ownersByLogin.get(thread.orgLogin);
     if (!owner) {
-      owner = { node: { login: thread.orgLogin, avatarUrl: '', unread: 0, repos: [] }, ownerType: thread.ownerType };
-      owners.set(thread.orgLogin, owner);
+      owner = { login: thread.orgLogin, avatarUrl: '', square: thread.ownerType === 'organization', unread: 0, repos: [] };
+      ownersByLogin.set(thread.orgLogin, owner);
     }
-    owner.node.avatarUrl ||= thread.orgAvatarUrl;
-    let repo = owner.node.repos.find((candidate) => candidate.fullName === thread.repoFullName);
+    owner.avatarUrl ||= thread.orgAvatarUrl;
+    let repo = owner.repos.find((candidate) => candidate.fullName === thread.repoFullName);
     if (!repo) {
       repo = { fullName: thread.repoFullName, name: thread.repoName, unread: 0 };
-      owner.node.repos.push(repo);
+      owner.repos.push(repo);
     }
     if (unread) {
       repo.unread += 1;
-      owner.node.unread += 1;
+      owner.unread += 1;
     }
   }
 
-  const groups: NavTree['groups'] = { viewer: [], organizations: [], people: [] };
-  for (const { node, ownerType } of owners.values()) {
-    node.repos.sort(byName);
-    if (accountLogin !== undefined && node.login.toLowerCase() === accountLogin.toLowerCase()) {
-      groups.viewer.push(node);
-    } else if (ownerType === 'user') {
-      groups.people.push(node);
-    } else {
-      groups.organizations.push(node);
-    }
+  const isViewer = (owner: OwnerNode) => accountLogin !== undefined && owner.login.toLowerCase() === accountLogin.toLowerCase();
+  const owners = [...ownersByLogin.values()].sort((a, b) => Number(isViewer(b)) - Number(isViewer(a)) || byLogin(a, b));
+  for (const owner of owners) {
+    owner.repos.sort(byName);
   }
-  groups.viewer.sort(byLogin);
-  groups.organizations.sort(byLogin);
-  groups.people.sort(byLogin);
 
-  return { inboxUnread, attention: { unread: attentionUnread, categories }, bookmarkedUnread, hasReminders, remindersDue, authored, groups };
+  return { inboxUnread, attention: { unread: attentionUnread, categories }, bookmarkedUnread, hasReminders, remindersDue, authored, owners };
 }

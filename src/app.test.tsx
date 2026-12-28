@@ -23,9 +23,7 @@ const alertRules: AlertRule[] = [
   { scope: 'group', key: 'your-prs', enabled: false },
   { scope: 'group', key: 'your-issues', enabled: false },
   { scope: 'group', key: 'bookmarked', enabled: false },
-  { scope: 'group', key: 'viewer', enabled: false },
-  { scope: 'group', key: 'organizations', enabled: false },
-  { scope: 'group', key: 'people', enabled: false },
+  { scope: 'group', key: 'repositories', enabled: false },
   { scope: 'category', key: 'mention', enabled: true },
 ];
 

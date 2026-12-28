@@ -1058,7 +1058,6 @@ mod tests {
             &[],
             Some(&at("06:30")),
             &AlertRules::from_rows(&rules),
-            "o",
         );
 
         assert_eq!(

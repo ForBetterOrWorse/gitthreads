@@ -28,13 +28,13 @@ describe('useSidebarExpansionStore', () => {
 
   it('should start sections expanded and owners collapsed, and remember a collapsed section', async () => {
     const first = await loadModule();
-    expect(first.isNavParentExpanded({}, 'section:people')).toBe(true);
+    expect(first.isNavParentExpanded({}, 'section:blog')).toBe(true);
     expect(first.isNavParentExpanded({}, 'owner:acme')).toBe(false);
 
-    first.useSidebarExpansionStore.getState().setNavParentExpanded('section:people', false);
+    first.useSidebarExpansionStore.getState().setNavParentExpanded('section:blog', false);
 
     const second = await loadModule();
-    expect(second.isNavParentExpanded(second.useSidebarExpansionStore.getState().expansion, 'section:people')).toBe(false);
+    expect(second.isNavParentExpanded(second.useSidebarExpansionStore.getState().expansion, 'section:blog')).toBe(false);
   });
 
   it.each(['{not json', '[true]', 'null', JSON.stringify({ 'owner:acme': 'yes' })])('should start from the defaults for stored %s', async (stored) => {

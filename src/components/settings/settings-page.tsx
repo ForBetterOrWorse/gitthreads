@@ -7,7 +7,6 @@ import { useSessionStore } from '../../store/session-store';
 import { useViewStore, type AlertPage, type SettingsSection, type SidebarPage } from '../../store/view-store';
 import { FadePanel, FadeStack } from '../fade-panel/fade-panel';
 import { SidebarItem } from '../sidebar-tree/sidebar-item';
-import { SidebarTree } from '../sidebar-tree/sidebar-tree';
 import { Title } from '../title';
 import { AboutHeading, AboutSettings } from './about-settings';
 import { AlertIntro, AlertSettings } from './alert-settings';
@@ -34,18 +33,14 @@ const ALERT_SECTIONS: Section[] = [
   { id: 'alerts-bookmarked', label: 'Bookmarked', rulePage: { kind: 'alerts', page: 'bookmarked' } },
   { id: 'alerts-reminders', label: 'Reminders', rulePage: { kind: 'alerts', page: 'reminders' } },
   { id: 'alerts-priority', label: 'Priority', rulePage: { kind: 'alerts', page: 'priority' } },
-  { id: 'alerts-viewer', label: 'Your repositories', rulePage: { kind: 'alerts', page: 'viewer' } },
-  { id: 'alerts-organizations', label: 'Organizations', rulePage: { kind: 'alerts', page: 'organizations' } },
-  { id: 'alerts-people', label: 'People', rulePage: { kind: 'alerts', page: 'people' } },
+  { id: 'alerts-repositories', label: 'Repositories', rulePage: { kind: 'alerts', page: 'repositories' } },
 ];
 
 const SIDEBAR_SECTIONS: Section[] = [
   { id: 'sidebar-bookmarked', label: 'Bookmarked', rulePage: { kind: 'sidebar', page: 'bookmarked' } },
   { id: 'sidebar-done', label: 'Done', rulePage: { kind: 'sidebar', page: 'done' } },
   { id: 'sidebar-priority', label: 'Priority', rulePage: { kind: 'sidebar', page: 'priority' } },
-  { id: 'sidebar-viewer', label: 'Your repositories', rulePage: { kind: 'sidebar', page: 'viewer' } },
-  { id: 'sidebar-organizations', label: 'Organizations', rulePage: { kind: 'sidebar', page: 'organizations' } },
-  { id: 'sidebar-people', label: 'People', rulePage: { kind: 'sidebar', page: 'people' } },
+  { id: 'sidebar-repositories', label: 'Repositories', rulePage: { kind: 'sidebar', page: 'repositories' } },
 ];
 
 /** Named the way the account menu names each screen. */
@@ -120,7 +115,7 @@ export function SettingsPage({ showTokenForOAuth = false, onBack }: SettingsPage
             </Title>
           </Stack>
           <nav ref={navRef} aria-label="Settings sections" className={styles.nav}>
-            <SidebarTree label="Settings sections">
+            <TreeView aria-label="Settings sections">
               <SectionItem section={GENERAL} current={section} />
               <SectionGroup id="sidebar" label="Sidebar" icon={<SidebarExpandIcon />} sections={SIDEBAR_SECTIONS} current={section} />
               <SectionGroup id="alerts" label="Desktop alerts" icon={<BellIcon />} sections={ALERT_SECTIONS} current={section} />
@@ -129,7 +124,7 @@ export function SettingsPage({ showTokenForOAuth = false, onBack }: SettingsPage
               <SectionItem section={DATA} current={section} />
               {showToken ? <SectionItem section={REPLACE_TOKEN} current={section} /> : null}
               <SectionItem section={ABOUT} current={section} />
-            </SidebarTree>
+            </TreeView>
           </nav>
         </div>
         <main ref={contentRef} className={styles.content}>
