@@ -23,7 +23,7 @@ const GITHUB_PREFIX: &str = "https://github.com/";
 pub const REVIEW_COMMENT_LIMIT: i64 = 50;
 /// The output format of the normalizers. A cached conversation written in another format is fetched
 /// again, so bump this whenever a change would make an old cached payload show less than a fresh fetch.
-pub const CONVERSATION_FORMAT: i64 = 20;
+pub const CONVERSATION_FORMAT: i64 = 21;
 /// The reply count the discussion query fetches per comment. A comment with more shows "More on
 /// GitHub".
 pub const DISCUSSION_REPLY_LIMIT: i64 = 50;
@@ -1371,10 +1371,10 @@ pub fn normalize_issue_with_project_events(
     }
 }
 
-/// The head branch of a merged pull request, when `HeadBranchFacts::check` says it can be
+/// The head branch of a merged or closed pull request, when `HeadBranchFacts::check` says it can be
 /// deleted.
 fn branch(pull_request: &RawPullRequest) -> Option<ConversationBranch> {
-    if !pull_request.merged {
+    if !pull_request.merged && !pull_request.state.eq_ignore_ascii_case("CLOSED") {
         return None;
     }
     let repository = pull_request.head_repository.as_ref()?;
@@ -1886,16 +1886,18 @@ mod tests {
     }
 
     #[test]
-    fn should_set_the_branch_only_for_a_merged_pull_request_with_a_live_branch() {
-        let live = normalize_pull_request(&meta(), pull_request(json!({}), vec![]));
-        assert_eq!(
-            live.branch,
-            Some(ConversationBranch {
-                name: "fix-it".to_owned(),
-                ref_id: "REF_1".to_owned(),
-                repo_name_with_owner: "o/r".to_owned(),
-            })
-        );
+    fn should_set_the_branch_only_for_a_finished_pull_request_with_a_live_branch() {
+        for finished in [json!({}), json!({"state": "CLOSED", "merged": false})] {
+            let live = normalize_pull_request(&meta(), pull_request(finished, vec![]));
+            assert_eq!(
+                live.branch,
+                Some(ConversationBranch {
+                    name: "fix-it".to_owned(),
+                    ref_id: "REF_1".to_owned(),
+                    repo_name_with_owner: "o/r".to_owned(),
+                })
+            );
+        }
 
         let cases = [
             ("deleted branch", json!({"headRef": null})),
@@ -1907,7 +1909,7 @@ mod tests {
                 "default branch",
                 json!({"headRef": {"id": "REF_2", "name": "main", "target": {"oid": "abc123"}}}),
             ),
-            ("not merged", json!({"state": "OPEN", "merged": false})),
+            ("open", json!({"state": "OPEN", "merged": false})),
             ("no head repository", json!({"headRepository": null})),
             (
                 "branch in a fork the viewer can only read",

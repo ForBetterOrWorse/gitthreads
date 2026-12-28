@@ -14,12 +14,13 @@
   padding: var(--base-size-16);
 }
 
-/* From this width the timeline puts avatars outside the comment boxes. The checks box and the merged box start where those boxes do. */
+/* From this width the timeline puts avatars outside the comment boxes. The box that ends a pull request starts where those boxes do. */
 @container (min-width: 768px) {
-  .checksSection {
+  .endBox {
     margin-inline-start: calc(var(--base-size-40) + var(--base-size-16) - 3 * var(--borderWidth-thin));
   }
 
+  /* The merged box's icon tile already pads its start. */
   .mergedPrompt {
     margin-inline-start: calc(-3 * var(--borderWidth-thin));
   }

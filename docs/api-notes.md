@@ -282,7 +282,7 @@ If one of them stops holding, the check misses replies sent on their own. Every 
 
 ### Pull request head (`PullRequestHead`)
 
-Delete branch reads the pull request's merge state and head branch with `PullRequestHead`: `url`, `merged`, `headRefOid`, `headRef { id name target { oid } }`, and `headRepository { viewerPermission defaultBranchRef { name } }`. It selects no timeline, so it has nothing to page (its one connection, `rules`, is read once) and stays far from the 10-second limit that `PullRequestConversation` can reach. It costs 1 point.
+Delete branch reads the pull request's state and head branch with `PullRequestHead`: `url`, `state`, `merged`, `headRefOid`, `headRef { id name target { oid } }`, and `headRepository { viewerPermission defaultBranchRef { name } }`. It selects no timeline, so it has nothing to page (its one connection, `rules`, is read once) and stays far from the 10-second limit that `PullRequestConversation` can reach. It costs 1 point.
 
 ### Pull request checks (`PullRequestChecks`)
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Check } from '../../ipc/bindings/Check';
-import { categoryOf, checkLabel, compactDuration, countsLine, inDisplayOrder, overallResult, resultText, summaryHeading } from './pr-checks-groups';
+import { categoryOf, checkLabel, compactDuration, countsLine, groupChecks, overallResult, resultText, summaryHeading } from './pr-checks-groups';
 
 function check(overrides: Partial<Check> = {}): Check {
   return { name: 'lint', workflowName: 'CI', event: 'pull_request', status: 'completed', conclusion: 'success', startedAt: null, completedAt: null, url: null, isRequired: false, ...overrides };
@@ -27,8 +27,8 @@ describe('countsLine', () => {
   });
 });
 
-describe('inDisplayOrder', () => {
-  it("should put failing checks first and keep GitHub's order within a category", () => {
+describe('groupChecks', () => {
+  it("should group checks by result, failing first, and keep GitHub's order within a group", () => {
     const checks = [
       check({ name: 'ok-1' }),
       check({ name: 'skip', conclusion: 'skipped' }),
@@ -39,7 +39,7 @@ describe('inDisplayOrder', () => {
       check({ name: 'boom-2', conclusion: 'timedOut' }),
     ];
 
-    expect(inDisplayOrder(checks).map((item) => item.name)).toEqual(['boom-1', 'boom-2', 'cancel', 'running', 'skip', 'ok-1', 'ok-2']);
+    expect(groupChecks(checks).map((group) => group.checks.map((item) => item.name))).toEqual([['boom-1', 'boom-2'], ['cancel'], ['running'], ['skip'], ['ok-1', 'ok-2']]);
   });
 });
 

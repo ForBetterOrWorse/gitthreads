@@ -1547,7 +1547,7 @@ pub struct ConversationAuthor {
     pub association: Option<AuthorAssociation>,
 }
 
-/// A merged pull request whose head branch still exists.
+/// The head branch of a merged or closed pull request, while the user can delete it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "../../src/ipc/bindings/")]
@@ -2440,6 +2440,9 @@ pub struct DeleteBranchError {
 #[ts(export, export_to = "../../src/ipc/bindings/")]
 pub enum BranchRefusal {
     NotAPullRequest,
+    /// The pull request is open, or was reopened after the app showed it as closed.
+    StillOpen,
+    /// A bulk run met a pull request that wasn't merged.
     NotMerged,
     /// The branch no longer exists.
     BranchGone,

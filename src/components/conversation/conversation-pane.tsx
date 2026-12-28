@@ -20,6 +20,7 @@ import { ConversationHeader } from './conversation-header';
 import styles from './conversation-pane.module.css';
 import { ConversationTimeline, firstNewItemId, showImageFailed } from './conversation-timeline';
 import type { HeadCommit } from './conversation-timeline';
+import { ClosedPrompt } from './closed-prompt';
 import { DeleteBranchBanner } from './delete-branch-banner';
 import { MergedPrompt } from './merged-prompt';
 import { NewUpdatesBanner } from './new-updates-banner';
@@ -258,9 +259,10 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
     body = <CiRunView ciRun={conversation.ciRun} />;
   } else if (conversation) {
     const newSince = dividerSince?.rowKey === rowKey ? dividerSince.since : null;
-    const isMerged = conversation.kind === 'pullRequest' && conversation.state === 'merged';
-    // With a branch to delete, the Delete branch box at the top already says the pull request was merged.
-    const showsMergedPrompt = isMerged && conversation.branch === null;
+    const isPullRequest = conversation.kind === 'pullRequest';
+    const isFinished = isPullRequest && (conversation.state === 'merged' || conversation.state === 'closed');
+    // With a branch to delete, the Delete branch box at the top already says how the pull request ended.
+    const showsFinishedPrompt = isFinished && conversation.branch === null;
     body =
       collapse !== undefined ? (
         <ConversationTimeline key={item?.key} conversation={conversation} collapse={collapse} />
@@ -273,13 +275,13 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
             newSince={newSince}
             confirmed={confirmed}
             headCommit={liveHead?.threadId === thread.id ? liveHead.headCommit : null}
-            endBreak={showsMergedPrompt || (conversation.kind === 'pullRequest' && !isMerged && prChecksEntry === null)}
+            endBreak={showsFinishedPrompt || (isPullRequest && !isFinished && prChecksEntry === null)}
           />
-          {conversation.kind === 'pullRequest' && (
+          {isPullRequest && (
             <PrChecks
               key={`checks:${thread.id}`}
-              className={styles.checksSection}
-              shown={!isMerged}
+              className={styles.endBox}
+              shown={!isFinished}
               threadId={thread.id}
               updatedAt={thread.updatedAt}
               checksUrl={`${conversation.htmlUrl}/checks`}
@@ -290,11 +292,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
               statedAbove={statedAboveChecks}
             />
           )}
-          {showsMergedPrompt && (
-            <div className={styles.mergedPrompt}>
-              <MergedPrompt />
-            </div>
-          )}
+          {showsFinishedPrompt && <div className={conversation.state === 'merged' ? styles.mergedPrompt : styles.endBox}>{conversation.state === 'merged' ? <MergedPrompt /> : <ClosedPrompt />}</div>}
         </>
       );
   } else if (missing) {

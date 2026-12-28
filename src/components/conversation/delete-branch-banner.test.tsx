@@ -61,6 +61,14 @@ describe('DeleteBranchBanner', () => {
     expect(command).toHaveBeenCalledExactlyOnceWith({ threadId: 't1' });
   });
 
+  it('should warn about unmerged commits on a pull request closed without merging, and never call the branch safe to delete', () => {
+    renderBanner({ conversation: { ...merged, state: 'closed' } });
+
+    expect(screen.getByRole('button', { name: 'Delete branch fix/flaky-test' })).toBeInTheDocument();
+    expect(screen.getByText(/has unmerged commits/)).toBeInTheDocument();
+    expect(screen.queryByText(/safely deleted/)).not.toBeInTheDocument();
+  });
+
   it('should show the reason and a link that opens the pull request when deleting fails', async () => {
     const user = userEvent.setup();
     const reason = 'Resource not accessible by personal access token';

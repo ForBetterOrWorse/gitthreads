@@ -134,6 +134,31 @@
   }
 }
 
+.groupHeader {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--base-size-4);
+  min-block-size: var(--base-size-32);
+  /* Starts the text left of the rows' icons, so the rows read as nested under it. */
+  margin-inline-start: calc(-1 * var(--base-size-8));
+  padding: 0;
+  border: 0;
+  border-radius: var(--borderRadius-small);
+  background: transparent;
+  color: var(--fgColor-muted);
+  font: var(--text-body-shorthand-small);
+  font-weight: var(--base-text-weight-medium);
+  cursor: pointer;
+}
+
+.groupHeader:hover {
+  color: var(--fgColor-default);
+}
+
+.groupHeader:focus-visible {
+  outline: var(--borderWidth-thick) solid var(--focus-outlineColor);
+}
+
 .list {
   margin: 0;
   padding: 0;

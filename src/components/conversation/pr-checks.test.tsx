@@ -67,6 +67,18 @@ describe('PrChecks', () => {
     expect(screen.queryByRole('link', { name: 'CI / boom (pull_request)' })).not.toBeInTheDocument();
   });
 
+  it('should hide only the checks of the group that is collapsed', async () => {
+    installTauriMocks({ fetch_pr_checks: () => mixed });
+    render(<PrChecks shown threadId="t1" updatedAt={UPDATED_AT} checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} onHeadCommit={() => undefined} onConversationOutdated={() => undefined} statedAbove={[]} />);
+
+    const successful = await screen.findByRole('button', { name: '1 successful check' });
+    await userEvent.click(successful);
+
+    expect(successful).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('link', { name: 'CI / ok (pull_request)' })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'CI / boom (pull_request)' })).toBeVisible();
+  });
+
   it('should scroll the reopened list into view once it has opened', async () => {
     installTauriMocks({ fetch_pr_checks: () => mixed });
     render(<PrChecks shown threadId="t1" updatedAt={UPDATED_AT} checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} onHeadCommit={() => undefined} onConversationOutdated={() => undefined} statedAbove={[]} />);
@@ -79,7 +91,7 @@ describe('PrChecks', () => {
       return (this === document.body ? { top: 0, bottom: 500 } : { top: 300, bottom: 560 }) as DOMRect;
     });
     try {
-      const list = screen.getByRole('list');
+      const [list] = screen.getAllByRole('list');
       const ended = createEvent.transitionEnd(list);
       Object.defineProperty(ended, 'propertyName', { value: 'grid-template-rows' });
       fireEvent(list, ended);
@@ -337,7 +349,7 @@ describe('PrChecks', () => {
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 
-  it('should show nothing for a merged pull request but still report its head commit', async () => {
+  it('should show nothing for a finished pull request but still report its head commit', async () => {
     const onHeadCommit = vi.fn();
     installTauriMocks({ fetch_pr_checks: () => mixed });
     render(

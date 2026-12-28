@@ -40,21 +40,19 @@ export function categoryOf(check: Check): CheckCategory {
   }
 }
 
-/** Failures first, so one is never buried under passing checks. Checks in the same category keep GitHub's order. */
-export function inDisplayOrder(checks: Check[]): Check[] {
-  return [...checks].sort((a, b) => CATEGORY_ORDER.indexOf(categoryOf(a)) - CATEGORY_ORDER.indexOf(categoryOf(b)));
-}
+export type CheckGroup = { category: CheckCategory; checks: Check[] };
 
-function categoryCounts(checks: Check[]): { category: CheckCategory; count: number }[] {
+/** One group for each category that has checks. Failures come first, so one is never buried under passing checks. Checks in a group keep GitHub's order. */
+export function groupChecks(checks: Check[]): CheckGroup[] {
   return CATEGORY_ORDER.flatMap((category) => {
-    const count = checks.filter((check) => categoryOf(check) === category).length;
-    return count === 0 ? [] : [{ category, count }];
+    const members = checks.filter((check) => categoryOf(check) === category);
+    return members.length === 0 ? [] : [{ category, checks: members }];
   });
 }
 
 /** "1 cancelled, 4 successful checks". */
 export function countsLine(checks: Check[]): string {
-  const parts = categoryCounts(checks).map(({ category, count }) => `${count} ${CATEGORY_WORD[category]}`);
+  const parts = groupChecks(checks).map((group) => `${group.checks.length} ${CATEGORY_WORD[group.category]}`);
   return `${parts.join(', ')} ${checks.length === 1 ? 'check' : 'checks'}`;
 }
 

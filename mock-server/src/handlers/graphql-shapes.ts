@@ -629,10 +629,11 @@ export function pullRequestReviewThreadsShape(pullRequest: MockPullRequestConver
   };
 }
 
-/** What `PullRequestHead` reads from a pull request: its merge state and head branch, without the timeline. */
+/** What `PullRequestHead` reads from a pull request: its state and head branch, without the timeline. */
 export function pullRequestHeadShape(pullRequest: MockPullRequestConversation) {
   return {
     url: pullRequest.htmlUrl,
+    state: pullRequest.state,
     merged: pullRequest.merged,
     headRefOid: pullRequest.headRefOid,
     headRef: headRefShape(pullRequest),

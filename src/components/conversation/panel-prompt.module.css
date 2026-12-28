@@ -21,6 +21,10 @@
   block-size: var(--base-size-16);
 }
 
+.tileNeutral {
+  background-color: var(--bgColor-neutral-emphasis);
+}
+
 .tileCritical {
   background-color: var(--bgColor-danger-emphasis);
 }

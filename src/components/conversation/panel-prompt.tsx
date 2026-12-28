@@ -2,7 +2,7 @@ import type { ReactNode, Ref } from 'react';
 import { Title } from '../title';
 import styles from './panel-prompt.module.css';
 
-const TILE_TONES = { done: '', critical: styles.tileCritical } as const;
+const TILE_TONES = { done: '', neutral: styles.tileNeutral, critical: styles.tileCritical } as const;
 
 type PanelPromptProps = {
   /** A colored icon tile beside the box. */

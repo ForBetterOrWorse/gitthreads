@@ -243,12 +243,14 @@ export function describeBranchRefusal(reason: BranchRefusal): string {
   switch (reason.kind) {
     case 'notAPullRequest':
       return "This thread isn't a pull request.";
+    case 'stillOpen':
+      return 'The pull request is open.';
     case 'notMerged':
       return "The pull request isn't merged.";
     case 'branchGone':
       return 'The branch no longer exists.';
     case 'newCommits':
-      return 'New commits were pushed after the merge.';
+      return 'New commits were pushed after the pull request was merged or closed.';
     case 'defaultBranch':
       return "It's the repository's default branch.";
     case 'protected':

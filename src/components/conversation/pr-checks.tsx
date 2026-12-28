@@ -18,8 +18,8 @@ import { NewDivider } from './conversation-timeline';
 import type { Tone } from './check-item';
 import type { HeadCommit } from './conversation-timeline';
 import { ExternalLink } from './external-link';
-import { categoryOf, checkLabel, countsLine, inDisplayOrder, overallResult, resultText, summaryHeading } from './pr-checks-groups';
-import type { CheckCategory, OverallResult } from './pr-checks-groups';
+import { categoryOf, checkLabel, countsLine, groupChecks, overallResult, resultText, summaryHeading } from './pr-checks-groups';
+import type { CheckCategory, CheckGroup, OverallResult } from './pr-checks-groups';
 import styles from './pr-checks.module.css';
 import { revealInScrollParent } from './reveal-in-scroll-parent';
 
@@ -52,6 +52,49 @@ function CheckRow({ check }: { check: Check }) {
       trailing={check.isRequired ? <Label variant="secondary">Required</Label> : undefined}
     />
   );
+}
+
+function CheckRows({ checks }: { checks: Check[] }) {
+  return checks.map((check, index) => <CheckRow key={index} check={check} />);
+}
+
+/** The checks with one result, under a heading that hides and shows them. */
+function CollapsibleGroup({ checks }: { checks: Check[] }) {
+  const [expanded, setExpanded] = useState(true);
+  const listId = useId();
+  const listRef = useRef<HTMLUListElement>(null);
+  const wasExpanded = useRef(expanded);
+
+  useEffect(() => {
+    if (expanded && !wasExpanded.current) {
+      revealInScrollParent(listRef.current!, listRef.current!);
+    }
+    wasExpanded.current = expanded;
+  }, [expanded]);
+
+  return (
+    <>
+      <button type="button" aria-expanded={expanded} aria-controls={listId} onClick={() => setExpanded(!expanded)} className={styles.groupHeader}>
+        {countsLine(checks)}
+        {expanded ? <ChevronDownIcon size={16} /> : <ChevronRightIcon size={16} />}
+      </button>
+      <ul id={listId} ref={listRef} hidden={!expanded} className={styles.list}>
+        <CheckRows checks={checks} />
+      </ul>
+    </>
+  );
+}
+
+/** With a single group, the box's header already gives its count, so the group gets no heading. */
+function CheckGroups({ groups }: { groups: CheckGroup[] }) {
+  if (groups.length === 1) {
+    return (
+      <ul className={styles.list}>
+        <CheckRows checks={groups[0].checks} />
+      </ul>
+    );
+  }
+  return groups.map(({ category, checks }) => <CollapsibleGroup key={category} checks={checks} />);
 }
 
 function ChecksBox({ checks }: { checks: PullRequestChecks }) {
@@ -108,11 +151,7 @@ function ChecksBox({ checks }: { checks: PullRequestChecks }) {
             <div id={bodyId} ref={bodyRef} data-expanded={expanded} aria-hidden={!expanded} inert={!expanded} onTransitionEnd={handleTransitionEnd} className={styles.body}>
               <div className={styles.bodyClip}>
                 <div className={styles.bodyContent}>
-                  <ul className={styles.list}>
-                    {inDisplayOrder(checks.checks).map((check, index) => (
-                      <CheckRow key={index} check={check} />
-                    ))}
-                  </ul>
+                  <CheckGroups groups={groupChecks(checks.checks)} />
                   {hidden > 0 && (
                     <p className={styles.more}>
                       Showing {checks.checks.length} of {checks.totalCount} checks. <ExternalLink url={checks.checksUrl}>See all checks on GitHub</ExternalLink>
@@ -144,7 +183,7 @@ function isLaterThan(time: string | null, since: string): boolean {
 
 type PrChecksProps = {
   className?: string;
-  /** `false` on a merged pull request, whose checks can no longer block anything. They still load, because the answer also reports the head commit's result, an outdated conversation, and lost access. */
+  /** `false` on a merged or closed pull request, whose checks can no longer block anything. They still load, because the answer also reports the head commit's result, an outdated conversation, and lost access. */
   shown: boolean;
   threadId: string;
   /** The thread's update time. When it moves, the checks are fetched again. */

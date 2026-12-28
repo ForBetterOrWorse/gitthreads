@@ -26,9 +26,9 @@ A conversation shows a thread's GitHub project events, such as being added to a 
 
 ### Pull request checks
 
-The conversation of a pull request that isn't merged ends with the PR checks section: the current result of every check on the pull request's head commit, failing checks first. It answers "can this merge, and if not, what failed?" without leaving the app.
+The conversation of an open or draft pull request ends with the PR checks section: the current result of every check on the pull request's head commit, grouped by result with failing checks first. It answers "can this merge, and if not, what failed?" without leaving the app.
 
-A merged pull request shows no PR checks section, whatever the results were, because they can no longer block anything. A box that says the pull request was merged ends the conversation instead. While the user can still delete the branch, that message is in the Delete branch box at the top, where the user sees the button without scrolling, and nothing takes the section's place at the bottom. The checks request still runs, because it also reports lost access, changes to the pull request, and the newest commit's result.
+A merged or closed pull request shows no PR checks section, whatever the results were, because they can no longer block anything. A box that says how the pull request ended closes the conversation instead. While the user can still delete the branch, that message is in the Delete branch box at the top, where the user sees the button without scrolling, and nothing takes the section's place at the bottom. The checks request still runs, because it also reports lost access, changes to the pull request, and the newest commit's result.
 
 The section shows current state, not history. The data comes from the pull request itself, not from CI notifications, and the app fetches it on open and again when the open pull request updates, and never stores it (`docs/adr/2026-12-05-pr-checks.md`). The overall result is GitHub's own rollup for the commit, not a count of the rows, because GitHub can weigh a check, such as a cancelled required one, differently.
 

@@ -132,9 +132,9 @@ The item panel shows only the item's events, with the rest of the conversation c
 
 These lists hold every non-Done pull request and issue the user opened, in any state, so the user can clean up, for example delete a merged branch. The inbox follows notifications, so an authored pull request with no notification, neither its own nor a CI one, is in no list.
 
-- **Delete branch shows only when the branch can be deleted.** The user has write access to the repository the branch is in, no rule blocks deleting it, it has no new commits after the merge, and it isn't the default branch. A contributor's fork holds that contributor's branch, so a maintainer of the base repository gets no button, as on GitHub.
+- **Delete branch shows only when the branch can be deleted.** The user has write access to the repository the branch is in, no rule blocks deleting it, it has no new commits after the merge or close, and it isn't the default branch. A contributor's fork holds that contributor's branch, so a maintainer of the base repository gets no button, as on GitHub.
 - **A protected branch gets no button even when the user is one of the rule's exceptions,** because a protected branch is one its owner meant to keep.
-- **Delete merged branches** in Your PRs deletes the branch of every merged pull request the list shows, so a search or filter narrows it. Each branch gets the same fresh check against GitHub as Delete branch.
+- **Delete merged branches** in Your PRs deletes the branch of every merged pull request the list shows, so a search or filter narrows it. Each branch gets the same fresh check against GitHub as Delete branch. It leaves out a pull request closed without merging, because its commits aren't in the base branch. The user deletes those one at a time, where the box says so.
 - **A pull request known only from its CI notifications gets both.** When the app learns that one of the user's pull requests was merged, it asks about the branch at once.
 
 ## Bookmarks

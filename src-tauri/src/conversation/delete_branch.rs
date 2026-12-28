@@ -1,4 +1,4 @@
-//! Deleting a merged pull request's head branch. The pull request is fetched fresh (never from
+//! Deleting the head branch of a merged or closed pull request. The pull request is fetched fresh (never from
 //! the cache) and the mutation runs only when every safety rule holds. Success clears `branch`
 //! in the cached conversation.
 
@@ -110,21 +110,38 @@ struct HeadRepositoryField {
     pull_request: Option<PullRequestHead>,
 }
 
-/// What the safety rules read from a pull request: its merge state and head branch, with none
+/// What the safety rules read from a pull request: its state and head branch, with none
 /// of the timeline.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct PullRequestHead {
     url: Option<String>,
+    state: String,
     merged: bool,
     #[serde(flatten)]
     head: HeadBranchFields,
 }
 
+/// Which pull requests a deletion accepts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Accepts {
+    /// The user pressed Delete branch on one pull request, whose box says when its commits are
+    /// unmerged.
+    MergedOrClosed,
+    /// A bulk run promises to delete merged branches only, so it never drops unmerged commits.
+    MergedOnly,
+}
+
 /// The ref id to delete, or the reason the branch must stay.
-fn check(pull_request: &PullRequestHead) -> Result<&str, BranchRefusal> {
+fn check(pull_request: &PullRequestHead, accepts: Accepts) -> Result<&str, BranchRefusal> {
     if !pull_request.merged {
-        return Err(BranchRefusal::NotMerged);
+        match accepts {
+            Accepts::MergedOnly => return Err(BranchRefusal::NotMerged),
+            Accepts::MergedOrClosed if !pull_request.state.eq_ignore_ascii_case("CLOSED") => {
+                return Err(BranchRefusal::StillOpen);
+            }
+            Accepts::MergedOrClosed => {}
+        }
     }
     pull_request
         .head
@@ -237,12 +254,12 @@ fn queue_after_delete(conn: &mut Connection, thread_id: &str) -> rusqlite::Resul
 /// Deletes the head branch. Returns whether auto-done queued the pull request as Done because of
 /// it, so the caller can wake the action queue and refresh the list.
 pub async fn delete_branch(env: &FetchEnv<'_>, thread_id: &str) -> Result<bool, DeleteBranchError> {
-    delete_one(env, thread_id)
+    delete_one(env, thread_id, Accepts::MergedOrClosed)
         .await
         .map_err(|failed| failed.error)
 }
 
-async fn delete_one(env: &FetchEnv<'_>, thread_id: &str) -> Result<bool, Failed> {
+async fn delete_one(env: &FetchEnv<'_>, thread_id: &str, accepts: Accepts) -> Result<bool, Failed> {
     let found = lookup(env.db, thread_id)
         .map_err(|failure| Failed::from(request_failed(failure, FALLBACK_URL)))?;
     let account_id = found.account_id;
@@ -265,7 +282,9 @@ async fn delete_one(env: &FetchEnv<'_>, thread_id: &str) -> Result<bool, Failed>
         },
         |token| {
             let (thread, url) = (&thread, url.clone());
-            async move { delete_with_token(env, thread, account_id, number, url, &token).await }
+            async move {
+                delete_with_token(env, thread, account_id, number, accepts, url, &token).await
+            }
         },
     )
     .await?;
@@ -356,7 +375,7 @@ pub async fn delete_merged_branches(
         if request_sent {
             env.sleeper.sleep(PAUSE_BETWEEN_DELETES).await;
         }
-        let result = delete_one(env, thread_id).await;
+        let result = delete_one(env, thread_id, Accepts::MergedOnly).await;
         request_sent = sent_a_request(&result);
         let failed = match result {
             Ok(queued) => {
@@ -414,6 +433,7 @@ async fn delete_with_token(
     thread: &FetchThread,
     account_id: i64,
     number: i64,
+    accepts: Accepts,
     mut url: String,
     token: &SecretString,
 ) -> Result<(), Failed> {
@@ -452,7 +472,7 @@ async fn delete_with_token(
         branch: branch.clone(),
     };
 
-    let ref_id = check(&pull_request).map_err(|reason| failed(refused(reason, &url)))?;
+    let ref_id = check(&pull_request, accepts).map_err(|reason| failed(refused(reason, &url)))?;
     env.github
         .graphql::<Value>("DeleteRef", DELETE_REF, json!({"refId": ref_id}), token)
         .await
@@ -954,6 +974,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn should_delete_the_branch_of_a_pull_request_closed_without_merging() {
+        let server = MockServer::start().await;
+        mount_fetch(
+            &server,
+            pull_request(json!({"merged": false, "state": "CLOSED"})),
+        )
+        .await;
+        mount_delete(
+            &server,
+            json!({"data": {"deleteRef": {"clientMutationId": null}}}),
+        )
+        .await;
+        let (_dir, db) = db_with_thread("PullRequest", Some(7));
+
+        run(&server, &db).await.unwrap();
+
+        assert_eq!(requests_named(&server, "DeleteRef").await.len(), 1);
+    }
+
+    #[tokio::test]
     async fn should_delete_when_no_conversation_is_cached() {
         let server = MockServer::start().await;
         mount_fetch(&server, pull_request(json!({}))).await;
@@ -974,9 +1014,9 @@ mod tests {
     async fn should_refuse_without_a_mutation_when_the_rules_fail() {
         let cases = [
             (
-                "not merged",
+                "still open",
                 pull_request(json!({"merged": false, "state": "OPEN"})),
-                BranchRefusal::NotMerged,
+                BranchRefusal::StillOpen,
             ),
             (
                 "branch already gone",
@@ -1741,7 +1781,7 @@ mod tests {
         mount_fetch_for(&server, 1, json!({})).await;
         mount_delete_for(&server, "REF_1", deleted_ok()).await;
         mount_fetch_for(&server, 2, json!({"headRef": null})).await;
-        mount_fetch_for(&server, 3, json!({"merged": false, "state": "OPEN"})).await;
+        mount_fetch_for(&server, 3, json!({"merged": false, "state": "CLOSED"})).await;
 
         let (summary, progress, _) = run_many_with(
             &server,

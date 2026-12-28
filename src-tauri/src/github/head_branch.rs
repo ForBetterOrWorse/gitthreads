@@ -1,4 +1,4 @@
-//! Whether a merged pull request's head branch may be deleted. Every place that offers or counts
+//! Whether a merged or closed pull request's head branch may be deleted. Every place that offers or counts
 //! a deletion reads the branch through `HeadBranchFields` and asks `HeadBranchFacts::check`, so
 //! the rule lives here once.
 
@@ -130,7 +130,7 @@ pub enum Keep {
     NoAccess,
 }
 
-/// What GitHub said about a merged pull request's head branch.
+/// What GitHub said about a pull request's head branch.
 #[derive(Debug, Clone, Copy)]
 pub struct HeadBranchFacts<'a> {
     /// `headRefOid`: the pull request's head commit.

@@ -1,4 +1,4 @@
-import { AlertIcon, GitMergeIcon } from '@primer/octicons-react';
+import { AlertIcon, GitMergeIcon, GitPullRequestClosedIcon } from '@primer/octicons-react';
 import { BranchName, Button, Tooltip } from '@primer/react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { clearBudget, deleteBranchStep, readBudget, recordFailure, type RetryKind } from '../../hooks/retry-budget';
@@ -11,6 +11,7 @@ import { useInboxStore } from '../../store/inbox-store';
 import { useSyncStore } from '../../store/sync-store';
 import { ExternalButton } from '../external-button';
 import { describeDeleteBranchFailure, type DeleteBranchEntry } from '../feedback/github-errors';
+import { CLOSED_TITLE } from './closed-prompt';
 import { MERGED_TITLE } from './merged-prompt';
 import { PanelPrompt } from './panel-prompt';
 
@@ -61,11 +62,13 @@ export function DeleteBranchBanner({ threadId, conversation, unavailableReason }
     }
   }, [step, shownFailure]);
 
-  if (!branch) {
+  if (!conversation || !branch) {
     return null;
   }
   const { name, refId } = branch;
   const unavailable = unavailableReason !== null;
+  const isMerged = conversation.state === 'merged';
+  const tile = isMerged ? ({ icon: <GitMergeIcon size={24} />, tone: 'done' } as const) : ({ icon: <GitPullRequestClosedIcon size={24} />, tone: 'neutral' } as const);
 
   function remove() {
     if (unavailable || retryBlocked || step !== null) {
@@ -119,7 +122,7 @@ export function DeleteBranchBanner({ threadId, conversation, unavailableReason }
   if (step === 'deleted') {
     return (
       <PanelPrompt
-        tile={{ icon: <GitMergeIcon size={24} />, tone: 'done' }}
+        tile={tile}
         title="Branch deleted"
         description={
           <>
@@ -155,12 +158,18 @@ export function DeleteBranchBanner({ threadId, conversation, unavailableReason }
   }
   return (
     <PanelPrompt
-      tile={{ icon: <GitMergeIcon size={24} />, tone: 'done' }}
-      title={MERGED_TITLE}
+      tile={tile}
+      title={isMerged ? MERGED_TITLE : CLOSED_TITLE}
       description={
-        <>
-          You're all set. The <BranchName as="span">{name}</BranchName> branch can be safely deleted.
-        </>
+        isMerged ? (
+          <>
+            You're all set. The <BranchName as="span">{name}</BranchName> branch can be safely deleted.
+          </>
+        ) : (
+          <>
+            This pull request is closed, but the <BranchName as="span">{name}</BranchName> branch has unmerged commits.
+          </>
+        )
       }
       actions={unavailable ? <Tooltip text={unavailableReason}>{deleteButton}</Tooltip> : deleteButton}
     />
