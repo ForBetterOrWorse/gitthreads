@@ -38,5 +38,5 @@ export function DailyTip() {
     return null;
   }
 
-  return <Tip>{dailyTip(new Date(today), { shortcutsOn, sidebarOpen, doneListOff, noAutoDoneRules }).content()}</Tip>;
+  return <Tip>{dailyTip(new Date(today), { shortcutsOn, sidebarOpen, doneListOff, noAutoDoneRules }).content}</Tip>;
 }

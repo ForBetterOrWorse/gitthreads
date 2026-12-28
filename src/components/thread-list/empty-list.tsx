@@ -16,8 +16,8 @@ export function EmptyList({ heading, action, tip }: EmptyListProps) {
             {action.label}
           </Button>
         ) : null}
-        {tip === undefined ? null : <div className={styles.tip}>{tip}</div>}
       </Blankslate>
+      {tip === undefined ? null : <div className={styles.tip}>{tip}</div>}
     </Stack>
   );
 }

@@ -14,7 +14,9 @@
   margin-block-start: var(--base-size-16);
 }
 
+/* Level with the daily tip at the bottom of the conversation pane. */
 .tip {
-  margin-block-start: var(--base-size-16);
-  text-align: start;
+  position: absolute;
+  inset-block-end: var(--base-size-16);
+  inset-inline: var(--base-size-16);
 }

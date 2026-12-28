@@ -3,10 +3,10 @@
   block-size: 100%;
 }
 
-/* Out of the flow, so the prompt stays where it is with or without a tip. The prompt is centered 16px above the middle. */
+/* Out of the flow, so the prompt stays where it is with or without a tip. */
 .dailyTip {
   position: absolute;
-  inset-block-start: calc(50% + var(--base-size-24));
+  inset-block-end: 0;
   inset-inline: 0;
 }
 

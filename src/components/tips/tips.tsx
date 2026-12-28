@@ -1,4 +1,4 @@
-import { platform } from '@tauri-apps/plugin-os';
+import { KeybindingHint } from '@primer/react/experimental';
 import type { ReactNode } from 'react';
 import { useViewStore, type SettingsSection } from '../../store/view-store';
 import { Link } from '../link';
@@ -17,13 +17,12 @@ type Tip = {
   id: string;
   /** Absent for a tip that always applies. */
   appliesWhen?: (conditions: TipConditions) => boolean;
-  /** A function, because the modifier key's name depends on the platform. */
-  content: () => ReactNode;
+  content: ReactNode;
 };
 
-/** Cmd on macOS, Ctrl elsewhere. */
-export function primaryKey(): string {
-  return platform() === 'macos' ? 'Cmd' : 'Ctrl';
+/** A key inside a tip's sentence. */
+export function TipKey({ keys }: { keys: string }) {
+  return <KeybindingHint keys={keys} format="full" size="small" />;
 }
 
 function SettingsLink({ section, children }: { section: SettingsSection; children: string }) {
@@ -38,18 +37,26 @@ const DAILY_TIPS: readonly Tip[] = [
   {
     id: 'command-palette',
     appliesWhen: ({ shortcutsOn }) => shortcutsOn,
-    content: () => `You can press ${primaryKey()}+K to open the command palette and search all your threads.`,
+    content: (
+      <>
+        You can press <TipKey keys="Mod+K" /> to open the command palette and search all your threads.
+      </>
+    ),
   },
-  { id: 'reminder', content: () => 'The clock icon on a thread lets you set a reminder for later.' },
+  { id: 'reminder', content: 'The clock icon on a thread lets you set a reminder for later.' },
   {
     id: 'collapse-sidebar',
     appliesWhen: ({ shortcutsOn, sidebarOpen }) => shortcutsOn && sidebarOpen,
-    content: () => `You can tuck the sidebar away with ${primaryKey()}+Shift+S.`,
+    content: (
+      <>
+        You can tuck the sidebar away with <TipKey keys="Mod+Shift+S" />.
+      </>
+    ),
   },
   {
     id: 'auto-done',
     appliesWhen: ({ noAutoDoneRules }) => noAutoDoneRules,
-    content: () => (
+    content: (
       <>
         Auto-done can clear merged pull requests for you. Add a rule in <SettingsLink section="auto-done">Auto-done settings</SettingsLink>.
       </>
@@ -58,28 +65,50 @@ const DAILY_TIPS: readonly Tip[] = [
   {
     id: 'all-shortcuts',
     appliesWhen: ({ shortcutsOn }) => shortcutsOn,
-    content: () => 'You can press ? anytime to see all the keyboard shortcuts.',
+    content: (
+      <>
+        You can press <TipKey keys="?" /> anytime to see all the keyboard shortcuts.
+      </>
+    ),
   },
-  { id: 'select-range', content: () => 'To select several threads in a row, check the first one, then hold Shift and check the last one.' },
+  {
+    id: 'select-range',
+    content: (
+      <>
+        To select several threads in a row, check the first one, then hold <TipKey keys="Shift" /> and check the last one.
+      </>
+    ),
+  },
   {
     id: 'pane-keys',
     appliesWhen: ({ shortcutsOn }) => shortcutsOn,
-    content: () => `${primaryKey()}+1, ${primaryKey()}+2, and ${primaryKey()}+3 take you straight to each pane.`,
+    content: (
+      <>
+        <TipKey keys="Mod+1" />, <TipKey keys="Mod+2" />, and <TipKey keys="Mod+3" /> take you straight to each pane.
+      </>
+    ),
   },
   {
     id: 'done-list',
     appliesWhen: ({ doneListOff }) => doneListOff,
-    content: () => (
+    content: (
       <>
         You can see the threads you&apos;ve marked as done by turning on the Done list in <SettingsLink section="sidebar-done">Sidebar settings</SettingsLink>.
       </>
     ),
   },
   // Escape works with the keyboard shortcuts off, so this one always applies.
-  { id: 'close-thread', content: () => "When you're finished with a thread, Esc closes it." },
+  {
+    id: 'close-thread',
+    content: (
+      <>
+        When you&apos;re finished with a thread, <TipKey keys="Escape" /> closes it.
+      </>
+    ),
+  },
   {
     id: 'desktop-alerts',
-    content: () => (
+    content: (
       <>
         You can pick which threads alert you in <SettingsLink section="alerts-priority">Desktop alerts settings</SettingsLink>.
       </>

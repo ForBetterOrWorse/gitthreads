@@ -1,7 +1,7 @@
 import { useLayoutEffect } from 'react';
 import { useTipsStore } from '../../store/tips-store';
 import { Tip } from './tip';
-import { primaryKey } from './tips';
+import { TipKey } from './tips';
 
 /** For a search of every repository that finds nothing. List search leaves out most Done threads, and the command palette finds them. */
 export function SearchTip() {
@@ -12,5 +12,9 @@ export function SearchTip() {
     return () => setSearchTipShown(false);
   }, []);
 
-  return <Tip>It might be a done thread. You can search those with {primaryKey()}+K.</Tip>;
+  return (
+    <Tip>
+      It might be a done thread. You can search those with <TipKey keys="Mod+K" />.
+    </Tip>
+  );
 }
