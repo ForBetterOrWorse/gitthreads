@@ -68,7 +68,7 @@ pub const PULL_REQUEST_REVIEW_THREADS: &str =
 const PROJECT_EVENT_FIELDS: &str = include_str!("queries/ProjectEventFields.graphql");
 pub const DISCUSSION_CONVERSATION: &str = include_str!("queries/DiscussionConversation.graphql");
 pub const COMMIT_CONVERSATION: &str = include_str!("queries/CommitConversation.graphql");
-pub const PULL_REQUEST_CHECKS: &str = include_str!("queries/PullRequestChecks.graphql");
+const PULL_REQUEST_CHECKS: &str = include_str!("queries/PullRequestChecks.graphql");
 pub const PULL_REQUEST_HEAD: &str = include_str!("queries/PullRequestHead.graphql");
 pub const DELETE_REF: &str = include_str!("queries/DeleteRef.graphql");
 
@@ -97,6 +97,21 @@ pub fn pull_request_conversation_query(include_project_events: bool) -> String {
         PROJECT_EVENT_TYPES,
         PROJECT_EVENT_FIELDS,
     )
+}
+
+/// The query for a pull request's checks. `include_stack` leaves the stack out for a sign-in that
+/// may not read it, because GitHub refuses the whole query over one field a scope doesn't cover.
+pub(crate) fn pull_request_checks_query(include_stack: bool) -> String {
+    if include_stack {
+        return PULL_REQUEST_CHECKS.to_owned();
+    }
+    let (before, rest) = PULL_REQUEST_CHECKS
+        .split_once("# STACK_START")
+        .expect("the checks query marks where the stack starts");
+    let (_, after) = rest
+        .split_once("# STACK_END")
+        .expect("the checks query marks where the stack ends");
+    format!("{before}{after}")
 }
 
 fn with_project_part(query: &str, include: bool, types: &str, fields: &str) -> String {
@@ -797,7 +812,7 @@ impl GitHubClient {
     pub(crate) async fn graphql_checks<T: DeserializeOwned>(
         &self,
         operation: &'static str,
-        query: &'static str,
+        query: &str,
         variables: Value,
         token: &SecretString,
     ) -> Result<T, RequestError> {

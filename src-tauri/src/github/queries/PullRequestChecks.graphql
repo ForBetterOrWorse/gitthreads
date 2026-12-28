@@ -12,6 +12,7 @@ query PullRequestChecks($owner: String!, $name: String!, $number: Int!) {
       baseRef {
         ...BaseRefRequiredChecks
       }
+      # STACK_START
       stack {
         number
         baseRefName
@@ -34,6 +35,7 @@ query PullRequestChecks($owner: String!, $name: String!, $number: Int!) {
           }
         }
       }
+      # STACK_END
       statusCheckRollup {
         state
         contexts(first: 100) {

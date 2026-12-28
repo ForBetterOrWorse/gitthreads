@@ -542,7 +542,7 @@ where
     first.ok_or(PagesError::NotFound)
 }
 
-fn insufficient_scope(error: &RequestError) -> bool {
+pub(super) fn insufficient_scope(error: &RequestError) -> bool {
     matches!(
         error,
         RequestError::GraphQl {
@@ -2893,6 +2893,42 @@ mod tests {
             assert!(!run_checks(&server, &db).await);
         }
         assert_eq!(conversation_requests(&server).await, 2);
+    }
+
+    #[tokio::test]
+    async fn should_read_the_checks_without_the_stack_only_after_a_scope_error() {
+        for (error_type, loads, requests) in
+            [("INSUFFICIENT_SCOPES", true, 2), ("INTERNAL", false, 1)]
+        {
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .and(body_string_contains("stack {"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                    "data": null,
+                    "errors": [{"type": error_type, "message": "The 'stack' field was refused"}],
+                })))
+                .with_priority(1)
+                .mount(&server)
+                .await;
+            mount_pull_request(&server, Arc::new(Mutex::new(UPDATED))).await;
+            let (_dir, db) = db_with_thread("PullRequest", UPDATED);
+            let github = mock_client(&server.uri());
+            let env = FetchEnv {
+                github: &github,
+                auth: &auth(Arc::new(FixedToken)),
+                db: &db,
+                sleeper: &RecordingSleeper::default(),
+            };
+
+            let answer = crate::conversation::checks::fetch_pr_checks(&env, "t1").await;
+
+            assert_eq!(
+                answer.map(|checks| checks.head_ref_oid).ok().as_deref(),
+                loads.then_some("abc"),
+                "{error_type}"
+            );
+            assert_eq!(request_count(&server).await, requests, "{error_type}");
+        }
     }
 
     #[tokio::test]

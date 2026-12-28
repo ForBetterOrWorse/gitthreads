@@ -10,14 +10,14 @@ use serde_json::json;
 
 use super::fetch::{
     FetchEnv, REASON_GENERIC, auth_error, drop_outdated_copy, forbidden_unless_oauth, html_url,
-    is_unauthorized, lookup, map_error, other, with_fresh_token,
+    insufficient_scope, is_unauthorized, lookup, map_error, other, with_fresh_token,
 };
 use crate::db::conversations::FetchThread;
 use crate::dto::{
     Check, CheckConclusion, CheckRollupState, CheckStatus, ConversationError, PullRequestChecks,
     PullRequestStack, StackEntry, SubjectState, SubjectType,
 };
-use crate::github::graphql::{CheckStatusRollup, PULL_REQUEST_CHECKS, issue_state};
+use crate::github::graphql::{CheckStatusRollup, issue_state, pull_request_checks_query};
 use crate::links::require_github;
 
 #[derive(Debug, Deserialize)]
@@ -424,27 +424,33 @@ fn parse(
     }
 }
 
+/// Reads the checks with the stack. A scope error about the stack refuses the whole query, so the
+/// checks are then read without it.
 async fn fetch_with_token(
     env: &FetchEnv<'_>,
     thread: &FetchThread,
     number: i64,
     token: &SecretString,
 ) -> Result<RawChecksPullRequest, ConversationError> {
-    let data: ChecksData = env
-        .github
-        .graphql_checks(
-            "PullRequestChecks",
-            PULL_REQUEST_CHECKS,
-            json!({
-                "owner": thread.repo_owner,
-                "name": thread.repo_name,
-                "number": number,
-            }),
-            token,
-        )
-        .await
-        .map_err(map_error)?;
-    pull_request(data)
+    let send = async |include_stack: bool| {
+        env.github
+            .graphql_checks::<ChecksData>(
+                "PullRequestChecks",
+                &pull_request_checks_query(include_stack),
+                json!({
+                    "owner": thread.repo_owner,
+                    "name": thread.repo_name,
+                    "number": number,
+                }),
+                token,
+            )
+            .await
+    };
+    let answer = match send(true).await {
+        Err(error) if insufficient_scope(&error) => send(false).await,
+        answer => answer,
+    };
+    pull_request(answer.map_err(map_error)?)
 }
 
 /// The current checks of a pull request thread, always from GitHub. A `401` refreshes an OAuth
