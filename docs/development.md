@@ -35,7 +35,7 @@ System packages:
 
 - **Windows:** Microsoft C++ Build Tools with the "Desktop development with C++" workload, and WebView2, which Windows 11 already includes. See the Windows section of Tauri's [prerequisites](https://tauri.app/start/prerequisites/).
 
-Install dependencies with `pnpm install`.
+Install dependencies with `pnpm install`. This also sets up the Git hook that formats each commit ([Formatting](#formatting)).
 
 ## Scripts
 
@@ -106,9 +106,11 @@ pnpm exec vitest run --reporter=dot <test files>
 cargo test --manifest-path src-tauri/Cargo.toml --lib <filter>
 ```
 
-To format, run `pnpm exec prettier --write --log-level warn <files>` and `cargo fmt --manifest-path src-tauri/Cargo.toml`.
-
 After a change to a Rust type that the UI receives, run `pnpm gen:types`. It regenerates `src/ipc/bindings/*.ts` but leaves the file of a removed type behind, so delete that file by hand.
+
+## Formatting
+
+A Git pre-commit hook formats the files in each commit with Prettier and `cargo fmt`, so nobody formats by hand. CI runs `pnpm format:check` in case a commit skipped the hook. The hook and its commands are in `package.json` (`simple-git-hooks` and `lint-staged`). `preserveUnused` there keeps any other Git hooks a developer has set up in their clone.
 
 ## Check the UI in a browser
 
