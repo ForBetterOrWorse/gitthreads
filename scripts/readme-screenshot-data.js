@@ -143,9 +143,9 @@
     if (isPullRequest && stored.subjectState === 'open' && runs.length > 0) {
       stored.checkStatus = { success: 'passing', failure: 'failing', pending: 'running' }[rollup];
     }
-    stored.attention = attention.map(({ category, at, teams = [], read = false }) => {
+    stored.attention = attention.map(({ category, at, teams = [] }) => {
       const events = at.map((index) => ({ id: timeline[index].id, createdAt: timeline[index].createdAt }));
-      return { category, events, latestEventAt: events[events.length - 1].createdAt, unread: stored.unread && !read, teams };
+      return { category, events, latestEventAt: events[events.length - 1].createdAt, unread: stored.unread, teams };
     });
     const kinds = { PullRequest: 'pullRequest', Issue: 'issue', Discussion: 'discussion', Release: 'release' };
     const path = isPullRequest ? 'pull' : subjectType === 'Discussion' ? 'discussions' : 'issues';
@@ -255,7 +255,7 @@
     thread('avatar-cache', 'quillstone/mobile', 214, 'Cache avatars on disk', lena, [post(5 * HOUR, lena, '<p>Avatars are now stored on the device, so lists no longer flicker after a restart.</p>'), reviewRequested(2 * HOUR, lena, 'rhale')], {
       unread: true,
       updates: ['review-requested'],
-      attention: [{ category: 'review-requested', at: [1], read: true }],
+      attention: [{ category: 'review-requested', at: [1] }],
       runs: [check('unit tests', 110)],
     }),
     thread(
@@ -265,7 +265,7 @@
       'Planning the 2.0 release',
       theo,
       [post(2 * DAY, theo, '<p>Here is a draft of what goes into 2.0 and what can wait.</p>'), comment(3 * HOUR, theo, `<p>${teamMention('larkmoor', 'maintainers')} please add anything that must ship with this release before Friday.</p>`)],
-      { subjectType: 'Discussion', unread: true, updates: ['commented'], attention: [{ category: 'team-mention', at: [1], teams: ['larkmoor/maintainers'], read: true }] }
+      { subjectType: 'Discussion', unread: true, updates: ['commented'], attention: [{ category: 'team-mention', at: [1], teams: ['larkmoor/maintainers'] }] }
     ),
     thread('release', 'larkmoor/api', null, 'v2.4.0', null, [post(5 * HOUR, jonah, '<p>Adds bulk export, faster search, and fixes for time zones in reports.</p>')], { subjectType: 'Release' }),
     thread(
