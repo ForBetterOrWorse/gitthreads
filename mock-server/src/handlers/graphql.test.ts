@@ -25,7 +25,7 @@ const queries: Record<string, string> = {
 };
 
 /** The project event count every issue and pull request conversation query asks for. */
-const PROJECT_EVENT_COUNT = 'projectEvents: timelineItems(itemTypes: [ADDED_TO_PROJECT_V2_EVENT]) { totalCount }';
+const PROJECT_EVENT_COUNT = 'projectEvents: timelineItems(itemTypes: [ADDED_TO_PROJECT_V2_EVENT]) { filteredCount }';
 /** The project part the conversation queries carry when the Read project changes setting is on. */
 const PROJECT_EVENT_PART = 'timelineItems { nodes { ... on AddedToProjectV2Event { id } } }';
 
@@ -197,7 +197,7 @@ describe('project events in conversation queries', () => {
     const { body } = await run(state, operation, variables, { query });
     const result = body.data?.repository[field];
 
-    expect(result.projectEvents.totalCount).toBe(projectEvents.length);
+    expect(result.projectEvents.filteredCount).toBe(projectEvents.length);
     expect(result.timelineItems.nodes.filter(({ __typename }: { __typename: string }) => ['AddedToProjectV2Event', 'RemovedFromProjectV2Event', 'ProjectV2ItemStatusChangedEvent', 'ConvertedFromDraftEvent'].includes(__typename))).toEqual([]);
   });
 

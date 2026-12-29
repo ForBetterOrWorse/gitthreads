@@ -554,7 +554,7 @@ export function issueShape(issue: MockIssueConversation, after: string | null | 
     ...authored(issue.author, repoOfUrl(issue.htmlUrl)),
     labels: labelsShape(issue),
     timelineItems: paginate(filterTimeline(issue.timeline, issueEvents, false, includeProjectEvents), after, (item) => timelineNode(item, { id: nodeId(issue), typename: 'Issue', repo: repoOfUrl(issue.htmlUrl) })),
-    ...(includeProjectEventCount ? { projectEvents: { totalCount: projectEventCount(issue.timeline, false) } } : {}),
+    ...(includeProjectEventCount ? { projectEvents: { filteredCount: projectEventCount(issue.timeline, false) } } : {}),
   };
 }
 
@@ -607,7 +607,8 @@ export function pullRequestShape(pullRequest: MockPullRequestConversation, after
       (item) => timelineNode(item, { id: nodeId(pullRequest), typename: 'PullRequest', repo: repoOfUrl(pullRequest.htmlUrl) }),
       PARENT_PAGE_SIZE
     ),
-    ...(includeProjectEventCount ? { projectEvents: { totalCount: projectEventCount(pullRequest.timeline, true) } } : {}),
+    // On a pull request, GitHub's `totalCount` ignores `itemTypes`.
+    ...(includeProjectEventCount ? { projectEvents: { totalCount: pullRequest.timeline.length, filteredCount: projectEventCount(pullRequest.timeline, true) } } : {}),
   };
 }
 

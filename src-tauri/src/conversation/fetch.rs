@@ -1296,7 +1296,7 @@ mod tests {
             "url": "https://github.com/o/r/issues/7", "bodyHTML": "<p>body</p>",
             "createdAt": "2026-11-14T09:00:00Z",
             "author": {"login": "carol", "avatarUrl": "https://a/carol"},
-            "projectEvents": {"totalCount": 0},
+            "projectEvents": {"filteredCount": 0},
             "timelineItems": {
                 "pageInfo": {"hasNextPage": next.is_some(), "endCursor": next},
                 "nodes": nodes,
@@ -1389,7 +1389,7 @@ mod tests {
             .mount(&server)
             .await;
         let mut page = issue_page(vec![comment("IC_1")], None);
-        page["data"]["repository"]["issue"]["projectEvents"]["totalCount"] = json!(2);
+        page["data"]["repository"]["issue"]["projectEvents"]["filteredCount"] = json!(2);
         mount_page(&server, "IssueConversation", Value::Null, page).await;
         let (_dir, db) = db_with_thread("Issue", UPDATED);
         {
@@ -2173,7 +2173,7 @@ mod tests {
                 "headRefName": "fix", "headRefOid": "abc",
                 "headRef": {"id": "REF_1", "name": "fix", "target": {"oid": "abc"}},
                 "headRepository": {"nameWithOwner": "o/r", "viewerPermission": "WRITE", "defaultBranchRef": {"name": "main"}},
-                "projectEvents": {"totalCount": 0},
+                "projectEvents": {"filteredCount": 0},
                 "timelineItems": {
                     "pageInfo": {"hasNextPage": false, "endCursor": null},
                     "nodes": [{
@@ -2254,7 +2254,7 @@ mod tests {
                     "headRefName": "fix", "headRefOid": "abc",
                     "headRef": {"id": "REF_1", "name": "fix", "target": {"oid": "abc"}},
                     "headRepository": {"nameWithOwner": "o/r", "viewerPermission": "WRITE", "defaultBranchRef": {"name": "main"}},
-                    "projectEvents": {"totalCount": 0},
+                    "projectEvents": {"filteredCount": 0},
                     "timelineItems": {
                         "pageInfo": {"hasNextPage": false, "endCursor": null},
                         "nodes": [{
@@ -2763,7 +2763,7 @@ mod tests {
                 "data": {"repository": {"pullRequest": {
                     "id": "PR_1", "title": "Fix", "number": 7, "state": "OPEN", "isDraft": false,
                     "merged": false, "url": "https://github.com/o/r/pull/7", "bodyHTML": "",
-                    "projectEvents": {"totalCount": 0},
+                    "projectEvents": {"filteredCount": 0},
                     "createdAt": "2026-12-04T10:00:00Z", "updatedAt": "2026-12-04T12:00:00Z",
                     "author": null, "headRefName": "fix",
                     "headRefOid": "abc", "headRef": null, "headRepository": null,
@@ -2802,7 +2802,7 @@ mod tests {
             "id": "PR_1", "title": "Fix", "number": 7, "state": "OPEN", "isDraft": false,
             "merged": false, "mergeable": "MERGEABLE", "statusCheckRollup": null,
             "url": "https://github.com/o/r/pull/7", "bodyHTML": "", "author": null,
-            "projectEvents": {"totalCount": 0}, "createdAt": "2026-11-14T09:00:00Z",
+            "projectEvents": {"filteredCount": 0}, "createdAt": "2026-11-14T09:00:00Z",
             "updatedAt": updated_at, "headRefName": "fix", "headRefOid": "abc",
             "headRef": null, "headRepository": null,
             "timelineItems": {
