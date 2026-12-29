@@ -47,18 +47,27 @@ In a user's diagnostic log, `memory.changed` gives the graphics memory (`graphic
 
 Test windows give false numbers when they cover each other, because WebKit handles a covered window differently. In a test window of your own, turn that off as `scripts/ui-memory/measure.swift` does.
 
+## What the app does about it
+
+`ScrollContent` prevents the drawings. For everything else, the app replaces its webview while the user is away (`src-tauri/src/webview_replacement.rs`, which holds the memory limits and waits). It never does so while the window has focus, so the memory of a user who stays in the window can still climb. Each replacement writes `webview.replaced` to the diagnostic log, with the UI's memory before and after.
+
+- **A replacement that frees little** means the memory comes back with the restored view, such as a very long open thread.
+- **High memory with no `webview.replaced` line** means the window kept focus, the last replacement was too recent, or the page declined (`src/store/replace-request.ts`), such as with Settings open.
+
+To see one without waiting, lower the limits in `webview_replacement.rs` for a local run, and restore them before committing.
+
 ## Ways to free the memory
 
-| Approach                                                 | Result                                                                                                                             |
-| -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| Replace the webview with a new one, and close the old    | Frees everything: 493 to 167 MB in `pnpm dev:mock`. The new webview runs in a new process, and the old process ends within seconds |
-| Reload the page                                          | Frees part of the working memory. The drawings stay                                                                                |
-| WebKit's own cleanup                                     | Starts only above about 1 GB (WebKit source, read December 2026), or when the whole Mac runs low. No setting lowers that           |
-| Force that cleanup: `notifyutil -p org.WebKit.lowMemory` | 494 to 352 MB, all of it working memory. It signals every app that uses WebKit, Safari included, so use it only to diagnose        |
-| `_processWillSuspendForTesting:`, a private WebKit call  | Freed nothing once the UI had grown                                                                                                |
-| Empty the memory cache of the website data store         | Frees nothing                                                                                                                      |
-| A new scroll area for each thread                        | Prevents only the drawings left by very fast switches                                                                              |
-| A layer for the content (`ScrollContent`)                | Prevents the drawings. It frees no working memory                                                                                  |
+| Approach                                                                  | Result                                                                                                                             |
+| ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| Replace the webview with a new one, and close the old (what the app does) | Frees everything: 493 to 167 MB in `pnpm dev:mock`. The new webview runs in a new process, and the old process ends within seconds |
+| Reload the page                                                           | Frees part of the working memory. The drawings stay                                                                                |
+| WebKit's own cleanup                                                      | Starts only above about 1 GB (WebKit source, read December 2026), or when the whole Mac runs low. No setting lowers that           |
+| Force that cleanup: `notifyutil -p org.WebKit.lowMemory`                  | 494 to 352 MB, all of it working memory. It signals every app that uses WebKit, Safari included, so use it only to diagnose        |
+| `_processWillSuspendForTesting:`, a private WebKit call                   | Freed nothing once the UI had grown                                                                                                |
+| Empty the memory cache of the website data store                          | Frees nothing                                                                                                                      |
+| A new scroll area for each thread                                         | Prevents only the drawings left by very fast switches                                                                              |
+| A layer for the content (`ScrollContent`)                                 | Prevents the drawings. It frees no working memory                                                                                  |
 
 ## Ruled out as causes
 
