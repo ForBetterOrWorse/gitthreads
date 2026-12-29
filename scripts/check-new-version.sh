@@ -177,10 +177,8 @@ OUTDATED
   cat <<'APP'
 Starting the current version against the mock server. Sign in with ghp_mainuser if the sign-in screen shows.
 Pass, within a few seconds when the server offers an update:
-  - A dot on the account menu button and on its Settings item.
-  - Settings opens at General with the banner "GitThreads <version> is ready." and "Restart to update".
-  - General ends with "You're using GitThreads <current version>."
-  - The banner stays on Data. VoiceOver reads "New version ready" on the menu button.
+  - A green dot on the account menu button. VoiceOver reads "New GitThreads version ready" on the button.
+  - A green "Restart to update GitThreads" item at the bottom of the account menu.
 APP
   exec pnpm debug:mock-app
 }
