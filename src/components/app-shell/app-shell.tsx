@@ -19,6 +19,7 @@ import { NewsPostPane } from '../news/news-post-pane';
 import { NewsStrip } from '../news/news-strip';
 import { ConversationPane } from '../conversation/conversation-pane';
 import { HiddenHeading } from '../hidden-heading';
+import { ScrollContent } from '../scroll-content/scroll-content';
 import { NavStrip } from '../nav-strip/nav-strip';
 import { NavToolbar } from '../nav-strip/nav-toolbar';
 import { NavTree } from '../nav-tree/nav-tree';
@@ -237,8 +238,10 @@ export function AppShell({ navFooter, onReplaceToken }: AppShellProps) {
           <div className={styles.navClip}>
             <div className={collapsed ? `${styles.nav} ${styles.navCollapsed}` : `${styles.nav} ${styles.navOpen}`}>
               <nav ref={navRef} aria-label={inNews ? 'News navigation' : 'Inbox navigation'} data-pane="navigation" className={collapsed ? `${styles.navBody} ${styles.stripBody}` : styles.navBody}>
-                <HiddenHeading level="h2">{inNews ? 'News sources' : 'Navigation groups'}</HiddenHeading>
-                {collapsed ? inNews ? <NewsStrip /> : <NavStrip /> : inNews ? <NewsNav /> : <NavTree />}
+                <ScrollContent contentKey={`${inNews}:${collapsed}`}>
+                  <HiddenHeading level="h2">{inNews ? 'News sources' : 'Navigation groups'}</HiddenHeading>
+                  {collapsed ? inNews ? <NewsStrip /> : <NavStrip /> : inNews ? <NewsNav /> : <NavTree />}
+                </ScrollContent>
               </nav>
               {footer}
             </div>

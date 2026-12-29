@@ -8,6 +8,7 @@ const APP_COMMANDS: &[&str] = &[
     "start_device_sign_in",
     "cancel_device_sign_in",
     "record_webview_error",
+    "record_height_crossing",
     "get_diagnostic_log",
     "get_news",
     "get_news_post_body",

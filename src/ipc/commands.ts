@@ -49,6 +49,7 @@ export type CommandTable = {
   start_device_sign_in: { args: undefined; result: DeviceCode };
   cancel_device_sign_in: { args: undefined; result: void };
   record_webview_error: { args: { report: WebviewErrorReport }; result: void };
+  record_height_crossing: { args: undefined; result: void };
   get_diagnostic_log: { args: undefined; result: string };
   get_news: { args: undefined; result: News };
   get_news_post_body: { args: { guid: string }; result: string };
@@ -523,6 +524,11 @@ export function exportData(preferences: BackupPreferences): Promise<ExportResult
 /** Opens the file dialog from Rust and merges the chosen backup. Resolves `cancelled` when the dialog is dismissed, else the summary whose preferences the caller applies. Rejects with a `BackupError`. */
 export function importData(): Promise<ImportOutcome> {
   return call('import_data');
+}
+
+/** Counts a change of height that WebKit handles badly (see `ScrollContent`), for the diagnostic log. */
+export function recordHeightCrossing(): Promise<void> {
+  return call('record_height_crossing');
 }
 
 /** Tells Rust that this page's first screen has rendered, so it can show the page. A new page stays out of sight until then. */

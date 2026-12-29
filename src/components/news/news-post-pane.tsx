@@ -11,6 +11,7 @@ import { formatDate } from '../app-shell/format-time';
 import { MissingContent } from '../feedback/missing-content';
 import { LinkDelegation } from '../link-delegation';
 import { SanitizedHtml } from '../sanitized-html';
+import { ScrollContent } from '../scroll-content/scroll-content';
 import { Title } from '../title';
 import { newsKind } from './news-kind';
 import styles from './news-post-pane.module.css';
@@ -99,7 +100,9 @@ export function NewsPostPane() {
       <div className={styles.bodyFrame}>
         {/* eslint-disable-next-line jsx-a11y-x/no-noninteractive-tabindex -- a scrollable region must be focusable (WCAG 2.1.1). */}
         <div role="region" aria-labelledby={titleId} tabIndex={0} data-pane-body className={styles.body}>
-          <PostBody key={post.guid} guid={post.guid} />
+          <ScrollContent contentKey={post.guid}>
+            <PostBody key={post.guid} guid={post.guid} />
+          </ScrollContent>
         </div>
       </div>
     </div>

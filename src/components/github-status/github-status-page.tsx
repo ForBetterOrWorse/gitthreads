@@ -12,6 +12,7 @@ import { BannerSlot } from '../app-shell/banner-slot';
 import { formatDateTime, formatTime } from '../app-shell/format-time';
 import { ExternalButton } from '../external-button';
 import { MissingContent } from '../feedback/missing-content';
+import { ScrollContent } from '../scroll-content/scroll-content';
 import { Title } from '../title';
 import { describeStatusState, type StatusState } from './state-display';
 import styles from './github-status-page.module.css';
@@ -112,54 +113,56 @@ export function GithubStatusPage({ onBack }: GithubStatusPageProps) {
         </Stack>
       </header>
       <main className={styles.content}>
-        {status === null ? (
-          <MissingContent title="Couldn't check GitHub status." />
-        ) : (
-          <Stack gap="spacious" className={styles.sections}>
-            <BannerSlot>
-              {unknown ? (
-                <Banner title="Out of date" hideTitle variant="warning" tabIndex={-1}>
-                  <Banner.Description>This status may be out of date.</Banner.Description>
-                </Banner>
-              ) : status.overall === 'operational' ? (
-                <Stack direction="horizontal" align="center" gap="condensed" padding="normal" className={styles.statusBanner}>
-                  <CheckIcon aria-hidden="true" />
-                  <span>All systems operational</span>
-                </Stack>
-              ) : null}
-            </BannerSlot>
-            {status.incidents.length > 0 && (
-              <section aria-labelledby="incidents-heading">
+        <ScrollContent>
+          {status === null ? (
+            <MissingContent title="Couldn't check GitHub status." />
+          ) : (
+            <Stack gap="spacious" className={styles.sections}>
+              <BannerSlot>
+                {unknown ? (
+                  <Banner title="Out of date" hideTitle variant="warning" tabIndex={-1}>
+                    <Banner.Description>This status may be out of date.</Banner.Description>
+                  </Banner>
+                ) : status.overall === 'operational' ? (
+                  <Stack direction="horizontal" align="center" gap="condensed" padding="normal" className={styles.statusBanner}>
+                    <CheckIcon aria-hidden="true" />
+                    <span>All systems operational</span>
+                  </Stack>
+                ) : null}
+              </BannerSlot>
+              {status.incidents.length > 0 && (
+                <section aria-labelledby="incidents-heading">
+                  <Stack gap="normal">
+                    <Title level="section" as="h2" id="incidents-heading">
+                      Open incidents
+                    </Title>
+                    <ul className={styles.list}>
+                      {status.incidents.map((incident) => (
+                        <IncidentItem key={incident.id} incident={incident} />
+                      ))}
+                    </ul>
+                  </Stack>
+                </section>
+              )}
+              <section aria-labelledby="services-heading">
                 <Stack gap="normal">
-                  <Title level="section" as="h2" id="incidents-heading">
-                    Open incidents
+                  <Title level="section" as="h2" id="services-heading">
+                    Services
                   </Title>
-                  <ul className={styles.list}>
-                    {status.incidents.map((incident) => (
-                      <IncidentItem key={incident.id} incident={incident} />
+                  <ul className={styles.services}>
+                    {status.services.map((service) => (
+                      <li key={service.id} className={styles.service}>
+                        <span className={styles.serviceName}>{service.name}</span>
+                        <StateLabel state={service.state} pill />
+                        {service.description !== null && <p className={styles.serviceDescription}>{service.description}</p>}
+                      </li>
                     ))}
                   </ul>
                 </Stack>
               </section>
-            )}
-            <section aria-labelledby="services-heading">
-              <Stack gap="normal">
-                <Title level="section" as="h2" id="services-heading">
-                  Services
-                </Title>
-                <ul className={styles.services}>
-                  {status.services.map((service) => (
-                    <li key={service.id} className={styles.service}>
-                      <span className={styles.serviceName}>{service.name}</span>
-                      <StateLabel state={service.state} pill />
-                      {service.description !== null && <p className={styles.serviceDescription}>{service.description}</p>}
-                    </li>
-                  ))}
-                </ul>
-              </Stack>
-            </section>
-          </Stack>
-        )}
+            </Stack>
+          )}
+        </ScrollContent>
       </main>
     </div>
   );
