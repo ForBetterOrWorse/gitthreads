@@ -324,6 +324,8 @@ pub fn run() {
             commands::backup::export_data,
             commands::backup::import_data,
             commands::window::first_screen_rendered,
+            commands::window::replace_webview,
+            commands::window::get_saved_view,
             commands::window::set_window_hidden,
             commands::window::quit_app,
             commands::app_update::get_app_update,
