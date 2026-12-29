@@ -6,6 +6,7 @@ import { openItemsOnGithub } from '../conversation/open-on-github';
 import { useStartOfToday } from '../../hooks/use-start-of-today';
 import { ATTENTION_LABELS } from '../../inbox/build-nav-tree';
 import { HiddenHeading } from '../hidden-heading';
+import { ScrollContent } from '../scroll-content/scroll-content';
 import { SearchTip } from '../tips/search-tip';
 import { useGithubUnavailableReason } from '../../hooks/use-rate-limit-hold';
 import { runTriageAction } from '../../inbox/run-triage-action';
@@ -292,7 +293,7 @@ export function ThreadList() {
         }
       />
       <div ref={scrollerRef} className={styles.scroller} data-testid="thread-list-scroller">
-        {renderBody()}
+        <ScrollContent contentKey={items.length === 0 ? null : viewKey}>{renderBody()}</ScrollContent>
       </div>
     </div>
   );

@@ -7,6 +7,7 @@ import { useSessionStore } from '../../store/session-store';
 import { useViewStore, type AlertPage, type SettingsSection, type SidebarPage } from '../../store/view-store';
 import { FadePanel, FadeStack } from '../fade-panel/fade-panel';
 import { PRIORITY_ICONS } from '../nav-icons';
+import { ScrollContent } from '../scroll-content/scroll-content';
 import { SidebarItem } from '../sidebar-tree/sidebar-item';
 import { Title } from '../title';
 import { AboutHeading, AboutSettings } from './about-settings';
@@ -129,50 +130,52 @@ export function SettingsPage({ showTokenForOAuth = false, onBack }: SettingsPage
           </nav>
         </div>
         <main ref={contentRef} className={styles.content}>
-          <FadeStack>
-            {sections.map(({ id, label, rulePage }) => (
-              <FadePanel key={id} active={section === id} unmountWhenHidden>
-                <Stack gap="spacious" className={styles.section}>
-                  <Stack gap="normal">
-                    <div className={styles.title}>
-                      {id === 'about' ? (
-                        <AboutHeading />
-                      ) : (
-                        <Title level="page" as="h2" {...(id === 'auto-done' ? { ref: autoDoneHeadingRef, tabIndex: -1, className: styles.heading } : {})}>
-                          {rulePage ? `${rulePage.kind === 'alerts' ? 'Desktop alerts' : 'Sidebar'}: ${label}` : label}
-                        </Title>
-                      )}
-                    </div>
-                    {/* Auto-done draws its own intro, so its whole content sits here, at the intro's distance from the title. */}
-                    {rulePage?.kind === 'sidebar' ? (
-                      <SidebarIntro page={rulePage.page} />
-                    ) : rulePage?.kind === 'alerts' ? (
-                      <AlertIntro page={rulePage.page} />
-                    ) : id === 'auto-done' ? (
-                      <AutoDoneSettings headingRef={autoDoneHeadingRef} />
-                    ) : id === 'permissions' ? (
-                      <PermissionsIntro />
-                    ) : null}
+          <ScrollContent contentKey={section}>
+            <FadeStack>
+              {sections.map(({ id, label, rulePage }) => (
+                <FadePanel key={id} active={section === id} unmountWhenHidden>
+                  <Stack gap="spacious" className={styles.section}>
+                    <Stack gap="normal">
+                      <div className={styles.title}>
+                        {id === 'about' ? (
+                          <AboutHeading />
+                        ) : (
+                          <Title level="page" as="h2" {...(id === 'auto-done' ? { ref: autoDoneHeadingRef, tabIndex: -1, className: styles.heading } : {})}>
+                            {rulePage ? `${rulePage.kind === 'alerts' ? 'Desktop alerts' : 'Sidebar'}: ${label}` : label}
+                          </Title>
+                        )}
+                      </div>
+                      {/* Auto-done draws its own intro, so its whole content sits here, at the intro's distance from the title. */}
+                      {rulePage?.kind === 'sidebar' ? (
+                        <SidebarIntro page={rulePage.page} />
+                      ) : rulePage?.kind === 'alerts' ? (
+                        <AlertIntro page={rulePage.page} />
+                      ) : id === 'auto-done' ? (
+                        <AutoDoneSettings headingRef={autoDoneHeadingRef} />
+                      ) : id === 'permissions' ? (
+                        <PermissionsIntro />
+                      ) : null}
+                    </Stack>
+                    {rulePage?.kind === 'alerts' ? (
+                      <AlertSettings page={rulePage.page} />
+                    ) : rulePage?.kind === 'sidebar' ? (
+                      <SidebarSettings page={rulePage.page} />
+                    ) : id === 'replace-token' ? (
+                      <ReplaceTokenForm />
+                    ) : id === 'auto-done' ? null : id === 'permissions' ? (
+                      <PermissionsSettings />
+                    ) : id === 'data' ? (
+                      <DataSettings />
+                    ) : id === 'about' ? (
+                      <AboutSettings />
+                    ) : (
+                      <GeneralSettings />
+                    )}
                   </Stack>
-                  {rulePage?.kind === 'alerts' ? (
-                    <AlertSettings page={rulePage.page} />
-                  ) : rulePage?.kind === 'sidebar' ? (
-                    <SidebarSettings page={rulePage.page} />
-                  ) : id === 'replace-token' ? (
-                    <ReplaceTokenForm />
-                  ) : id === 'auto-done' ? null : id === 'permissions' ? (
-                    <PermissionsSettings />
-                  ) : id === 'data' ? (
-                    <DataSettings />
-                  ) : id === 'about' ? (
-                    <AboutSettings />
-                  ) : (
-                    <GeneralSettings />
-                  )}
-                </Stack>
-              </FadePanel>
-            ))}
-          </FadeStack>
+                </FadePanel>
+              ))}
+            </FadeStack>
+          </ScrollContent>
         </main>
       </div>
     </div>

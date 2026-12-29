@@ -8,7 +8,7 @@ import WebKit
 
 let page = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("repro.html")
 let requested = Array(CommandLine.arguments.dropFirst())
-let cases = requested.isEmpty ? ["tall", "grow", "shrink", "workaround"] : requested
+let cases = requested.isEmpty ? ["tall", "grow", "shrink", "layer"] : requested
 
 setvbuf(stdout, nil, _IONBF, 0)
 let app = NSApplication.shared

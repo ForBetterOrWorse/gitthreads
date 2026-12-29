@@ -11,6 +11,7 @@ import { useViewStore, type NewsScope } from '../../store/view-store';
 import { describeNewsLoadFailure } from '../feedback/github-errors';
 import { MissingContent } from '../feedback/missing-content';
 import { HiddenHeading } from '../hidden-heading';
+import { ScrollContent } from '../scroll-content/scroll-content';
 import { ShortcutIconButton } from '../shortcut-icon-button';
 import { FilterMenu, type FilterGroup } from '../thread-list/filter-menu';
 import { SHORTCUT_KEYS } from '../thread-list/row-actions';
@@ -232,7 +233,7 @@ export function NewsList() {
       />
       <ThreadListToolbar selectedCount={countInView(selection)} allSelected={allSelected} onToggleAll={handleToggleAll} noun="post" bulkActions={<BulkBar selected={items.filter((post) => selection.has(post.guid))} onAction={handleBulkAction} />} />
       <div ref={scrollerRef} className={listStyles.scroller} data-testid="news-list-scroller">
-        {renderBody()}
+        <ScrollContent contentKey={items.length === 0 ? null : viewKey}>{renderBody()}</ScrollContent>
       </div>
     </div>
   );

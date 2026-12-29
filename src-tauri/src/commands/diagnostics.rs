@@ -3,7 +3,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, Webview};
 use ts_rs::TS;
 
 use crate::diagnostics::event::{
@@ -54,6 +54,13 @@ pub async fn record_webview_error(report: WebviewErrorReport) {
     if admitted {
         diagnostics::record(event);
     }
+}
+
+/// The page calls this when content on screen grows or shrinks across the height where WebKit changes
+/// how it draws. It carries no data.
+#[tauri::command]
+pub async fn record_height_crossing(webview: Webview) {
+    memory::record_height_crossing(webview.label());
 }
 
 /// The webview is untrusted, so a frame whose file name isn't a bundled script name is counted as

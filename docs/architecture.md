@@ -281,7 +281,7 @@ A local log of what went wrong, for bug reports. `docs/diagnostic-log.md` lists 
 - **File.** The log plugin has no stdout target, because MCP mode speaks over stdio, and the webview is never granted the plugin's permission.
 - **Panic hook.** It records the code location and never reads the panic payload, which can quote data. Release builds abort after the hook, so it flushes the log itself.
 - **Webview errors.** The webview reports an error's class and stack positions, never its message. Rust keeps a frame only when its file name is one of the app's scripts.
-- **Memory.** On macOS the UI runs in a separate process, which the app finds through a private WebKit property (`docs/adr/2026-12-18-webkit-ui-process-memory.md`). On Linux the log covers the app's process only.
+- **Memory.** On macOS the UI runs in a separate process, which the app finds through a private WebKit property (`docs/adr/2026-12-18-webkit-ui-process-memory.md`). The part of it that is drawings comes from macOS's own `footprint` tool, run only when a line is written. On Linux the log covers the app's process only.
 
 ## GitHub news
 

@@ -4,13 +4,15 @@
 //! uses the measure the system's own monitor shows: the physical footprint on macOS (Activity
 //! Monitor), private bytes on Windows (Task Manager), and the proportional set size on Linux.
 //! WebKitGTK gives no way to find its UI process, so Linux logs the app's number only.
+//! On macOS a line also says how much of the UI's memory is drawings, and how often content crossed
+//! the height that makes WebKit keep an old one.
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use tauri::{AppHandle, Manager};
 
-use super::event::{MaybeMb, WebviewEndReason};
+use super::event::{Drawings, MaybeMb, WebviewEndReason};
 use super::{DiagEvent, record};
 use crate::state::{AppState, lock_db};
 use crate::window;
@@ -19,6 +21,7 @@ const SAMPLE_INTERVAL: Duration = Duration::from_secs(30);
 const BYTES_PER_MB: u64 = 1024 * 1024;
 
 static GROWTH: Mutex<Growth> = Mutex::new(Growth::new());
+static HEIGHT_CROSSINGS: Mutex<HeightCrossings> = Mutex::new(HeightCrossings::new());
 
 /// The UI's memory, and the process it came from. A new process starts its own growth baseline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,8 +118,94 @@ fn growth() -> MutexGuard<'static, Growth> {
     GROWTH.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Records that the UI's web content process ended, with the UI's last reading.
+/// How many times content crossed the height since the UI's process started. Each content webview has
+/// its own process and label, so a call from another webview starts the count again.
+#[derive(Debug, Default)]
+struct HeightCrossings {
+    webview: String,
+    count: u32,
+}
+
+impl HeightCrossings {
+    const fn new() -> Self {
+        Self {
+            webview: String::new(),
+            count: 0,
+        }
+    }
+
+    fn add(&mut self, webview: &str) {
+        self.count = self.count_of(webview).saturating_add(1);
+        webview.clone_into(&mut self.webview);
+    }
+
+    fn count_of(&self, webview: &str) -> u32 {
+        if self.webview == webview {
+            self.count
+        } else {
+            0
+        }
+    }
+}
+
+fn height_crossings() -> MutexGuard<'static, HeightCrossings> {
+    HEIGHT_CROSSINGS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
+pub fn record_height_crossing(webview: &str) {
+    height_crossings().add(webview);
+}
+
+/// `None` off macOS, where the WebKit bug these numbers point at does not exist.
+async fn drawings(app: &AppHandle, ui: Option<UiSample>) -> Option<Drawings> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    let graphics_mb = match ui {
+        Some(ui) => tauri::async_runtime::spawn_blocking(move || graphics_mb(ui.process))
+            .await
+            .ok()
+            .flatten(),
+        None => None,
+    };
+    let height_crossings = window::current_content(app)
+        .map_or(0, |webview| height_crossings().count_of(webview.label()));
+    Some(Drawings {
+        graphics_mb: MaybeMb(graphics_mb),
+        height_crossings,
+    })
+}
+
+/// Asks the system's `footprint` tool, because no API gives one process another's graphics memory.
+/// The tool is part of macOS. `None` when the process has ended since its id was read.
+fn graphics_mb(process: u32) -> Option<u32> {
+    let output = std::process::Command::new("/usr/bin/footprint")
+        .args(["-f", "bytes", &process.to_string()])
+        .output()
+        .ok()?;
+    parse_graphics_mb(&String::from_utf8_lossy(&output.stdout))
+}
+
+/// Adds up the dirty bytes, the first column, of the categories marked `(graphics)`. `None` when the
+/// text has no table.
+fn parse_graphics_mb(footprint: &str) -> Option<u32> {
+    if !footprint.contains("Category") {
+        return None;
+    }
+    let bytes = footprint
+        .lines()
+        .filter(|line| line.contains("(graphics)"))
+        .filter_map(|line| line.split_whitespace().next()?.parse::<u64>().ok())
+        .sum();
+    Some(to_mb(bytes))
+}
+
+/// Records that the UI's web content process ended, with the UI's last reading. A reload keeps the
+/// webview and gives it a new process, so the crossings start again too.
 pub fn record_webview_ended(reason: WebviewEndReason) {
+    *height_crossings() = HeightCrossings::new();
     let last_ui_mb = growth().last_ui_mb();
     record(DiagEvent::WebviewEnded {
         reason,
@@ -146,6 +235,7 @@ pub fn start(app: &AppHandle) {
                     ui_mb: MaybeMb(logged.ui_mb),
                     threads: thread_count(&app),
                     webviews: window::content_webview_count(&app),
+                    drawings: drawings(&app, sample.ui).await,
                 });
             }
         }
@@ -546,6 +636,33 @@ mod tests {
         growth.observe(sample(100, Some((7, 1890))));
         growth.observe(sample(100, None));
         assert_eq!(growth.last_ui_mb(), Some(1890));
+    }
+
+    #[test]
+    fn should_count_height_crossings_for_one_webview_at_a_time() {
+        let mut crossings = HeightCrossings::new();
+        crossings.add("content-1");
+        crossings.add("content-1");
+        assert_eq!(crossings.count_of("content-1"), 2);
+        assert_eq!(crossings.count_of("content-2"), 0);
+        crossings.add("content-2");
+        assert_eq!(crossings.count_of("content-2"), 1);
+    }
+
+    #[test]
+    fn should_add_up_the_graphics_rows_of_a_footprint_table() {
+        let table = "\
+com.apple.WebKit.WebContent [10947]: 64-bit    Footprint: 169083744 B (16384 bytes per page)
+
+      Dirty         Clean   Reclaimable    Regions    Category
+        ---           ---           ---        ---    ---
+122519552 B           0 B           0 B         13    WebKit malloc
+ 31457280 B           0 B           0 B         63    Owned physical footprint (unmapped) (graphics)
+  5242880 B     1048576 B           0 B          2    IOSurface (graphics)
+169083744 B     3047424 B           0 B       6731    TOTAL
+";
+        assert_eq!(parse_graphics_mb(table), Some(35));
+        assert_eq!(parse_graphics_mb(""), None);
     }
 
     #[test]

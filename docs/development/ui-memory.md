@@ -19,16 +19,18 @@ It happens in a plain page with none of the app's code:
 swift scripts/ui-memory/measure.swift
 ```
 
-| Case         | What each of the 8 scroll areas does  | Graphics memory at the end |
-| ------------ | ------------------------------------- | -------------------------- |
-| `tall`       | Starts above the limit, never changes | 21 MB (the control)        |
-| `grow`       | Grows across the limit                | 155 MB                     |
-| `shrink`     | Shrinks across the limit              | 140 MB                     |
-| `workaround` | Grows, with the workaround            | 21 MB                      |
+| Case     | What each of the 8 scroll areas does  | Graphics memory at the end |
+| -------- | ------------------------------------- | -------------------------- |
+| `tall`   | Starts above the limit, never changes | 21 MB (the control)        |
+| `grow`   | Grows across the limit                | 155 MB                     |
+| `shrink` | Shrinks across the limit              | 140 MB                     |
+| `layer`  | Grows, with its content in a layer    | 21 MB                      |
 
-Run it again after a macOS update. When `grow` and `shrink` end near `tall`, Apple has fixed the bug.
+Run it again after a macOS update. When `grow` and `shrink` end near `tall`, Apple has fixed the bug, and `ScrollContent` can go.
 
-**The workaround:** set `overflow-y: clip` on the scroll area, wait two frames, change the content, then restore `overflow-y` and the scroll position. It works only when the code makes the change itself, so it doesn't cover an image that loads late. The app does not use it yet.
+**How the app avoids it:** `ScrollContent` (`src/components/scroll-content/`) wraps everything inside a scroll area and gives it a drawing layer of its own (`will-change: transform`). WebKit then frees the old drawing, whatever changed the height. Every scroll area whose content can cross the limit while it is on screen needs one: the conversation, news posts, the lists, the sidebar, Settings, and the GitHub status page.
+
+**What crosses the limit in the app:** PR checks that arrive after the conversation, a saved copy replaced by a newer one, and an image that loads late. Without `ScrollContent`, each one left a drawing every time.
 
 **What doesn't trigger it, or only rarely:** opening a thread that is tall from the start, and switching between threads at reading speed. Switching within a fraction of a second sometimes leaves a drawing.
 
@@ -38,6 +40,8 @@ Run it again after a macOS update. When `grow` and `shrink` end near `tall`, App
 2. Open about 40 different threads, then go to a view with no thread open. Wait 20 seconds, because WebKit frees most memory with a delay.
 3. Run `footprint <pid>` and compare the two rows above with a fresh start. A fresh `pnpm dev:mock` UI takes 150 to 175 MB, and an installed one about 105 MB.
 4. To see each drawing, run `vmmap <pid> | grep '(graphics)'`. `PURGE=N` marks one that WebKit holds, and `PURGE=E` one that is already empty. Several `PURGE=N` rows above 10 MB with no thread open are this bug.
+
+In a user's diagnostic log, `memory.changed` gives the graphics memory (`graphics_mb`) and how often content crossed the limit (`height_crossings`). One high `graphics_mb` is normal: a line is written when memory grows, so it catches the peak while the user reads, and WebKit frees most of that within seconds. This bug looks like `graphics_mb` climbing from line to line as `height_crossings` rises, from a scroll area without `ScrollContent` or after a WebKit change. If it climbs while the crossings stay flat, look for another cause. A fall is written only when the UI's total halves, so compare the last line with the UI's current memory in the copied log's header to see whether it settled.
 
 `footprint` and `vmmap` can't read another process from inside a sandbox.
 
@@ -54,6 +58,7 @@ Test windows give false numbers when they cover each other, because WebKit handl
 | `_processWillSuspendForTesting:`, a private WebKit call  | Freed nothing once the UI had grown                                                                                                |
 | Empty the memory cache of the website data store         | Frees nothing                                                                                                                      |
 | A new scroll area for each thread                        | Prevents only the drawings left by very fast switches                                                                              |
+| A layer for the content (`ScrollContent`)                | Prevents the drawings. It frees no working memory                                                                                  |
 
 ## Ruled out as causes
 

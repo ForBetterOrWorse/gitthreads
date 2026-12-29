@@ -14,6 +14,7 @@ import { MessageBanner } from '../feedback/message-banner';
 import { MissingContent } from '../feedback/missing-content';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
 import { Link } from '../link';
+import { ScrollContent } from '../scroll-content/scroll-content';
 import { AttentionPrompt } from './attention-prompt';
 import { CiRunView } from './ci-run-view';
 import { ConversationHeader } from './conversation-header';
@@ -322,11 +323,13 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
       <div className={styles.bodyFrame}>
         {/* eslint-disable-next-line jsx-a11y-x/no-noninteractive-tabindex -- a scrollable region must be focusable (WCAG 2.1.1). */}
         <div ref={bodyRef} role="region" aria-labelledby={titleId} tabIndex={0} data-pane-body className={styles.body} onErrorCapture={handleImageError}>
-          <MessageBanner className={styles.errorBox} message={paneError === null ? null : messageFor(paneError)} />
-          {eventCategory !== null && <AttentionPrompt thread={thread} category={eventCategory} expansion={expansion} unavailableReason={unavailableReason} />}
-          <DeleteBranchBanner threadId={thread.id} conversation={conversation} unavailableReason={unavailableReason} />
-          {body}
-          {showsWholeThread && (conversation?.kind === 'issue' || conversation?.kind === 'pullRequest') && conversation.projectEvents?.kind === 'hidden' && conversation.projectEvents.count > 0 && <ProjectChangesFooter kind={conversation.kind} />}
+          <ScrollContent contentKey={conversation === null ? null : rowKey}>
+            <MessageBanner className={styles.errorBox} message={paneError === null ? null : messageFor(paneError)} />
+            {eventCategory !== null && <AttentionPrompt thread={thread} category={eventCategory} expansion={expansion} unavailableReason={unavailableReason} />}
+            <DeleteBranchBanner threadId={thread.id} conversation={conversation} unavailableReason={unavailableReason} />
+            {body}
+            {showsWholeThread && (conversation?.kind === 'issue' || conversation?.kind === 'pullRequest') && conversation.projectEvents?.kind === 'hidden' && conversation.projectEvents.count > 0 && <ProjectChangesFooter kind={conversation.kind} />}
+          </ScrollContent>
         </div>
       </div>
     </div>
