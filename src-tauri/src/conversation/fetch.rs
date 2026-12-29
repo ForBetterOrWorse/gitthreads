@@ -1665,6 +1665,49 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn should_retry_a_shared_fetch_after_the_shared_request_fails() {
+        let server = MockServer::start().await;
+        mount_failures(
+            &server,
+            Value::Null,
+            ResponseTemplate::new(502).set_delay(Duration::from_millis(300)),
+            1,
+        )
+        .await;
+        mount_page(
+            &server,
+            "IssueConversation",
+            Value::Null,
+            issue_page(vec![comment("IC_1")], None),
+        )
+        .await;
+        let (_dir, db) = db_with_thread("Issue", UPDATED);
+        let github = mock_client(&server.uri());
+        let auth = auth(Arc::new(FixedToken));
+        let env = FetchEnv {
+            github: &github,
+            auth: &auth,
+            db: &db,
+            sleeper: &RecordingSleeper::default(),
+        };
+        let fetches = ConversationFetches::default();
+
+        let (first, second) = tokio::join!(
+            fetch_conversation(&env, &fetches, "t1"),
+            fetch_conversation(&env, &fetches, "t1"),
+        );
+
+        assert_eq!(first.unwrap_err(), ConversationError::ServerError);
+        assert_eq!(second.unwrap_err(), ConversationError::ServerError);
+        assert_eq!(request_count(&server).await, 1);
+        assert!(locked(&fetches.in_flight).is_empty());
+
+        let third = fetch_conversation(&env, &fetches, "t1").await.unwrap();
+        assert_eq!(third.items.len(), 2);
+        assert_eq!(request_count(&server).await, 2);
+    }
+
+    #[tokio::test]
     async fn should_remember_a_discussion_search_miss_until_updated_at_changes() {
         let server = MockServer::start().await;
         mount_find(&server, json!([])).await;

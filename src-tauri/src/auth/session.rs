@@ -822,6 +822,30 @@ mod tests {
         }
     }
 
+    /// A credential store that cannot be read, such as after a denied access prompt.
+    struct UnreadableStore;
+
+    impl CredentialStore for UnreadableStore {
+        fn get(&self, _: i64) -> Result<Option<Credential>, CredentialError> {
+            Err(CredentialError::Read)
+        }
+        fn set(&self, _: i64, _: &Credential) -> Result<(), CredentialError> {
+            panic!("the credential store was written");
+        }
+        fn delete(&self, _: i64) -> Result<(), CredentialError> {
+            panic!("the credential store was written");
+        }
+    }
+
+    /// The pointer is saved through a `.tmp` file, so a folder with that name makes the save fail
+    /// and leaves the old pointer readable.
+    fn block_pointer_save(fixture: &Fixture) {
+        let pointer = fixture.ctx().pointer_path();
+        let mut temp_name = pointer.file_name().unwrap().to_os_string();
+        temp_name.push(".tmp");
+        fs::create_dir(pointer.with_file_name(temp_name)).unwrap();
+    }
+
     async fn mount_user(server: &MockServer, token: &str, id: i64, login: &str) {
         Mock::given(method("GET"))
             .and(path("/user"))
@@ -1130,6 +1154,65 @@ mod tests {
         assert_eq!(fixture.pointer(), Some(42));
         let expiry: String = fixture.query("SELECT token_expires_at FROM account WHERE id = 42");
         assert_eq!(expiry, "2026-11-23T07:00:00Z");
+    }
+
+    #[tokio::test]
+    async fn should_restore_the_previous_sign_in_when_the_pointer_save_fails_for_the_same_account()
+    {
+        let server = two_account_server().await;
+        mount_user(&server, "ghp_mock_replacement", 42, "mockuser").await;
+        let fixture = Fixture::new(&server);
+        sign_in(&fixture.ctx(), "ghp_mock").await.unwrap();
+        block_pointer_save(&fixture);
+
+        assert_eq!(
+            sign_in(&fixture.ctx(), "ghp_mock_replacement")
+                .await
+                .unwrap_err(),
+            SignInError::Storage {
+                cause: StorageCause::Other
+            }
+        );
+        assert_eq!(fixture.pointer(), Some(42));
+        assert_eq!(
+            fixture
+                .credentials
+                .get(42)
+                .unwrap()
+                .unwrap()
+                .exposed_access_token(),
+            "ghp_mock"
+        );
+        assert_eq!(fixture.query::<i64>("SELECT id FROM account"), 42);
+    }
+
+    #[tokio::test]
+    async fn should_keep_the_previous_sign_in_when_the_pointer_save_fails_for_a_new_account() {
+        let server = two_account_server().await;
+        let fixture = Fixture::new(&server);
+        sign_in(&fixture.ctx(), "ghp_other").await.unwrap();
+        fixture.insert_thread("b1");
+        block_pointer_save(&fixture);
+
+        assert_eq!(
+            sign_in(&fixture.ctx(), "ghp_mock").await.unwrap_err(),
+            SignInError::Storage {
+                cause: StorageCause::Other
+            }
+        );
+        assert_eq!(fixture.pointer(), Some(99));
+        assert!(matches!(fixture.credentials.get(42), Ok(None)));
+        assert_eq!(
+            fixture
+                .credentials
+                .get(99)
+                .unwrap()
+                .unwrap()
+                .exposed_access_token(),
+            "ghp_other"
+        );
+        assert_eq!(fixture.query::<i64>("SELECT id FROM account"), 99);
+        assert_eq!(fixture.query::<i64>("SELECT COUNT(*) FROM thread"), 1);
     }
 
     #[tokio::test]
@@ -1827,6 +1910,63 @@ mod tests {
             assert_eq!(launch.session, Session::signed_out(true), "{name}");
             assert!(launch.db.is_none(), "{name}");
         }
+    }
+
+    #[tokio::test]
+    async fn should_keep_the_saved_account_when_the_credential_store_cannot_be_read_at_launch() {
+        let server = two_account_server().await;
+        let fixture = Fixture::new(&server);
+        sign_in(&fixture.ctx(), "ghp_mock").await.unwrap();
+
+        let launch = launch(&fixture.config, &fixture.data_dir, &UnreadableStore).unwrap();
+        assert_eq!(launch.state, LaunchState::Ready);
+        assert_eq!(launch.session, Session::signed_out(true));
+        assert!(launch.db.is_none());
+        assert_eq!(fixture.pointer(), Some(42));
+
+        let launch = fixture.launch();
+        assert_eq!(launch.state, LaunchState::Ready);
+        assert_eq!(launch.session.status, SessionStatus::SignedIn);
+        assert_eq!(launch.session.account.unwrap().id, 42);
+        assert_eq!(fixture.pointer(), Some(42));
+    }
+
+    #[tokio::test]
+    async fn should_record_project_permission_and_turn_the_setting_off_when_it_is_lost() {
+        let server = two_account_server().await;
+        Mock::given(method("GET"))
+            .and(path("/user"))
+            .and(header("authorization", "Bearer ghp_project"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({
+                        "id": 42,
+                        "login": "mockuser",
+                        "avatar_url": "https://avatars/42"
+                    }))
+                    .insert_header(
+                        "x-oauth-scopes",
+                        "notifications, read:org, read:project, repo",
+                    ),
+            )
+            .mount(&server)
+            .await;
+
+        let fixture = Fixture::new(&server);
+        sign_in(&fixture.ctx(), "ghp_project").await.unwrap();
+        {
+            let db = lock_db(&fixture.db);
+            let settings = permissions::read(db.as_ref().unwrap()).unwrap();
+            assert_eq!(settings.scope_status, ProjectScopeStatus::Granted);
+            permissions::set_enabled(db.as_ref().unwrap(), true).unwrap();
+        }
+
+        sign_in(&fixture.ctx(), "ghp_mock").await.unwrap();
+        let db = lock_db(&fixture.db);
+        let settings = permissions::read(db.as_ref().unwrap()).unwrap();
+        assert!(!settings.enabled);
+        assert!(settings.turned_off_by_app);
+        assert_eq!(settings.scope_status, ProjectScopeStatus::Missing);
     }
 
     #[tokio::test]
