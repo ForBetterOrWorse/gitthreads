@@ -134,7 +134,7 @@ One account is signed in at a time, and each account's data lives in its own fol
 
 ## Closing the window
 
-Closing the window hides it, and the app keeps checking GitHub and sending alerts, except while the screen is locked. On Windows and Linux the account menu has a Quit item, because a Linux desktop may have no tray. Platform details are in `docs/platform-notes.md`.
+Closing the window hides it. The app continues syncing notifications and sending alerts while the screen is unlocked; news and GitHub status checks wait for the window to show. On Windows and Linux the account menu has a Quit item, because a Linux desktop may have no tray. Platform details are in `docs/platform-notes.md`.
 
 ## Opening Settings
 
