@@ -74,8 +74,8 @@ pub struct AppState {
     /// Asks the status loop to check now. The refresh command and the poller, when the sync starts
     /// failing, both wake it. With no loop running, a wake does nothing.
     pub github_status_refresh: Arc<tokio::sync::Notify>,
-    /// Whether anyone can see the main window, as the UI reports it. The status loop waits on it,
-    /// and the poller skips check statuses without it.
+    /// Whether anyone can see the main window, as the UI reports it. The status and news
+    /// loops wait on it, and the poller skips check statuses without it.
     pub window_visible: tokio::sync::watch::Sender<bool>,
     /// Whether the screen is locked, as the system or a focused window reports it. The sync,
     /// status, news, and update loops start no scheduled fetch while it is, and no reminder comes
@@ -149,6 +149,7 @@ impl AppState {
             self.news_feeds.clone(),
             Arc::clone(&self.db),
             Arc::clone(&self.news_check),
+            self.window_visible.subscribe(),
             self.screen_locked.subscribe(),
             SystemClock,
             TokioSleeper,

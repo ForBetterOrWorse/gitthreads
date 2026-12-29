@@ -1,6 +1,7 @@
 //! Keeps the stored news posts current: a check of each feed at session start and every four
 //! hours, older feed pages to fill a gap, and a 30-day window for done posts. Each feed is checked
-//! on its own rows. A check that comes due while the screen is locked waits for the unlock.
+//! on its own rows. A check that comes due while the window is hidden or the screen is locked
+//! waits until the window is visible and the screen is unlocked.
 //! `check` and `run` take their page sources, clock, and sleeper as arguments, so tests drive
 //! them with fakes.
 
@@ -11,7 +12,7 @@ use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
 use tauri::async_runtime::JoinHandle;
-use tokio::sync::Notify;
+use tokio::sync::{Notify, watch};
 
 use super::fetch::{Feeds, FetchError, PageSource};
 use super::parse::{ParseError, parse_feed};
@@ -214,6 +215,7 @@ pub async fn run(
     stopped: Arc<AtomicBool>,
     last_check: Arc<Mutex<Option<NewsCheck>>>,
     refresh: Arc<Notify>,
+    mut visible: watch::Receiver<bool>,
     mut screen_locked: tokio::sync::watch::Receiver<bool>,
     clock: impl Clock,
     sleeper: impl Sleeper,
@@ -222,10 +224,20 @@ pub async fn run(
     let mut source = NewsChangeSource::Schedule;
     let mut failures = <[LastFailure; 2]>::default();
     while !stopped.load(Ordering::SeqCst) {
-        screen_locked
-            .wait_for(|locked| !*locked)
-            .await
-            .expect("the app state holds the sender while the app runs");
+        loop {
+            visible
+                .wait_for(|visible| *visible)
+                .await
+                .expect("the app state holds the sender while the app runs");
+            screen_locked
+                .wait_for(|locked| !*locked)
+                .await
+                .expect("the app state holds the sender while the app runs");
+            // The window may have hidden during the wait for the unlock.
+            if *visible.borrow() {
+                break;
+            }
+        }
         let started = clock.now();
         let result = check_feeds(&feeds, &db, &stopped, started, &mut failures).await;
         let interval = if result.is_ok() {
@@ -258,10 +270,15 @@ pub struct NewsHandle {
 }
 
 impl NewsHandle {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each argument is one shared piece the tests replace with a fake"
+    )]
     pub fn start(
         feeds: Feeds<impl PageSource + 'static>,
         db: Arc<ClosableDb>,
         last_check: Arc<Mutex<Option<NewsCheck>>>,
+        visible: watch::Receiver<bool>,
         screen_locked: tokio::sync::watch::Receiver<bool>,
         clock: impl Clock + 'static,
         sleeper: impl Sleeper + 'static,
@@ -275,6 +292,7 @@ impl NewsHandle {
             Arc::clone(&stopped),
             last_check,
             Arc::clone(&refresh),
+            visible,
             screen_locked,
             clock,
             sleeper,
@@ -652,6 +670,7 @@ mod tests {
             stopped,
             Arc::clone(&slot),
             Arc::new(Notify::new()),
+            watch::Sender::new(true).subscribe(),
             watch::Sender::new(false).subscribe(),
             Arc::clone(&time),
             Arc::clone(&time),
@@ -698,6 +717,7 @@ mod tests {
             stopped,
             Arc::clone(&slot),
             Arc::new(Notify::new()),
+            watch::Sender::new(true).subscribe(),
             watch::Sender::new(false).subscribe(),
             Arc::clone(&time),
             Arc::clone(&time),
@@ -731,6 +751,7 @@ mod tests {
             Arc::new(AtomicBool::new(false)),
             Arc::new(Mutex::new(None)),
             Arc::new(Notify::new()),
+            watch::Sender::new(true).subscribe(),
             screen.subscribe(),
             FakeClock,
             NeverSleeper(Arc::clone(&waits)),
@@ -742,6 +763,48 @@ mod tests {
         assert!(source.requested().is_empty());
 
         screen.send_replace(false);
+        while waits.load(Ordering::SeqCst) == 0 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(source.requested(), [1]);
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn should_hold_a_due_check_until_the_screen_is_unlocked_and_the_window_visible() {
+        let waits = Arc::new(AtomicUsize::new(0));
+        let source = Arc::new(FakeSource::new(vec![page(&[("a", 1)])]));
+        let visible = watch::Sender::new(true);
+        let screen = watch::Sender::new(true);
+        let task = tokio::spawn(run(
+            Feeds {
+                changelog: Arc::clone(&source),
+                blog: Arc::new(quiet_blog(1)),
+            },
+            db_with(&[]),
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(Mutex::new(None)),
+            Arc::new(Notify::new()),
+            visible.subscribe(),
+            screen.subscribe(),
+            FakeClock,
+            NeverSleeper(Arc::clone(&waits)),
+            |_| {},
+        ));
+        for _ in 0..20 {
+            tokio::task::yield_now().await;
+        }
+        assert!(source.requested().is_empty());
+
+        // The window hides while the check waits for the unlock.
+        visible.send_replace(false);
+        screen.send_replace(false);
+        for _ in 0..20 {
+            tokio::task::yield_now().await;
+        }
+        assert!(source.requested().is_empty());
+
+        visible.send_replace(true);
         while waits.load(Ordering::SeqCst) == 0 {
             tokio::task::yield_now().await;
         }
@@ -768,6 +831,7 @@ mod tests {
             Arc::clone(&stopped),
             Arc::new(Mutex::new(None)),
             Arc::clone(&refresh),
+            watch::Sender::new(true).subscribe(),
             screen.subscribe(),
             FakeClock,
             NeverSleeper(Arc::clone(&waits)),
@@ -866,6 +930,7 @@ mod tests {
             stopped,
             Arc::clone(&slot),
             Arc::new(Notify::new()),
+            watch::Sender::new(true).subscribe(),
             watch::Sender::new(false).subscribe(),
             Arc::clone(&time),
             Arc::clone(&time),
@@ -946,6 +1011,7 @@ mod tests {
                     stopped,
                     slot,
                     Arc::new(Notify::new()),
+                    watch::Sender::new(true).subscribe(),
                     watch::Sender::new(false).subscribe(),
                     Arc::clone(&time),
                     time,
