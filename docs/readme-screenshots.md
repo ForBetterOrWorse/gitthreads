@@ -39,7 +39,7 @@ All of them are in `docs/images/`. The feature images use the dark dimmed theme,
 
 ## Take the images
 
-Start a dev server, or use the one already running (`docs/development.md`, "Check the UI in a browser"). Then drive the page from a Node script with Playwright.
+Start a dev server, or use the one already running (`docs/development/README.md`, "Check the UI in a browser"). Then drive the page from a Node script with Playwright.
 
 Playwright isn't a dependency of this project. Install it with its Chromium browser in a folder outside the repository, and keep the script there. Run the script from the repository root, because it loads the sample data by a path relative to it.
 

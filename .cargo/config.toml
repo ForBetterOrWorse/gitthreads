@@ -2,6 +2,6 @@
 # settings a developer may change out of it.
 include = [
     "defaults.toml",
-    # Git-ignored. See docs/development.md, "Limit build memory".
+    # Git-ignored. A developer creates it to use a different number of jobs.
     { path = "local.toml", optional = true },
 ]

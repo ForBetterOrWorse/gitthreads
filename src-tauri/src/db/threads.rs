@@ -4116,8 +4116,8 @@ mod tests {
     /// The UI decides which list holds a thread and counts unread items over the threads it shows,
     /// and Rust decides the same for alerts and the app icon badge. This writes Rust's answers for a
     /// set of threads to a file that a UI test checks its own answers against, so the two can't drift
-    /// apart. A change to the threads' shape changes the file; `docs/development.md` says how to
-    /// write it again.
+    /// apart. A change to the threads' shape changes the file; run this test with
+    /// `GITTHREADS_UPDATE_UI_RULES_FIXTURE=1` to write it again.
     #[test]
     fn should_match_the_ui_rules_fixture() {
         use AttentionCategory::*;

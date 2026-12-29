@@ -51,7 +51,7 @@ UI, `src/`:
 | `components/`     | Screens and components. `feedback/` holds the message components and the error catalog            |
 | `release-page.ts` | The project's GitHub addresses, the only place they live                                          |
 
-`mock-server/` fakes the GitHub endpoints the app calls. `docs/development.md`, "Mock mode", explains how to use it.
+`mock-server/` fakes the GitHub endpoints the app calls. `docs/development/mock-mode.md` explains how to use it.
 
 ## GitHub access
 
@@ -69,7 +69,7 @@ Response shapes observed from the live API are in `docs/api-notes.md`.
 
 ## Storage and accounts
 
-Each GitHub account has its own folder, database, credential, and webview data store (`docs/adr/2026-11-29-per-account-storage.md`, `docs/adr/2026-11-30-single-account-database.md`). `docs/development.md`, "Local data", lists the files.
+Each GitHub account has its own folder, database, credential, and webview data store (`docs/adr/2026-11-29-per-account-storage.md`, `docs/adr/2026-11-30-single-account-database.md`). `docs/development/local-data.md` lists the files.
 
 - **Paths.** Every path is built from the numeric account id alone, so a folder name never comes from other input.
 - **Pointer.** The `active-account` file names the signed-in account. It is a trust boundary, because another process can edit it. Anything but a canonical positive id whose folder exists and holds no `erase-pending` marker means signed out.
@@ -207,7 +207,7 @@ A notification says nothing about mentions, review requests, or the state of the
 
 `sync/auto_done.rs` decides from stored facts, and queues Done through the same action queue as a manual Done. It decides for a whole row. It runs in the same transaction as the write that stored the facts: an activity check, a check status run or CI lookup that learns of a merge or close, and a branch check that finds a branch gone. It also runs after the user's own Delete branch. A state check settles a merged or closed thread too. An open thread that a rule may cover gets a full check after its state check, because only that reads mentions, requests, and replies, and one the user has read may still wait for them. On a merged or closed thread, a mention counts only while Need attention lists it, so every path that learns of a merge gives the same answer without another request (`docs/adr/2026-12-25-rules-on-read-threads.md`).
 
-- **One gate for every rule.** `CanonicalAutoDoneFilter::new` in `dto.rs` checks a rule and puts it in the form the app stores. Saving, the match count, and backup import all go through it, because the webview and an imported file are both untrusted. The rule form applies the same requirements to show its messages, and a shared fixture keeps the two in step (`docs/development.md`, "The Auto-done rules fixture").
+- **One gate for every rule.** `CanonicalAutoDoneFilter::new` in `dto.rs` checks a rule and puts it in the form the app stores. Saving, the match count, and backup import all go through it, because the webview and an imported file are both untrusted. The rule form applies the same requirements to show its messages, and a shared fixture keeps the two in step (`docs/development/README.md`, "Schema snapshot and test fixtures").
 - **Matching is apart from holding back.** `matches` compares conditions with stored facts, and `is_held_back` decides whether a matching thread stays anyway. The rule form's match count uses only the first, so it also counts threads that would stay.
 - **Two names for one thing.** The stored types (`AutoDoneFilter…`) and the table say filter. The commands and the UI say rule. `docs/adr/2026-12-25-auto-done-rule-format.md` covers the format.
 
@@ -348,7 +348,7 @@ Code that finds a thread by its key goes through `lookupThreads`, which includes
 
 ### Derivations
 
-The functions in `src/inbox/` that turn threads into lists, counts, and rows are pure. `homeOf` and the Inbox unread count have Rust twins (`alerts::home_of` and `threads::unread_item_count`), because the window applies them to the threads it shows, which lag the database while changes are held, and Rust applies them to the database for alerts and the badge. A shared fixture keeps the twins in step (`docs/development.md`, "Regenerate the UI rules fixture"). The text match of list search has a twin in `db/thread_search.rs`, with a fixture of its own ("The thread search fixture").
+The functions in `src/inbox/` that turn threads into lists, counts, and rows are pure. `homeOf` and the Inbox unread count have Rust twins (`alerts::home_of` and `threads::unread_item_count`), because the window applies them to the threads it shows, which lag the database while changes are held, and Rust applies them to the database for alerts and the badge. A shared fixture keeps the twins in step (`docs/development/README.md`, "Schema snapshot and test fixtures"). The text match of list search has a twin in `db/thread_search.rs`, with a fixture of its own.
 
 ### Thread list layout
 

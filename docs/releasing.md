@@ -1,6 +1,6 @@
 # Releasing
 
-How a change reaches users, and what the release machinery needs. Read it as a maintainer. Setup, checks, and the mock server are in `docs/development.md`.
+How a change reaches users, and what the release machinery needs. Read it as a maintainer. Setup, checks, and the mock server are in `docs/development/`.
 
 ## Normal flow
 
@@ -80,7 +80,7 @@ The workflow needs a GitHub App, two environments, and a ruleset. Without the Ap
 - **The ruleset on `main`** has these rules:
   - It requires a pull request.
   - It allows squash merges only.
-  - It requires the check `ci-passed`, which passes when no other CI job failed or was cancelled. A macOS job that got no runner blocks only the release PR (`docs/development.md`, "CI").
+  - It requires the check `ci-passed`, which passes when no other CI job failed or was cancelled. A macOS job that got no runner blocks only the release PR (`docs/development/ci.md`).
 
   In the repository's general settings, squash merging is the only merge method and its default commit message is the pull request title. Together they make each pull request title the one commit release-please reads; GitHub's own default would use a single-commit pull request's commit title instead.
 
@@ -94,7 +94,7 @@ When the Release workflow finishes, the release on GitHub is marked Latest and h
 - Source maps: `gitthreads-<version>-sourcemaps-macos.tar.gz`, `-windows.tar.gz`, and `-linux.tar.gz`. See "Source maps".
 - `latest.json`, with the entries `darwin-aarch64`, `windows-x86_64`, `linux-x86_64`, and `linux-x86_64-deb`.
 
-Installed copies find the new version at their next update check (see "New versions" in `docs/development.md` for how to test the updater locally).
+Installed copies find the new version at their next update check (`docs/development/testing-updates.md` says how to test the updater locally).
 
 ## Check the conversation queries' scopes
 
