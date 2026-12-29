@@ -10,34 +10,35 @@ The Rust core owns everything that touches GitHub or the disk: the token, all HT
 
 Rust core, `src-tauri/src/`:
 
-| Path                   | Owns                                                                                                                                  |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `main.rs`, `lib.rs`    | Entry point (`--mcp` branches off before any Tauri code), builder, plugins, `setup`                                                   |
-| `config.rs`            | URLs, mock mode, the credential service, and file names                                                                               |
-| `storage.rs`           | Per-account paths, the active-account pointer, webview data store ids                                                                 |
-| `dto.rs`               | The types the UI sees                                                                                                                 |
-| `github/`              | `GitHubClient`, REST and GraphQL calls, rate limits, the head branch rule, GraphQL query text                                         |
-| `auth/`                | Token validation and scope check, credential stores, session and launch, OAuth refresh, device sign-in                                |
-| `db/`                  | SQLite connection, schema and migrations, one file of queries per table, and `rows.rs`, which makes inbox rows out of threads         |
-| `sync/`                | The poll loop, merging listing pages, activity, branch, and check status checks, CI links, advisory and deployment lookups, Auto-done |
-| `classify/`            | Attention categories for events and notifications                                                                                     |
-| `conversation/`        | Conversation fetch and cache, GraphQL to DTO, CI run matching, PR checks, HTML sanitizing, branch delete                              |
-| `backup/`              | Backup file format, export, validation and merge                                                                                      |
-| `actions.rs`           | Action queue worker and local triage writes                                                                                           |
-| `alerts.rs`            | Desktop alert triggers, posting, clicks, the dock badge                                                                               |
-| `reminders.rs`         | The loop that makes reminders come due, raises their alerts, and removes opened ones                                                  |
-| `links.rs`             | GitHub page URLs for threads and event fragments                                                                                      |
-| `link_menu.rs`         | The right-click menu of a control that opens a page                                                                                   |
-| `timestamp.rs`         | The text formats for times in the database and the types the UI sees                                                                  |
-| `clipboard.rs`         | The system clipboard, held open while the app runs                                                                                    |
-| `news/`                | GitHub's changelog and blog feeds: client, parsing, sanitizing, check loop                                                            |
-| `github_status/`       | GitHub's status page: client, parsing, check loop                                                                                     |
-| `diagnostics/`         | The diagnostic log (see "Diagnostic log")                                                                                             |
-| `app_update.rs`        | New versions: check loop, state, package folder, install at quit                                                                      |
-| `window.rs`, `tray.rs` | The main window and its content webviews; the tray icon on Windows and Linux                                                          |
-| `screen_lock.rs`       | Whether the screen is locked, one file per system                                                                                     |
-| `commands/`            | `#[tauri::command]` wrappers                                                                                                          |
-| `mcp/`                 | Read-only MCP server (see "Agent access")                                                                                             |
+| Path                     | Owns                                                                                                                                  |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `main.rs`, `lib.rs`      | Entry point (`--mcp` branches off before any Tauri code), builder, plugins, `setup`                                                   |
+| `config.rs`              | URLs, mock mode, the credential service, and file names                                                                               |
+| `storage.rs`             | Per-account paths, the active-account pointer, webview data store ids                                                                 |
+| `dto.rs`                 | The types the UI sees                                                                                                                 |
+| `github/`                | `GitHubClient`, REST and GraphQL calls, rate limits, the head branch rule, GraphQL query text                                         |
+| `auth/`                  | Token validation and scope check, credential stores, session and launch, OAuth refresh, device sign-in                                |
+| `db/`                    | SQLite connection, schema and migrations, one file of queries per table, and `rows.rs`, which makes inbox rows out of threads         |
+| `sync/`                  | The poll loop, merging listing pages, activity, branch, and check status checks, CI links, advisory and deployment lookups, Auto-done |
+| `classify/`              | Attention categories for events and notifications                                                                                     |
+| `conversation/`          | Conversation fetch and cache, GraphQL to DTO, CI run matching, PR checks, HTML sanitizing, branch delete                              |
+| `backup/`                | Backup file format, export, validation and merge                                                                                      |
+| `actions.rs`             | Action queue worker and local triage writes                                                                                           |
+| `alerts.rs`              | Desktop alert triggers, posting, clicks, the dock badge                                                                               |
+| `reminders.rs`           | The loop that makes reminders come due, raises their alerts, and removes opened ones                                                  |
+| `links.rs`               | GitHub page URLs for threads and event fragments                                                                                      |
+| `link_menu.rs`           | The right-click menu of a control that opens a page                                                                                   |
+| `timestamp.rs`           | The text formats for times in the database and the types the UI sees                                                                  |
+| `clipboard.rs`           | The system clipboard, held open while the app runs                                                                                    |
+| `news/`                  | GitHub's changelog and blog feeds: client, parsing, sanitizing, check loop                                                            |
+| `github_status/`         | GitHub's status page: client, parsing, check loop                                                                                     |
+| `diagnostics/`           | The diagnostic log (see "Diagnostic log")                                                                                             |
+| `app_update.rs`          | New versions: check loop, state, package folder, install at quit                                                                      |
+| `window.rs`, `tray.rs`   | The main window and its content webviews; the tray icon on Windows and Linux                                                          |
+| `webview_replacement.rs` | When the app replaces its webview to free memory, and what that freed                                                                 |
+| `screen_lock.rs`         | Whether the screen is locked, one file per system                                                                                     |
+| `commands/`              | `#[tauri::command]` wrappers                                                                                                          |
+| `mcp/`                   | Read-only MCP server (see "Agent access")                                                                                             |
 
 UI, `src/`:
 
@@ -162,6 +163,7 @@ Each UI-facing Rust type derives `TS` and exports to `src/ipc/bindings/`. `pnpm 
 The app has one native window for its whole life, so switching accounts never moves it, changes its Space, or takes it out of full screen. Its content is a child webview running in one webview data store, either the held account's or the sign-in screen's. `localStorage` and the HTTP cache are per store, so each account keeps its own preferences and cached avatars, and the UI needs no account logic. `docs/platform-notes.md`, "One window, child webviews", explains the choice.
 
 - **Switching.** A store is fixed when a webview is created, so each switch builds a new content webview below the current one. The new one shows once its UI reports that it has something to show, and then the old one closes.
+- **Replacing.** On macOS, the app also swaps in a new webview in the same store to free memory (`docs/adr/2026-12-30-replace-webview.md`). `webview_replacement.rs` asks for it when the UI's memory is high and the window has been out of focus for a while or is closed. The page declines while a swap would lose work or something on screen (`src/store/replace-request.ts`). Otherwise it hands over its view, which stays in memory and which only the new webview can read. The user's return cancels a replacement, and a store change wins over one.
 - **Ordering.** Sign-in, sign-out, and erase release their locks, await the switch, and only then emit `session-changed`, so the old webview never renders the new session in the old store.
 - **Releasing a store.** A store can be removed only after every webview that used it is released, and a command holds the webview that invoked it. So erase removes the store in a spawned task, with retries (`docs/platform-notes.md`, "Webview data stores" and "Webview data folders").
 - **Navigation guard.** A plugin cancels navigation in any webview of the window unless the URL is the app's own origin.
@@ -325,6 +327,7 @@ Zustand stores in `src/store/` hold the UI's state, and components read them thr
 
 - **`sync-store` is the only place the sync status lives.** Components select only the fields they show, because the status changes on every finished check. It keeps the last failure through the retry that follows, so the app banner stays up until the sync settles.
 - **`window-visibility-store` combines several signals,** because no single one says whether the window can be seen (`docs/platform-notes.md`, "Window lifecycle"). The open thread's refetch waits on it (`docs/adr/2026-12-06-refetch-while-hidden.md`).
+- **A replaced page hands its view to the next one.** `saved-view.ts` captures the view and scroll positions, and restores them before the signed-in screens mount. It writes the state directly, because the actions that open lists and items also clear choices, move focus, and mark things read or seen. `restore-store.ts` holds what is still to be put in place, and the page stays out of sight until nothing is left. Restoring waits only for local data, never for GitHub. New state that the user would miss after a swap belongs in the saved view, or in the reasons a page declines.
 - **Preferences live in `localStorage`,** which is per webview store, so per account. Expanded sidebar rows and panel widths are conveniences, not user data, so backups leave them out. The version the last launch ran is kept there too, and `whats-new-store` compares it with the running one to announce an update.
 
 ### Held changes

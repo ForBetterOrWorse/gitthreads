@@ -1,6 +1,7 @@
 import { defaultRangeExtractor, useVirtualizer, type Range, type Virtualizer } from '@tanstack/react-virtual';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { DateSection } from '../../inbox/date-sections';
+import { useRestoreStore } from '../../store/restore-store';
 import { ROW_HEIGHT } from './list-metrics';
 import { HEADER_HEIGHT } from './section-header';
 
@@ -44,8 +45,17 @@ export function useSectionedVirtualizer({ ids, focusedId, headers, heights, rese
     [focusedIndex]
   );
 
+  // A restored list starts where it was. Its offset goes in only once the rows are read, because an empty list can't hold it.
+  const restoring = useRestoreStore((state) => state.list !== null);
+  const loading = useRestoreStore((state) => state.loading);
+  const [mounted] = useState(() => ({ offset: useRestoreStore.getState().list ?? 0, resetKey }));
+
   const virtualizer = useVirtualizer({
     count: ids.length,
+    // Off until the rows are read. When it turns on, it scrolls the element to the initial offset itself, without waiting for a
+    // scroll event, which a page that isn't on screen may not get.
+    enabled: !(restoring && loading),
+    initialOffset: () => (resetKey === mounted.resetKey ? mounted.offset : 0),
     getScrollElement: () => scrollerRef.current,
     // A virtual item is a row plus the header above it, if any, so indexes stay item indexes.
     estimateSize: (index) => (heights?.[index] ?? ROW_HEIGHT) + (headers[index] === null ? 0 : HEADER_HEIGHT),
@@ -91,8 +101,21 @@ export function useSectionedVirtualizer({ ids, focusedId, headers, heights, rese
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rowOffsets]);
 
+  // Runs after the virtualizer's own effects, so the offset is in place.
+  useLayoutEffect(() => {
+    if (restoring && !loading) {
+      useRestoreStore.setState({ list: null });
+    }
+  }, [restoring, loading]);
+
   // A change of view, filters, or search starts at the top. The virtualizer instance is stable across renders.
+  const previousResetKey = useRef(resetKey);
   useEffect(() => {
+    if (previousResetKey.current === resetKey) {
+      return;
+    }
+    previousResetKey.current = resetKey;
+    useRestoreStore.setState({ list: null });
     virtualizer.scrollToOffset(0);
   }, [virtualizer, resetKey]);
 

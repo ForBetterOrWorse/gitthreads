@@ -485,6 +485,10 @@ pub enum DiagEvent {
         reason: WebviewEndReason,
         last_ui_mb: MaybeMb,
     },
+    WebviewReplaced {
+        before_mb: u32,
+        after_mb: u32,
+    },
 }
 
 impl DiagEvent {
@@ -505,7 +509,8 @@ impl DiagEvent {
             | Self::ChecksCaughtUp { .. }
             | Self::NewsCheckFailed { .. }
             | Self::StatusCheckFailed { .. }
-            | Self::MemoryChanged { .. } => Level::Info,
+            | Self::MemoryChanged { .. }
+            | Self::WebviewReplaced { .. } => Level::Info,
             Self::SessionErase { ok: true, .. } => Level::Info,
             Self::AppPreviousSession
             | Self::DbFailed { .. }
@@ -753,6 +758,13 @@ impl fmt::Display for DiagEvent {
             Self::WebviewEnded { reason, last_ui_mb } => {
                 write!(f, "webview.ended reason={reason} last_ui_mb={last_ui_mb}")
             }
+            Self::WebviewReplaced {
+                before_mb,
+                after_mb,
+            } => write!(
+                f,
+                "webview.replaced before_mb={before_mb} after_mb={after_mb}"
+            ),
         }
     }
 }

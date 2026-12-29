@@ -25,6 +25,7 @@ pub mod storage;
 pub mod sync;
 pub mod timestamp;
 mod tray;
+mod webview_replacement;
 mod window;
 
 use std::sync::atomic::AtomicU64;
@@ -193,6 +194,7 @@ pub fn run() {
     });
     builder
         .manage(window::MainWindowState::default())
+        .manage(webview_replacement::ReplacementSchedule::default())
         .manage(conversation::fetch::ConversationFetches::default())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
@@ -324,6 +326,8 @@ pub fn run() {
             commands::backup::export_data,
             commands::backup::import_data,
             commands::window::first_screen_rendered,
+            commands::window::replace_webview,
+            commands::window::get_saved_view,
             commands::window::set_window_hidden,
             commands::window::quit_app,
             commands::app_update::get_app_update,

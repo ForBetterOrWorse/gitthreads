@@ -30,6 +30,8 @@ type NewsState = {
   hasUnseen: boolean;
   lastCheck: NewsCheck | null;
   loaded: boolean;
+  /** The last `load` failed. */
+  loadFailed: boolean;
   load: () => Promise<void>;
   subscribe: () => Promise<UnlistenFn>;
   /** Shows the news screen with any held posts, and marks its posts as seen. */
@@ -83,12 +85,13 @@ export const useNewsStore = create<NewsState>()((set, get) => ({
   hasUnseen: false,
   lastCheck: null,
   loaded: false,
+  loadFailed: false,
   load: async () => {
     try {
       const { posts, hasUnseen, lastCheck } = await getNews();
-      set({ posts, incoming: null, announcedNew: new Set(), hasUnseen, lastCheck, loaded: true });
+      set({ posts, incoming: null, announcedNew: new Set(), hasUnseen, lastCheck, loaded: true, loadFailed: false });
     } catch (error) {
-      set({ loaded: true });
+      set({ loaded: true, loadFailed: true });
       throw error;
     }
   },

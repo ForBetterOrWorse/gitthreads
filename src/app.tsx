@@ -18,11 +18,14 @@ import { useBackShortcut } from './hooks/use-back-shortcut';
 import { handleAlertClick } from './inbox/handle-alert-click';
 import { useKeyboardShortcuts } from './hooks/use-keyboard-shortcuts';
 import type { LaunchState } from './ipc/bindings/LaunchState';
-import { firstScreenRendered, getLaunchState } from './ipc/commands';
-import { onAlertClicked } from './ipc/events';
+import { firstScreenRendered, getLaunchState, getSavedView } from './ipc/commands';
+import { onAlertClicked, onReplaceRequested } from './ipc/events';
 import { useAppUpdateStore } from './store/app-update-store';
 import { useInboxStore } from './store/inbox-store';
 import { usePreferencesStore, type ColorModePreference } from './store/preferences-store';
+import { answerReplaceRequest } from './store/replace-request';
+import { isRestoring, useRestoreStore } from './store/restore-store';
+import { restoreView } from './store/saved-view';
 import { useSessionStore } from './store/session-store';
 import { useViewStore } from './store/view-store';
 
@@ -70,6 +73,14 @@ function SignedInApp() {
   const closeStatus = useCallback(() => {
     useViewStore.getState().closeStatus();
     requestAnimationFrame(() => focusPane('navigation'));
+  }, []);
+
+  // Listened for only while signed in: signing in sends the user to the browser, so the sign-in screen is never replaced.
+  useEffect(() => {
+    const unlisten = onReplaceRequested(answerReplaceRequest);
+    return () => {
+      void unlisten.then((stop) => stop());
+    };
   }, []);
 
   useBackShortcut(screen === 'settings' ? closeSettings : screen === 'status' ? closeStatus : undefined);
@@ -122,6 +133,7 @@ export function App() {
   const status = useSessionStore((state) => state.session?.status);
   const colorMode = usePreferencesStore((state) => state.colorMode);
   const inboxLoaded = useInboxStore((state) => state.loaded);
+  const restoring = useRestoreStore(isRestoring);
 
   // ThemeProvider scopes tokens to its own wrapper, so <html> (page background) is kept in step here.
   useEffect(() => {
@@ -130,13 +142,26 @@ export function App() {
     root.darkTheme = nightSchemeFor(colorMode);
   }, [colorMode]);
 
+  // A page that replaces another has its view put back before the launch state lets the signed-in screens mount.
   useEffect(() => {
-    void getLaunchState().then(setLaunch);
+    let current = true;
+    void Promise.all([getLaunchState(), getSavedView()]).then(([state, saved]) => {
+      if (!current) {
+        return;
+      }
+      if (saved !== null) {
+        restoreView(saved);
+      }
+      setLaunch(state);
+    });
+    return () => {
+      current = false;
+    };
   }, []);
 
   // Rust keeps this page out of sight until its first screen has real content, so a page that replaces another on
   // sign-in or sign-out never shows blank. Effects run after the children's, so the screen is already committed.
-  const firstScreenReady = launch === 'outOfDate' || status === 'signedOut' || status === 'tokenInvalid' || (status === 'signedIn' && inboxLoaded);
+  const firstScreenReady = launch === 'outOfDate' || status === 'signedOut' || status === 'tokenInvalid' || (status === 'signedIn' && inboxLoaded && !restoring);
   useEffect(() => {
     if (firstScreenReady) {
       void firstScreenRendered();

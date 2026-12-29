@@ -232,7 +232,7 @@ export function NewsList() {
         trailing={<FilterMenu groups={groups} selection={filters} onSelectionChange={(value) => useViewStore.getState().setNewsFilters(value)} />}
       />
       <ThreadListToolbar selectedCount={countInView(selection)} allSelected={allSelected} onToggleAll={handleToggleAll} noun="post" bulkActions={<BulkBar selected={items.filter((post) => selection.has(post.guid))} onAction={handleBulkAction} />} />
-      <div ref={scrollerRef} className={listStyles.scroller} data-testid="news-list-scroller">
+      <div ref={scrollerRef} className={listStyles.scroller} data-list-scroller data-testid="news-list-scroller">
         <ScrollContent contentKey={items.length === 0 ? null : viewKey}>{renderBody()}</ScrollContent>
       </div>
     </div>

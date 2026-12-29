@@ -11,6 +11,21 @@ pub fn first_screen_rendered(webview: Webview) -> tauri::Result<()> {
     window::first_screen_rendered(&webview)
 }
 
+/// Replaces the calling webview with a new one in the same store, which frees memory WebKit holds
+/// on macOS until a webview ends. `view` is JSON text describing what the user had open, for the
+/// new page to read with `get_saved_view`. Synchronous on purpose: it runs on the main thread, so
+/// the focus check, the state change, and building the webview happen in one turn.
+#[tauri::command]
+pub fn replace_webview(webview: Webview, view: String) -> tauri::Result<()> {
+    window::replace_webview(&webview, view)
+}
+
+/// The view saved for this webview, when it is loading to replace another.
+#[tauri::command]
+pub fn get_saved_view(webview: Webview) -> Option<String> {
+    window::saved_view(&webview)
+}
+
 /// The UI calls this whenever nobody can see the window (minimized, hidden by the app, or a page
 /// the system reports hidden), and again when it shows.
 #[tauri::command]

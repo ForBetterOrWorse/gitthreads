@@ -199,7 +199,7 @@ The rule for every type: a type gets a row if GitHub's page draws it as its own 
 
 #### Audit steps
 
-Agents never use a real token, so none of these steps calls `gh api` or the GitHub API.
+These steps read only public files, so they need no token and no call to the GitHub API.
 
 1. Fetch the public schema into a new, empty directory: `https://docs.github.com/public/fpt/schema.docs.graphql`. Keep the scripts you write in a different directory, and pass the schema path as an argument.
 2. List both enums with `awk '/^enum <Name> /,/^}/' schema.docs.graphql`, for `PullRequestTimelineItemsItemType` and `IssueTimelineItemsItemType`. Keep the lines that match `^\s+[A-Z0-9_]+$`. The pattern must include digits, or the `PROJECT_V2` values drop out.

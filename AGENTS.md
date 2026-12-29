@@ -52,6 +52,7 @@ Rust decides what is true. The webview decides how it looks and how the user mov
 
 ## Token handling
 
-- Agent sessions never receive, store, or run a command with a real GitHub token: not in an environment variable, a shell profile, a repo file, or a `!` command. Deny any credential store prompt (the macOS Keychain Allow prompt) that appears while an agent is working.
+- An agent may run `gh` and `git` with the sign-in they already have, for work on this repo such as pull requests and CI runs. It never sees or handles the token itself: it never prints, reads, stores, or passes one, whether in an environment variable, a shell profile, a repo file, or a `!` command.
+- Agents run and test the app only with the fixture tokens. Deny a credential store prompt (the macOS Keychain Allow prompt) that the app raises while an agent is working.
 - The compiler, tests, and lint rules guard the token boundary (`docs/architecture.md`, "GitHub access"; `docs/adr/2026-12-03-token-containment-guards.md`). When a guard fails, change the code, not the guard. Widening a guard's allowlist is a security decision: say so and give the reason.
 - MCP mode (`--mcp`) is read-only, and new tools must stay read-only (`docs/architecture.md`, "Agent access").

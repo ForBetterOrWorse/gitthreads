@@ -41,6 +41,8 @@ import type { WebviewErrorReport } from './bindings/WebviewErrorReport';
 
 export type CommandTable = {
   get_launch_state: { args: undefined; result: LaunchState };
+  get_saved_view: { args: undefined; result: string | null };
+  replace_webview: { args: { view: string }; result: void };
   get_session: { args: undefined; result: Session };
   validate_token: { args: { token: string }; result: TokenCheck };
   sign_in: { args: { token: string }; result: Session };
@@ -534,6 +536,16 @@ export function recordHeightCrossing(): Promise<void> {
 /** Tells Rust that this page's first screen has rendered, so it can show the page. A new page stays out of sight until then. */
 export function firstScreenRendered(): Promise<void> {
   return call('first_screen_rendered');
+}
+
+/** The view a page that replaces another has to show, or `null` in any other page. Answers only before `firstScreenRendered`. */
+export function getSavedView(): Promise<string | null> {
+  return call('get_saved_view');
+}
+
+/** Replaces this page with a new one in the same account, which reads `view` with `getSavedView`. Rust only passes it on. */
+export function replaceWebview(view: string): Promise<void> {
+  return call('replace_webview', { view });
 }
 
 /** Tells Rust whether anyone can see the window, so background checks nobody would see can wait. */

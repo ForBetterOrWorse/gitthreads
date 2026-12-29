@@ -4,11 +4,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './app';
 import { makeConversation, makeThread } from './components/conversation/conversation-fixtures';
 import type { AlertRule } from './ipc/bindings/AlertRule';
+import type { Conversation } from './ipc/bindings/Conversation';
 import type { LaunchState } from './ipc/bindings/LaunchState';
 import type { Session } from './ipc/bindings/Session';
+import type { Thread } from './ipc/bindings/Thread';
 import { useInboxStore } from './store/inbox-store';
 import type { ColorMode } from './ipc/bindings/ColorMode';
 import { usePreferencesStore } from './store/preferences-store';
+import { useRestoreStore } from './store/restore-store';
+import { saveView } from './store/saved-view';
 import { useSessionStore } from './store/session-store';
 import { useViewStore } from './store/view-store';
 import { emitMockEvent, installTauriMocks } from './test/tauri-mocks';
@@ -30,7 +34,8 @@ const alertRules: AlertRule[] = [
 describe('App', () => {
   beforeEach(() => {
     useSessionStore.setState({ session: null });
-    useInboxStore.setState({ loaded: false });
+    useInboxStore.setState({ loaded: false, snapshot: null, threads: [] });
+    useRestoreStore.setState(useRestoreStore.getInitialState(), true);
     usePreferencesStore.setState({ singleKeyShortcuts: false, colorMode: 'auto' });
     useViewStore.setState({ screen: 'inbox', settingsSection: 'general', openId: null });
   });
@@ -80,6 +85,51 @@ describe('App', () => {
     expect(firstScreenRendered).not.toHaveBeenCalled();
     finishInbox(inbox);
     await waitFor(() => expect(firstScreenRendered).toHaveBeenCalled());
+  });
+
+  /** A page that replaces one with a thread open. The inbox and the saved copy answer when the test says so. */
+  function openRestoredPage(copy: Conversation | null, threads: Thread[]) {
+    useViewStore.setState({ openId: makeThread().rowKey });
+    const view = saveView();
+    useViewStore.setState({ openId: null });
+    const held = { finishInbox: () => {}, finishCopy: undefined as (() => void) | undefined, firstScreenRendered: vi.fn() };
+    installTauriMocks({
+      get_launch_state: ready,
+      get_session: () => signedIn,
+      get_saved_view: () => view,
+      get_inbox: () => new Promise((resolve) => (held.finishInbox = () => resolve({ ...inbox, threads }))),
+      get_cached_conversation: () => new Promise((resolve) => (held.finishCopy = () => resolve(copy))),
+      fetch_conversation: () => new Promise(() => undefined),
+      first_screen_rendered: held.firstScreenRendered,
+    });
+    render(<App />);
+    return held;
+  }
+
+  it.each([
+    { saved: 'is shown', copy: makeConversation() },
+    { saved: 'is absent', copy: null },
+  ])('should report a restored page only once its open thread settles, when the saved copy $saved', async ({ copy }) => {
+    const restored = openRestoredPage(copy, [makeThread()]);
+    await screen.findByRole('navigation', { name: 'Inbox navigation' });
+    await act(async () => restored.finishInbox());
+    await waitFor(() => expect(restored.finishCopy).toBeDefined());
+    expect(restored.firstScreenRendered).not.toHaveBeenCalled();
+
+    await act(async () => restored.finishCopy!());
+
+    await waitFor(() => expect(restored.firstScreenRendered).toHaveBeenCalledOnce());
+  });
+
+  it('should report a restored page whose open thread is gone, with nothing open', async () => {
+    const restored = openRestoredPage(null, []);
+    await screen.findByRole('navigation', { name: 'Inbox navigation' });
+    expect(restored.firstScreenRendered).not.toHaveBeenCalled();
+
+    await act(async () => restored.finishInbox());
+
+    await waitFor(() => expect(restored.firstScreenRendered).toHaveBeenCalledOnce());
+    expect(useViewStore.getState().openId).toBeNull();
   });
 
   it('should show the GitHub sign-in when the session cannot be read at launch', async () => {

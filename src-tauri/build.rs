@@ -61,6 +61,8 @@ const APP_COMMANDS: &[&str] = &[
     "export_data",
     "import_data",
     "first_screen_rendered",
+    "replace_webview",
+    "get_saved_view",
     "set_window_hidden",
     "quit_app",
     "get_app_update",
