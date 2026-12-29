@@ -11,7 +11,7 @@ How to add or retake a screenshot in `README.md`. The images are taken from the 
 
 - Show a feature when it is a reason to choose the app. Leave out a setting, a small convenience, or anything a reader would expect of every inbox.
 - Features stay in pairs, and the two in a row share a theme, such as reading or triage. To add one, add its partner too, or replace a feature.
-- Each feature has a heading, one or two short sentences, and one image of the full window. Use the names in `docs/glossary.md`.
+- Each feature has a heading, one or two short sentences, and one image of the full window. The text describes the feature. It doesn't give steps or shortcuts, or repeat what the heading already says. Use the names in `docs/glossary.md`.
 - Write alt text that says what the image shows, for a reader who can't see it.
 
 ## Images
@@ -25,7 +25,7 @@ All of them are in `docs/images/`. The feature images use the dark dimmed theme,
 | `new-since-last-read.png` | The "New since you last read" divider in the middle of the conversation                    |
 | `need-attention.png`      | Need attention expanded, Mentioned you selected, and a thread open at the mentions         |
 | `reminders.png`           | The Reminders list with one due and three upcoming threads                                 |
-| `command-palette.png`     | The palette over the inbox, with results for a search                                      |
+| `command-palette.png`     | The palette over the inbox, with an owner chosen and a repository name completing in gray  |
 | `sidebar-and-alerts.png`  | Settings with the Sidebar and Desktop alerts groups expanded, and the Priority alerts page |
 | `github-news.png`         | The news screen with its source groups and one post open                                   |
 | `github-status.png`       | The status page with one open incident and the services                                    |
@@ -93,7 +93,7 @@ Then take the steps for each image. To select a list, click its sidebar row by n
 | `new-since-last-read.png` | `setPanes`, open "Rate limit the export API", then scroll the conversation until the divider is in the middle of its pane                                                                                                                                                                |
 | `need-attention.png`      | Open the app with `expansion` set to `{ attention: true, 'owner:larkmoor': true, 'owner:quillstone': false, 'owner:rhale': false }`. `setPanes(page, 274)`, because "Requested your review" and its count don't fit in 242. Select Mentioned you, then open "Paginate the activity feed" |
 | `reminders.png`           | `setPanes`, select Reminders, then open "One sidebar for the docs"                                                                                                                                                                                                                       |
-| `command-palette.png`     | `setPanes`, open "Show upload progress", press `Meta+k`, then type `docs`                                                                                                                                                                                                                |
+| `command-palette.png`     | `setPanes`, open "Show upload progress", press `Meta+k`, type `larkmoor`, and press Tab once it is suggested. Then type `do`, so the rest of `docs` shows in gray                                                                                                                        |
 | `sidebar-and-alerts.png`  | Open Settings from the account menu, expand Sidebar and then Desktop alerts, then select Priority under Desktop alerts                                                                                                                                                                   |
 | `github-news.png`         | Open the app with `expansion` set to `{}`. Open GitHub news from the account menu, `setPanes`, then open "Decision models in GitHub Copilot"                                                                                                                                             |
 | `github-status.png`       | `setPanes`, run `__stub.showIncident()` in the page, then open GitHub status from the sidebar footer                                                                                                                                                                                     |

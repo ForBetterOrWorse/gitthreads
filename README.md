@@ -56,7 +56,7 @@
     </td>
     <td width="50%" valign="top">
       <h3>Reminders</h3>
-      Set a reminder on a thread, and it comes up again at the time you pick.
+      Set a reminder on a thread.
     </td>
   </tr>
   <tr>
@@ -70,7 +70,7 @@
   <tr>
     <td width="50%" valign="top">
       <h3>Command palette</h3>
-      Press <kbd>Cmd</kbd>+<kbd>K</kbd> (<kbd>Ctrl</kbd>+<kbd>K</kbd> on Windows and Linux) to find any thread, even one you marked as done.
+      Find any thread by its title or number, and narrow the search to an owner or a repository.
     </td>
     <td width="50%" valign="top">
       <h3>Sidebar and desktop alerts</h3>
@@ -79,7 +79,7 @@
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/images/command-palette.png" alt="The command palette open over the GitThreads inbox, with &quot;docs&quot; typed in the search field. It suggests searching in the larkmoor/docs repository, lists three matching threads, one of them marked Done, and ends with a link to search for &quot;docs&quot; on GitHub." width="100%">
+      <img src="docs/images/command-palette.png" alt="The command palette open over the GitThreads inbox, searching inside the owner larkmoor. &quot;do&quot; is typed in the search field, and the rest of the repository name &quot;docs&quot; is suggested in gray. Below are the larkmoor/docs repository, three matching threads, one of them marked Done, and a link to search on GitHub." width="100%">
     </td>
     <td width="50%" valign="top">
       <img src="docs/images/sidebar-and-alerts.png" alt="GitThreads Settings with the Sidebar and Desktop alerts groups expanded in the menu. The Desktop alerts page for Priority is open, with switches for Your PRs, Your issues, Need attention, and each group in Need attention. Requested team review is off, and the rest are on." width="100%">
