@@ -10,6 +10,7 @@ import type { ConversationItem } from '../../ipc/bindings/ConversationItem';
 import type { SyncStatus } from '../../ipc/bindings/SyncStatus';
 import type { Thread } from '../../ipc/bindings/Thread';
 import { useInboxStore } from '../../store/inbox-store';
+import { useRestoreStore } from '../../store/restore-store';
 import { usePreferencesStore } from '../../store/preferences-store';
 import { useSessionStore } from '../../store/session-store';
 import { useSyncStore } from '../../store/sync-store';
@@ -70,6 +71,20 @@ describe('ConversationPane', () => {
     expect(await screen.findByRole('heading', { name: 'Fix the flaky test #42' })).toBeInTheDocument();
     await act(async () => undefined);
     expect(markRead).not.toHaveBeenCalled();
+  });
+
+  it('should keep a restored divider while the open thread waits for the inbox', async () => {
+    const thread = makeThread();
+    const dividerSince = { rowKey: thread.rowKey, since: { time: '2026-06-01T10:00:00Z', headOid: null } };
+    installTauriMocks({ get_cached_conversation: () => makeConversation(), fetch_conversation: () => new Promise<Conversation>(() => undefined) });
+    useRestoreStore.setState({ content: 0 });
+    useViewStore.setState({ openId: thread.rowKey, dividerSince });
+    render(<ConversationPane />);
+
+    act(() => useInboxStore.setState({ threads: [thread] }));
+    await screen.findByText('Open');
+
+    expect(useViewStore.getState().dividerSince).toEqual(dividerSince);
   });
 
   it('should show the header and a loading skeleton while no cache exists', () => {

@@ -375,6 +375,8 @@
       return new Promise((resolve) => setTimeout(() => resolve(structuredClone(rows)), stub.doneDelay));
     },
     get_launch_state: () => 'ready',
+    get_saved_view: () => null,
+    replace_webview: () => undefined,
     get_session: () => ({ status: 'signedIn', account: { id: 1, login: 'octo-dev', name: 'Octo Dev', avatarUrl: '' }, authMethod: 'oauth', tokenExpiresAt: null, mockMode: true }),
     get_inbox: () => ({ threads: structuredClone(state.threads), sync: idle, rateLimitHold: null, queueFailing: { kinds: [], autoDone: false, retryAt: null } }),
     get_news: () => ({ posts: structuredClone(state.posts.filter((post) => !post.done || post.bookmarked)), hasUnseen: false, lastCheck: null }),

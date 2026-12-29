@@ -1,6 +1,6 @@
 import { InfoIcon } from '@primer/octicons-react';
 import { SkeletonText } from '@primer/react/experimental';
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { InfoPopupButton } from '../info-popup-button';
 import { openItemsOnGithub } from '../conversation/open-on-github';
 import { useStartOfToday } from '../../hooks/use-start-of-today';
@@ -15,6 +15,7 @@ import { openItem } from '../../inbox/open-item';
 import { isTeamList, listNoun, selectItems, showsReminders, showsRepoName, teamsInList, showsDone, type ListNoun } from '../../inbox/select-items';
 import { listRows, useInboxStore, type TriageKind } from '../../store/inbox-store';
 import { usePreferencesStore } from '../../store/preferences-store';
+import { useRestoreStore } from '../../store/restore-store';
 import { selectLoadingInbox, useSyncStore } from '../../store/sync-store';
 import { NO_FILTERS, useViewStore, type NavKey } from '../../store/view-store';
 import styles from './thread-list.module.css';
@@ -131,17 +132,30 @@ export function ThreadList() {
   const inDone = showsDone(nav, scope, query);
   const loadingDone = inDone && doneThreads === null;
   const scrolledTo = useRef<string | null>(null);
+  // A restored list keeps its own position, so its open thread counts as scrolled to already.
+  const [restored] = useState(() => useRestoreStore.getState().list !== null);
+  const keepScroll = useRef(restored);
+  const restoreLoading = useRestoreStore((state) => state.loading);
   useEffect(() => {
-    if (!inDone || loadingDone || openId === null) {
+    if (!inDone || openId === null) {
+      keepScroll.current = false;
       scrolledTo.current = null;
       return;
+    }
+    if (loadingDone || restoreLoading) {
+      scrolledTo.current = null;
+      return;
+    }
+    if (keepScroll.current) {
+      keepScroll.current = false;
+      scrolledTo.current = openId;
     }
     const index = ids.indexOf(openId);
     if (openId === focusedId && openId !== scrolledTo.current && index >= 0) {
       scrolledTo.current = openId;
       virtualizer.scrollToIndex(index, { align: 'auto' });
     }
-  }, [inDone, loadingDone, ids, focusedId, openId, virtualizer]);
+  }, [inDone, loadingDone, restoreLoading, ids, focusedId, openId, virtualizer]);
 
   function handleBulkAction(kind: BulkActionKind) {
     const { selection: selected } = useViewStore.getState();
@@ -292,7 +306,7 @@ export function ThreadList() {
           />
         }
       />
-      <div ref={scrollerRef} className={styles.scroller} data-testid="thread-list-scroller">
+      <div ref={scrollerRef} className={styles.scroller} data-list-scroller data-testid="thread-list-scroller">
         <ScrollContent contentKey={items.length === 0 ? null : viewKey}>{renderBody()}</ScrollContent>
       </div>
     </div>

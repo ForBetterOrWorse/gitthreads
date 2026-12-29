@@ -5,6 +5,7 @@ import { isNotificationEvent, isThreadUnread, isWholeThread } from '../../inbox/
 import { runTriageAction } from '../../inbox/run-triage-action';
 import { itemKey, listNoun, resolveItem } from '../../inbox/select-items';
 import { lookupThreads, useInboxStore } from '../../store/inbox-store';
+import { useRestoredContentScroll, useRestoreStore } from '../../store/restore-store';
 import { useSessionStore } from '../../store/session-store';
 import { useSyncStore } from '../../store/sync-store';
 import { useViewStore } from '../../store/view-store';
@@ -77,7 +78,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   // (a mention on a commit or release has no entry in the conversation), and a thread item show the whole conversation.
   const attention = item?.attention ?? null;
   const eventCategory = attention !== null && !isWholeThread(attention.category) && !attention.events.every(isNotificationEvent) ? attention.category : null;
-  const { conversation, savedCopy, error, waitingForSignIn, loading, autoRetryAt, retriesUsedUp, retry, retriedByReader, reloadExpiredImages, imageReloadEnded } = useConversation(threadId, thread?.updatedAt ?? null);
+  const { conversation, savedCopy, savedSettled, error, waitingForSignIn, loading, autoRetryAt, retriesUsedUp, retry, retriedByReader, reloadExpiredImages, imageReloadEnded } = useConversation(threadId, thread?.updatedAt ?? null);
   const openFetch = useRef({ threadId, retry });
   openFetch.current = { threadId, retry };
   // The copy on screen stays until the new one arrives. An answer about a thread that is no longer open needs nothing, because opening it fetches.
@@ -89,6 +90,9 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   const titleId = useId();
   const bodyRef = useRef<HTMLDivElement>(null);
   const missingRef = useRef<HTMLDivElement>(null);
+  useRestoredContentScroll(savedSettled, bodyRef);
+  // A restored thread has no row until the inbox is read.
+  const restoring = useRestoreStore((state) => state.content !== null);
   const hasNewUpdates = useInboxStore((state) => rowKey !== null && state.hasNewUpdates(rowKey));
   const loadedItems = conversation === null || conversation.kind === 'none' ? null : conversation.items;
   const expansion = useAttentionExpansion(item?.key ?? null, eventCategory === null ? null : loadedItems, eventCategory === null ? null : (attention?.events ?? null));
@@ -156,12 +160,14 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   // A thread opened with new updates is not marked read, so loading them captures again from the loaded thread.
   useEffect(() => {
     if (rowKey === null) {
-      setDividerSince(null);
+      if (!restoring) {
+        setDividerSince(null);
+      }
     } else if (useViewStore.getState().dividerSince?.rowKey !== rowKey || capturedWhileHeld.current) {
       setDividerSince({ rowKey, since: thread?.unread ? thread.newSince : null });
     }
     capturedWhileHeld.current = hasNewUpdates;
-  }, [rowKey, thread, hasNewUpdates, setDividerSince]);
+  }, [rowKey, thread, hasNewUpdates, restoring, setDividerSince]);
 
   // The ref outlives StrictMode's simulated remount, so each open marks read once. An event item that shows only its events marks
   // only them read; anything that shows the whole thread marks the thread read, which marks all its events read too. An event item

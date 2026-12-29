@@ -14,6 +14,7 @@ import { buildNavTree } from '../inbox/build-nav-tree';
 import { isNavShown } from '../inbox/sidebar-rows';
 import { describeLocalFailure, describeReminderFailure, type Noun } from '../components/feedback/github-errors';
 import { usePreferencesStore } from './preferences-store';
+import { useRestoreStore } from './restore-store';
 import { useSessionStore } from './session-store';
 import { NO_FILTERS, useViewStore, type NavKey } from './view-store';
 import { useWindowFocusStore } from './window-focus-store';
@@ -384,7 +385,8 @@ function takeSilentChanges(shown: Thread[], incoming: Thread[], openId: string |
 /** Takes the keys that no longer name a row or item out of the selection, so one that returns to the list does not come back selected. */
 function deselectRemoved() {
   const { selection, setSelection } = useViewStore.getState();
-  if (selection.size === 0) {
+  // Until a restore has read every row, a selected one can be missing without being gone.
+  if (selection.size === 0 || useRestoreStore.getState().loading) {
     return;
   }
   const state = useInboxStore.getState();
@@ -536,6 +538,8 @@ type InboxState = {
   threads: Thread[];
   /** Whether the first `load` has settled, with or without threads. Until then the list has nothing real to show. */
   loaded: boolean;
+  /** `shown` once a snapshot's rows are in `threads`, and `missed` when the first read failed. `null` until either. */
+  snapshot: 'shown' | 'missed' | null;
   /** The newest snapshot while the window is focused and a sync's new activity is held back, else `null`. */
   incoming: Thread[] | null;
   /** Counts holds: goes up when `incoming` fills after being empty, and stays while later syncs replace it, so it names one stretch of held changes. */
@@ -559,6 +563,8 @@ type InboxState = {
    * from the snapshot, which has a Done thread only when it has a bookmark or a reminder.
    */
   doneThreads: Thread[] | null;
+  /** The newest read of the Done list failed. */
+  doneFailed: boolean;
   /** Optimistic edits by row key, layered over `threads` until the matching `inbox-changed` arrives. */
   pending: Map<string, ThreadPatch | 'removed'>;
   visibleThreads: () => Thread[];
@@ -616,11 +622,14 @@ async function reloadDone(): Promise<void> {
   try {
     doneThreads = await listDoneThreads();
   } catch {
+    if (request === latestDoneRequest) {
+      useInboxStore.setState({ doneFailed: true });
+    }
     return;
   }
   if (request > appliedDoneRequest) {
     appliedDoneRequest = request;
-    useInboxStore.setState({ doneThreads });
+    useInboxStore.setState({ doneThreads, doneFailed: false });
     deselectRemoved();
   }
 }
@@ -628,12 +637,13 @@ async function reloadDone(): Promise<void> {
 /** Drops the Done rows and the answers of reads still running. */
 function clearDone() {
   appliedDoneRequest = latestDoneRequest;
-  useInboxStore.setState({ doneThreads: null });
+  useInboxStore.setState({ doneThreads: null, doneFailed: false });
 }
 
 export const useInboxStore = create<InboxState>()((set, get) => ({
   threads: [],
   loaded: false,
+  snapshot: null,
   incoming: null,
   holdId: 0,
   announcedNew: new Set(),
@@ -654,6 +664,7 @@ export const useInboxStore = create<InboxState>()((set, get) => ({
   },
   openedThread: null,
   doneThreads: null,
+  doneFailed: false,
   pending: new Map(),
   visibleThreads: () => applyPending(get().threads, get().pending),
   lookupThreads: () => lookupThreads(get().threads, get().pending, get().doneThreads, get().openedThread),
@@ -743,10 +754,10 @@ export const useInboxStore = create<InboxState>()((set, get) => ({
     void reloadDone();
     try {
       const { inbox, threads } = await fetchLatestInbox();
-      set(threads === null ? { loaded: true } : { threads, loaded: true, incoming: null, announcedNew: new Set() });
+      set(threads === null ? { loaded: true } : { threads, loaded: true, snapshot: 'shown', incoming: null, announcedNew: new Set() });
       return inbox;
     } catch (error) {
-      set({ loaded: true });
+      set((state) => ({ loaded: true, snapshot: state.snapshot ?? 'missed' }));
       throw error;
     }
   },
@@ -758,14 +769,16 @@ export const useInboxStore = create<InboxState>()((set, get) => ({
         incoming = await fetchLatestThreads();
       } catch {
         // The next `inbox-changed` refetches; showing or announcing rows the list cannot load would mislead.
+        // This read may have superseded the first one, which then never shows its rows.
+        set((state) => ({ snapshot: state.snapshot ?? 'missed' }));
         return;
       }
       if (incoming === null) {
         return;
       }
-      // Holding keeps rows still under a reader. On another screen nobody is reading them, right after sign-in the user is not reading yet, and after Refresh they asked for the change.
-      if (!useWindowFocusStore.getState().focused || useViewStore.getState().screen !== 'inbox' || source !== 'sync') {
-        set({ threads: incoming, incoming: null, announcedNew: new Set() });
+      // Holding keeps rows still under a reader. On another screen nobody is reading them, right after sign-in the user is not reading yet, a page still being restored is not on screen, and after Refresh they asked for the change.
+      if (useRestoreStore.getState().loading || !useWindowFocusStore.getState().focused || useViewStore.getState().screen !== 'inbox' || source !== 'sync') {
+        set({ threads: incoming, snapshot: 'shown', incoming: null, announcedNew: new Set() });
         return;
       }
       const { openId } = useViewStore.getState();
@@ -871,7 +884,10 @@ useViewStore.subscribe((state, previous) => {
     return;
   }
   if (state.nav.kind === 'done') {
-    void reloadDone();
+    // A restored page reads it when it loads the inbox. A read before that would be dropped and its rows flash by.
+    if (!useRestoreStore.getState().loading) {
+      void reloadDone();
+    }
   } else if (previous.nav.kind === 'done') {
     clearDone();
   }
