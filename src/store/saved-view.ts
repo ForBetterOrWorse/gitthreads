@@ -5,6 +5,7 @@ import { useInboxStore } from './inbox-store';
 import { useNewsStore } from './news-store';
 import { useRestoreStore } from './restore-store';
 import { useViewStore, type NewsView } from './view-store';
+import { useWhatsNewStore } from './whats-new-store';
 
 type ViewState = ReturnType<typeof useViewStore.getState>;
 type KeptView = Pick<ViewState, 'screen' | 'statusReturnScreen' | 'nav' | 'filters' | 'query' | 'scope' | 'focusedId' | 'openId' | 'dividerSince' | 'markedRead'>;
@@ -13,6 +14,8 @@ type KeptView = Pick<ViewState, 'screen' | 'statusReturnScreen' | 'nav' | 'filte
 type SavedView = {
   view: KeptView & { selection: string[]; news: Omit<NewsView, 'selection'> & { selection: string[] } };
   openedThread: Thread | null;
+  /** The new page records the same running version, so it would not announce the update again. */
+  announcement: ReturnType<typeof useWhatsNewStore.getState>['announcement'];
   listScroll: number;
   contentScroll: number;
 };
@@ -27,6 +30,7 @@ export function saveView(): string {
   const saved: SavedView = {
     view: { screen, statusReturnScreen, nav, filters, query, scope, selection: [...selection], focusedId, openId, dividerSince, markedRead, news: { ...news, selection: [...news.selection] } },
     openedThread: useInboxStore.getState().openedThread,
+    announcement: useWhatsNewStore.getState().announcement,
     listScroll: scrollOf('[data-list-scroller]'),
     contentScroll: scrollOf('[data-pane-body]'),
   };
@@ -39,11 +43,12 @@ export function saveView(): string {
  * that would show it has been read.
  */
 export function restoreView(text: string) {
-  const { view, openedThread, listScroll, contentScroll } = JSON.parse(text) as SavedView;
+  const { view, openedThread, announcement, listScroll, contentScroll } = JSON.parse(text) as SavedView;
   const open = view.screen === 'news' ? view.news.openId : view.openId;
   // Set first, so the stores' subscribers see a restore under way.
   useRestoreStore.setState({ loading: true, list: listScroll, content: open === null ? null : contentScroll });
   useInboxStore.setState({ openedThread });
+  useWhatsNewStore.setState({ announcement });
   useViewStore.setState({ ...view, selection: new Set(view.selection), news: { ...view.news, selection: new Set(view.news.selection) } });
   void finishRestore();
 }

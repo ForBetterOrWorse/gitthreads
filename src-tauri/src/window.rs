@@ -29,6 +29,7 @@ use crate::screen_lock;
 use crate::state::AppState;
 use crate::storage::{create_private_dir, webview_data_dir, webview_store_id};
 use crate::sync::poller::SyncCommand;
+use crate::webview_replacement;
 
 const MAIN_WINDOW: &str = "main";
 const CONTENT_LABEL_PREFIX: &str = "content-";
@@ -145,6 +146,8 @@ struct Promotion {
     previous: Option<String>,
     /// Released once `previous` is closed.
     shown: Vec<oneshot::Sender<()>>,
+    /// The new webview replaces `previous` in the same store.
+    replacement: bool,
 }
 
 impl ContentWebviews {
@@ -247,6 +250,7 @@ impl ContentWebviews {
         Some(Promotion {
             previous,
             shown: incoming.shown,
+            replacement: incoming.saved_view.is_some(),
         })
     }
 
@@ -727,6 +731,11 @@ pub fn current_content(app: &AppHandle) -> Option<Webview> {
     app.get_webview(&label)
 }
 
+/// Whether a content webview is loading, to replace the current one.
+pub fn is_loading_content(app: &AppHandle) -> bool {
+    content_webviews(app).incoming.is_some()
+}
+
 /// Open content webviews. More than one outside a switch or a replacement points at a webview that
 /// was never closed.
 pub fn content_webview_count(app: &AppHandle) -> u32 {
@@ -763,8 +772,11 @@ fn signal_release(object: &objc2::runtime::AnyObject, sender: oneshot::Sender<()
 /// `webview` is the calling webview, so a page cannot name another one.
 pub fn first_screen_rendered(webview: &Webview) -> tauri::Result<()> {
     let app = webview.app_handle();
-    let Some(Promotion { previous, shown }) =
-        content_webviews(app).first_screen_rendered(webview.label())
+    let Some(Promotion {
+        previous,
+        shown,
+        replacement,
+    }) = content_webviews(app).first_screen_rendered(webview.label())
     else {
         return Ok(());
     };
@@ -784,6 +796,9 @@ pub fn first_screen_rendered(webview: &Webview) -> tauri::Result<()> {
     // Makes the new page the window's first responder, so the keyboard reaches it. It does not
     // activate the app.
     webview.set_focus()?;
+    if replacement {
+        webview_replacement::replacement_shown(app, webview.label());
+    }
     for sender in shown {
         // An error means the caller stopped waiting.
         let _ = sender.send(());
@@ -794,6 +809,7 @@ pub fn first_screen_rendered(webview: &Webview) -> tauri::Result<()> {
 /// Hides the window and tells the page, which gets no native event for a hide by the app.
 fn hide(window: &Window) {
     let _ = window.hide();
+    webview_replacement::closed_changed(window.app_handle(), true);
     let _ = window
         .app_handle()
         .emit(WINDOW_VISIBILITY_EVENT, WindowVisibility { visible: false });
@@ -803,6 +819,7 @@ fn show(window: &Window) {
     closing(window.app_handle()).shown();
     let _ = window.unminimize();
     let _ = window.show();
+    webview_replacement::closed_changed(window.app_handle(), false);
     let _ = window
         .app_handle()
         .emit(WINDOW_VISIBILITY_EVENT, WindowVisibility { visible: true });
@@ -836,9 +853,12 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
                 CloseAction::Wait => {}
             }
         }
-        WindowEvent::Focused(true) => {
-            cancel_replacement(window.app_handle());
-            check_on_focus(window.app_handle());
+        &WindowEvent::Focused(focused) => {
+            webview_replacement::focus_changed(window.app_handle(), focused);
+            if focused {
+                cancel_replacement(window.app_handle());
+                check_on_focus(window.app_handle());
+            }
         }
         _ => {}
     }
@@ -967,6 +987,7 @@ mod tests {
 
         let promotion = webviews.first_screen_rendered("content-1").unwrap();
         assert_eq!(promotion.previous.as_deref(), Some("content-0"));
+        assert!(!promotion.replacement);
         assert_eq!(
             webviews.current,
             Some(Content {
@@ -1054,6 +1075,7 @@ mod tests {
 
         let promotion = webviews.first_screen_rendered("content-1").unwrap();
         assert_eq!(promotion.previous.as_deref(), Some("content-0"));
+        assert!(promotion.replacement);
         assert_eq!(webviews.current, Some(next));
     }
 

@@ -7,6 +7,7 @@ import { useNewsStore } from './news-store';
 import { useRestoreStore } from './restore-store';
 import { restoreView, saveView } from './saved-view';
 import { NO_FILTERS, useViewStore } from './view-store';
+import { useWhatsNewStore } from './whats-new-store';
 
 function post(guid: string): NewsPost {
   return { guid, source: 'changelog', title: guid, url: `https://github.blog/changelog/${guid}`, publishedAt: '2026-01-01T00:00:00Z', kind: null, labels: [], read: true, bookmarked: false, done: false };
@@ -24,6 +25,7 @@ function reset() {
   useInboxStore.setState(useInboxStore.getInitialState(), true);
   useNewsStore.setState(useNewsStore.getInitialState(), true);
   useRestoreStore.setState(useRestoreStore.getInitialState(), true);
+  useWhatsNewStore.setState(useWhatsNewStore.getInitialState(), true);
 }
 
 describe('saved view', () => {
@@ -50,6 +52,8 @@ describe('saved view', () => {
     const openedThread = makeThread({ id: 'a', rowKey: 'a', isDone: true });
     useViewStore.setState(view);
     useInboxStore.setState({ openedThread });
+    const announcement = { version: '9.9.0', skipLine: 'Or skip it.' };
+    useWhatsNewStore.setState({ announcement });
     scroller('data-list-scroller', 320);
     scroller('data-pane-body', 540);
     const text = saveView();
@@ -59,6 +63,7 @@ describe('saved view', () => {
 
     expect(useViewStore.getState()).toMatchObject(view);
     expect(useInboxStore.getState().openedThread).toEqual(openedThread);
+    expect(useWhatsNewStore.getState().announcement).toEqual(announcement);
     expect(useRestoreStore.getState()).toMatchObject({ list: 320, content: 540 });
   });
 

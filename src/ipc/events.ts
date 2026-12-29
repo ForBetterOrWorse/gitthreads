@@ -1,4 +1,5 @@
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { getCurrentWebview } from '@tauri-apps/api/webview';
 import type { AlertClicked } from './bindings/AlertClicked';
 import type { AppUpdate } from './bindings/AppUpdate';
 import type { DeleteBranchProgress } from './bindings/DeleteBranchProgress';
@@ -25,6 +26,7 @@ export type EventTable = {
   'app-update-changed': AppUpdate;
   'window-visibility': WindowVisibility;
   'read-project-changes-changed': null;
+  'webview-replace-requested': null;
 };
 
 export type EventName = keyof EventTable;
@@ -84,4 +86,10 @@ export function onWindowVisibility(callback: (payload: WindowVisibility) => void
 /** The Read project changes setting or its scope status changed. Read it again with `getReadProjectChanges`. */
 export function onReadProjectChangesChanged(callback: () => void): Promise<UnlistenFn> {
   return subscribe('read-project-changes-changed', () => callback());
+}
+
+/** The app asks to replace this page with a new one. Sent to one webview, so it is heard only on this page's own webview. */
+export function onReplaceRequested(callback: () => void): Promise<UnlistenFn> {
+  const name: EventName = 'webview-replace-requested';
+  return getCurrentWebview().listen(name, () => callback());
 }

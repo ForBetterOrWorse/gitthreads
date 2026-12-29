@@ -19,10 +19,11 @@ import { handleAlertClick } from './inbox/handle-alert-click';
 import { useKeyboardShortcuts } from './hooks/use-keyboard-shortcuts';
 import type { LaunchState } from './ipc/bindings/LaunchState';
 import { firstScreenRendered, getLaunchState, getSavedView } from './ipc/commands';
-import { onAlertClicked } from './ipc/events';
+import { onAlertClicked, onReplaceRequested } from './ipc/events';
 import { useAppUpdateStore } from './store/app-update-store';
 import { useInboxStore } from './store/inbox-store';
 import { usePreferencesStore, type ColorModePreference } from './store/preferences-store';
+import { answerReplaceRequest } from './store/replace-request';
 import { isRestoring, useRestoreStore } from './store/restore-store';
 import { restoreView } from './store/saved-view';
 import { useSessionStore } from './store/session-store';
@@ -72,6 +73,14 @@ function SignedInApp() {
   const closeStatus = useCallback(() => {
     useViewStore.getState().closeStatus();
     requestAnimationFrame(() => focusPane('navigation'));
+  }, []);
+
+  // Listened for only while signed in: signing in sends the user to the browser, so the sign-in screen is never replaced.
+  useEffect(() => {
+    const unlisten = onReplaceRequested(answerReplaceRequest);
+    return () => {
+      void unlisten.then((stop) => stop());
+    };
   }, []);
 
   useBackShortcut(screen === 'settings' ? closeSettings : screen === 'status' ? closeStatus : undefined);

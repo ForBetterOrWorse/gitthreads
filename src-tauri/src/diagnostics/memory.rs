@@ -15,6 +15,7 @@ use tauri::{AppHandle, Manager};
 use super::event::{Drawings, MaybeMb, WebviewEndReason};
 use super::{DiagEvent, record};
 use crate::state::{AppState, lock_db};
+use crate::webview_replacement;
 use crate::window;
 
 const SAMPLE_INTERVAL: Duration = Duration::from_secs(30);
@@ -228,6 +229,7 @@ pub fn start(app: &AppHandle) {
                 app_mb: app_mb(),
                 ui: ui_sample(&app).await,
             };
+            webview_replacement::on_reading(&app, sample.ui.map(|ui| ui.mb));
             let logged = growth().observe(sample);
             if let Some(logged) = logged {
                 record(DiagEvent::MemoryChanged {
