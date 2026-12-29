@@ -71,6 +71,7 @@ import { collapseToEvents, condenseLongThread, expandRuns, foldEnd, isEntry, SHO
 import { CommitCheckMark } from './commit-check-mark';
 import { groupTimeline, type LabelSegment } from './group-timeline';
 import { markMentions } from './mark-mentions';
+import { initialExpandedRuns, rememberExpandedRuns } from './expanded-runs';
 import { MinimizedComment } from './minimized-comment';
 import { Link } from '../link';
 import { sizedAvatarUrl } from '../sized-avatar-url';
@@ -1204,6 +1205,8 @@ function CommitRow({ commit, headCommit, focusId, condensed }: { commit: Convers
 export type HeadCommit = { oid: string; state: CheckRollupState | null };
 
 type ConversationTimelineProps = {
+  /** The open list item. A page that replaces this one expands the same hidden runs of it. */
+  itemKey?: string;
   conversation: Conversation;
   /** What the reader had seen when the thread was opened. A divider sits before the first new item. */
   newSince?: NewSince | null;
@@ -1220,12 +1223,10 @@ type ConversationTimelineProps = {
   endBreak?: boolean;
 };
 
-const NONE_EXPANDED = new Set<string>();
-
-export const ConversationTimeline = memo(function ConversationTimeline({ conversation, newSince = null, confirmed = true, headCommit = null, collapse, endBreak = false }: ConversationTimelineProps) {
+export const ConversationTimeline = memo(function ConversationTimeline({ itemKey, conversation, newSince = null, confirmed = true, headCommit = null, collapse, endBreak = false }: ConversationTimelineProps) {
   const [focusId, setFocusId] = useState<string | null>(null);
   // The whole thread's expanded runs. They last as long as this timeline, which the pane mounts once per opened thread.
-  const [wholeThreadExpanded, setWholeThreadExpanded] = useState<Set<string>>(NONE_EXPANDED);
+  const [wholeThreadExpanded, setWholeThreadExpanded] = useState<Set<string>>(() => initialExpandedRuns(itemKey ?? null));
   const rootRef = useRef<HTMLDivElement>(null);
   const events = collapse?.events;
   const expanded = collapse?.expanded ?? wholeThreadExpanded;
@@ -1240,6 +1241,11 @@ export const ConversationTimeline = memo(function ConversationTimeline({ convers
       setShownId(nextShownId);
     }
   }
+  useEffect(() => {
+    if (itemKey !== undefined) {
+      rememberExpandedRuns(itemKey, expanded);
+    }
+  }, [itemKey, expanded]);
   const segments = useMemo(() => expandRuns(events ? collapseToEvents(conversation.items, events) : condenseLongThread(conversation.items, firstNewId, shownId), expanded), [conversation.items, events, firstNewId, shownId, expanded]);
 
   useEffect(() => {

@@ -104,6 +104,8 @@ type ViewState = {
   dividerSince: { rowKey: string; since: NewSince | null } | null;
   /** Written by the conversation pane, for a page that replaces this one. */
   markedRead: MarkedRead | null;
+  /** The hidden runs the reader expanded in the open item, by first item id. Written for a page that replaces this one. */
+  expandedRuns: { itemKey: string; ids: string[] } | null;
   /** Shows the Settings page. Without a section it keeps the one last shown. */
   openSettings: (section?: SettingsSection) => void;
   closeSettings: () => void;
@@ -165,6 +167,7 @@ export const useViewStore = create<ViewState>()((set, get) => ({
   paletteOpen: false,
   dividerSince: null,
   markedRead: null,
+  expandedRuns: null,
   openSettings: (section) =>
     set((state) => ({
       screen: 'settings',

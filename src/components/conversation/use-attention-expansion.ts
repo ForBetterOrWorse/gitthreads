@@ -2,6 +2,7 @@ import { useCallback, useMemo, useState } from 'react';
 import type { AttentionEventRef } from '../../ipc/bindings/AttentionEventRef';
 import type { ConversationItem } from '../../ipc/bindings/ConversationItem';
 import { collapseToEvents, hiddenRunIds } from './collapse-to-events';
+import { initialExpandedRuns } from './expanded-runs';
 
 /**
  * How much of the thread an attention item's panel shows:
@@ -28,9 +29,9 @@ const NONE = new Set<string>();
  * or the same one again, starts collapsed, so the panel shows only the item's events until the reader asks for more.
  */
 export function useAttentionExpansion(itemKey: string | null, items: ConversationItem[] | null, events: AttentionEventRef[] | null): AttentionExpansion {
-  const [state, setState] = useState<{ itemKey: string | null; expanded: Set<string> }>({ itemKey, expanded: NONE });
+  const [state, setState] = useState<{ itemKey: string | null; expanded: Set<string> }>(() => ({ itemKey, expanded: initialExpandedRuns(itemKey) }));
   if (state.itemKey !== itemKey) {
-    setState({ itemKey, expanded: NONE });
+    setState({ itemKey, expanded: initialExpandedRuns(itemKey) });
   }
   const expanded = state.itemKey === itemKey ? state.expanded : NONE;
   const expand = useCallback((firstId: string) => setState((current) => ({ itemKey, expanded: new Set(current.itemKey === itemKey ? current.expanded : NONE).add(firstId) })), [itemKey]);

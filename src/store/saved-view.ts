@@ -8,7 +8,7 @@ import { useViewStore, type NewsView } from './view-store';
 import { useWhatsNewStore } from './whats-new-store';
 
 type ViewState = ReturnType<typeof useViewStore.getState>;
-type KeptView = Pick<ViewState, 'screen' | 'statusReturnScreen' | 'nav' | 'filters' | 'query' | 'scope' | 'focusedId' | 'openId' | 'dividerSince' | 'markedRead'>;
+type KeptView = Pick<ViewState, 'screen' | 'statusReturnScreen' | 'nav' | 'filters' | 'query' | 'scope' | 'focusedId' | 'openId' | 'dividerSince' | 'markedRead' | 'expandedRuns'>;
 
 /** The page's view as JSON. The same app version writes and reads it. */
 type SavedView = {
@@ -26,9 +26,9 @@ function scrollOf(selector: string): number {
 
 /** What a page that replaces this one needs to show the same view in the same place. */
 export function saveView(): string {
-  const { screen, statusReturnScreen, nav, filters, query, scope, selection, focusedId, openId, dividerSince, markedRead, news } = useViewStore.getState();
+  const { screen, statusReturnScreen, nav, filters, query, scope, selection, focusedId, openId, dividerSince, markedRead, expandedRuns, news } = useViewStore.getState();
   const saved: SavedView = {
-    view: { screen, statusReturnScreen, nav, filters, query, scope, selection: [...selection], focusedId, openId, dividerSince, markedRead, news: { ...news, selection: [...news.selection] } },
+    view: { screen, statusReturnScreen, nav, filters, query, scope, selection: [...selection], focusedId, openId, dividerSince, markedRead, expandedRuns, news: { ...news, selection: [...news.selection] } },
     openedThread: useInboxStore.getState().openedThread,
     announcement: useWhatsNewStore.getState().announcement,
     listScroll: scrollOf('[data-list-scroller]'),

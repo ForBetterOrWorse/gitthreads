@@ -108,6 +108,25 @@ describe('ConversationPane', () => {
     expect(markRead).toHaveBeenCalledTimes(readsAfterFocus);
   });
 
+  it('should open a restored long thread with the same hidden items expanded', async () => {
+    const items = Array.from({ length: 50 }, (_, index) => comment(`c${index}`, new Date(Date.UTC(2026, 5, 1, 0, index)).toISOString(), `Comment ${index}`));
+    installTauriMocks({ get_cached_conversation: () => makeConversation({ items }), fetch_conversation: () => makeConversation({ items }) });
+    open([makeThread()]);
+    const { unmount: closeReplaced } = render(<ConversationPane />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Load more' }));
+    closeReplaced();
+
+    useRestoreStore.setState({ content: 0 });
+    const { unmount: closeRestored } = render(<ConversationPane />);
+    expect(await screen.findByText('Comment 20')).toBeInTheDocument();
+    closeRestored();
+
+    // Opened again later, it starts collapsed as usual.
+    render(<ConversationPane />);
+    await screen.findByRole('button', { name: 'Load more' });
+    expect(screen.queryByText('Comment 20')).not.toBeInTheDocument();
+  });
+
   it('should show the header and a loading skeleton while no cache exists', () => {
     installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => new Promise<Conversation>(() => undefined) });
     open([makeThread()]);

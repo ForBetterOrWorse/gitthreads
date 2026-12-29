@@ -296,12 +296,13 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
     const stackFooter = shownStack === null ? undefined : <StackSection stack={shownStack.stack} result={shownStack.result} />;
     body =
       collapse !== undefined ? (
-        <ConversationTimeline key={item?.key} conversation={conversation} collapse={collapse} />
+        <ConversationTimeline key={item?.key} itemKey={item?.key} conversation={conversation} collapse={collapse} />
       ) : (
         <>
           {/* The break separates the timeline from the box that follows it. PR checks show nothing while they report an error about the whole pull request. */}
           <ConversationTimeline
             key={thread.id}
+            itemKey={item?.key}
             conversation={conversation}
             newSince={newSince}
             confirmed={confirmed}
