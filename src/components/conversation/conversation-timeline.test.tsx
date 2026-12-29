@@ -42,7 +42,7 @@ function entry(overrides: Partial<ConversationEntry> = {}): ConversationEntry {
 }
 
 function event(kind: EventKind = merged, overrides: Partial<Pick<ConversationEvent, 'id' | 'actor' | 'actorAvatarUrl' | 'createdAt'>> = {}): ConversationEvent {
-  return { type: 'event', id: 'e1', actor: 'hubot', actorAvatarUrl: null, createdAt: '2026-06-02T12:00:00Z', ...kind, ...overrides };
+  return { type: 'event', id: 'e1', actor: 'hubot', actorAvatarUrl: null, actorIsBot: false, createdAt: '2026-06-02T12:00:00Z', ...kind, ...overrides };
 }
 
 function commit(overrides: Partial<ConversationCommit> = {}): ConversationCommit {
@@ -61,6 +61,7 @@ function commit(overrides: Partial<ConversationCommit> = {}): ConversationCommit
 }
 
 const linkedIssue = { kind: 'issue', number: 7, title: 'Tests flake', repository: null, url: 'https://github.com/acme/frontend/issues/7' } as const;
+const linkedPullRequest = { ...linkedIssue, kind: 'pullRequest' } as const;
 const merged = { event: 'merged', commit: null, refName: null } as const;
 const closed = { event: 'closed', closeReason: null, closer: null, duplicateOf: null } as const;
 const linkedCommit = { repository: null, abbreviatedOid: '1a2b3c4', headline: 'Fix the bug', url: 'https://github.com/acme/frontend/commit/1a2b3c4' };
@@ -233,8 +234,6 @@ describe('ConversationTimeline', () => {
     ['hubot linked an issue that may be closed by this pull request', { event: 'connected', linked: linkedIssue }],
     ['hubot linked a pull request that will close this issue', { event: 'connected', linked: { ...linkedIssue, kind: 'pullRequest' } }],
     ['hubot removed a link to an issue', { event: 'disconnected', linked: linkedIssue }],
-    ['hubot mentioned this', { event: 'crossReferenced', source: linkedIssue, willCloseTarget: false }],
-    ['hubot mentioned this in a pull request that will close it', { event: 'crossReferenced', source: { ...linkedIssue, kind: 'pullRequest' }, willCloseTarget: true }],
     ['hubot deleted the feature/login branch', { event: 'headRefDeleted', refName: 'feature/login' }],
     ['hubot restored the feature/login branch', { event: 'headRefRestored', refName: 'feature/login' }],
     ['hubot locked as off-topic and limited conversation to collaborators', { event: 'locked', reason: 'offTopic' }],
@@ -298,6 +297,17 @@ describe('ConversationTimeline', () => {
     render(<ConversationTimeline conversation={makeConversation({ items: [event(kind)] })} />);
 
     expect(screen.getByText((_content, node) => node?.tagName === 'SPAN' && node.textContent?.startsWith(text) === true)).toBeInTheDocument();
+  });
+
+  it.each([
+    { kind: 'pullRequest', source: linkedIssue, willCloseTarget: false, text: 'hubot mentioned this pull request' },
+    { kind: 'issue', source: linkedPullRequest, willCloseTarget: false, text: 'hubot mentioned this issue' },
+    { kind: 'issue', source: linkedPullRequest, willCloseTarget: true, text: 'hubot mentioned this issue in a pull request that will close it' },
+  ] as const)('should name the kind of the open conversation in "$text"', ({ kind, source, willCloseTarget, text }) => {
+    render(<ConversationTimeline conversation={makeConversation({ kind, items: [event({ event: 'crossReferenced', source, sourceState: null, sourceCloseReason: null, willCloseTarget })] })} />);
+
+    // A time follows the words, so the words after the kind can't go unnoticed.
+    expect(screen.getByText((_content, node) => node?.tagName === 'SPAN' && node.textContent?.startsWith(`${text} `) === true)).toBeInTheDocument();
   });
 
   it('should link a stale review and the commit that made it stale', () => {

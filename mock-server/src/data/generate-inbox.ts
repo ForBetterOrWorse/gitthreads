@@ -151,6 +151,10 @@ export interface MockLinked {
   title: string;
   nameWithOwner: string;
   htmlUrl: string;
+  /** Left out for an open one. */
+  state?: 'MERGED' | 'CLOSED';
+  /** Only a closed issue has it. */
+  stateReason?: 'COMPLETED' | 'NOT_PLANNED';
 }
 
 export interface MockLinkEvent {
@@ -2129,6 +2133,17 @@ const referenceTitles = ['Track the sign-in redesign', 'Bump the build tooling',
 const referenceCommitHeadlines = ['Handle the empty state', 'Rename the settings helper', 'Fix the stale download count', 'Add the missing alt text'];
 const OTHER_REPOSITORY = 'mock-org/shared-lib';
 
+/** The state of a mentioning issue or pull request. Chosen by its number, not drawn, so it leaves the seeded stream alone. */
+function referenceState(kind: MockLinked['kind'], number: number): Pick<MockLinked, 'state' | 'stateReason'> {
+  if (number % 3 === 0) {
+    return {};
+  }
+  if (kind === 'pullRequest') {
+    return { state: number % 3 === 1 ? 'MERGED' : 'CLOSED' };
+  }
+  return { state: 'CLOSED', stateReason: number % 3 === 1 ? 'COMPLETED' : 'NOT_PLANNED' };
+}
+
 /**
  * Adds mentions from other issues, pull requests, and commits, some from another repository.
  * It draws from its own random stream and its own ids, so every other part of the inbox stays the same for a seed.
@@ -2165,7 +2180,7 @@ function addReferences(r: Random, threads: MockThread[]) {
           type: 'cross-referenced',
           id: id('XR'),
           actor,
-          source: { kind, number, title: r.pick(referenceTitles), nameWithOwner, htmlUrl },
+          source: { kind, number, title: r.pick(referenceTitles), nameWithOwner, htmlUrl, ...referenceState(kind, number) },
           isCrossRepository: crossRepository,
           // Only a pull request can close an issue. Chosen by the kinds and number, not drawn, so it leaves the seeded stream alone.
           willCloseTarget: conversation.kind === 'issue' && kind === 'pullRequest' && number % 2 === 0,
@@ -3438,9 +3453,14 @@ function compareThreads(a: MockThread, b: MockThread): number {
 }
 
 /** Bot accounts, by their GraphQL login (REST adds a `[bot]` suffix). */
-type BotLogin = 'dependabot' | 'renovate' | 'github-actions' | 'codecov';
+const BOT_LOGINS = ['dependabot', 'renovate', 'github-actions', 'codecov'] as const;
+type BotLogin = (typeof BOT_LOGINS)[number];
 const BOT_THREAD_ID_BASE = 1_950_000_000;
 const BOT_RELEASE_ID = 700_000_001;
+
+export function isBotLogin(login: string): boolean {
+  return BOT_LOGINS.some((bot) => bot === login);
+}
 
 function botAuthor(login: BotLogin): MockAuthor {
   return { login, avatarUrl: mockAvatarUrl(login), isBot: true };

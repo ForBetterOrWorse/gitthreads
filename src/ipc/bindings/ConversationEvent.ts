@@ -11,12 +11,13 @@ import type { LinkedDiscussion } from "./LinkedDiscussion";
 import type { LinkedProject } from "./LinkedProject";
 import type { LinkedSubject } from "./LinkedSubject";
 import type { LockReason } from "./LockReason";
+import type { SubjectState } from "./SubjectState";
 
 export type ConversationEvent = { type: EventTag, id: string, 
 /**
  * The login of who caused the event. `None` when GitHub no longer returns that account, or, for an auto-merge event, when neither the user who turned it on or off nor the actor is returned (GitHub turned auto-merge off itself).
  */
-actor: string | null, actorAvatarUrl: string | null, createdAt: string, } & ({ "event": "merged", commit: LinkedCommit | null, refName: string | null, } | { "event": "closed", closeReason: CloseReason | null, closer: Closer | null, duplicateOf: LinkedSubject | null, } | { "event": "reopened" } | { "event": "reviewRequested", subject: string | null, } | { "event": "assigned", subject: string | null, } | { "event": "headRefForcePushed", refName: string | null, beforeOid: string | null, afterOid: string | null, } | { "event": "readyForReview" } | { "event": "convertToDraft" } | { "event": "connected", linked: LinkedSubject, } | { "event": "disconnected", linked: LinkedSubject, } | { "event": "crossReferenced", source: LinkedSubject, willCloseTarget: boolean, } | { "event": "referenced", commit: LinkedCommit, 
+actor: string | null, actorAvatarUrl: string | null, actorIsBot: boolean, createdAt: string, } & ({ "event": "merged", commit: LinkedCommit | null, refName: string | null, } | { "event": "closed", closeReason: CloseReason | null, closer: Closer | null, duplicateOf: LinkedSubject | null, } | { "event": "reopened" } | { "event": "reviewRequested", subject: string | null, } | { "event": "assigned", subject: string | null, } | { "event": "headRefForcePushed", refName: string | null, beforeOid: string | null, afterOid: string | null, } | { "event": "readyForReview" } | { "event": "convertToDraft" } | { "event": "connected", linked: LinkedSubject, } | { "event": "disconnected", linked: LinkedSubject, } | { "event": "crossReferenced", source: LinkedSubject, sourceState: SubjectState | null, sourceCloseReason: CloseReason | null, willCloseTarget: boolean, } | { "event": "referenced", commit: LinkedCommit, 
 /**
  * The GitHub account of the commit's author. `None` when the author's email matches no account.
  */

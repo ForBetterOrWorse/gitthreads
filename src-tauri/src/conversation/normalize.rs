@@ -7,14 +7,16 @@ use serde::Deserialize;
 
 use super::checks::rollup_state;
 use super::sanitize::sanitize_html;
+use crate::classify::attention::StateChange;
 use crate::dto::{
     AuthorAssociation, AutoMergeMethod, BlockDuration, CloseReason, Closer, CommitTag,
     Conversation, ConversationAuthor, ConversationBranch, ConversationCommit, ConversationEntry,
     ConversationEvent, ConversationItem, ConversationKind, ConversationLabel, ConversationState,
     DuplicateSide, EntryKind, EventKind, EventTag, LinkedCommit, LinkedDiscussion, LinkedProject,
     LinkedSubject, LinkedSubjectKind, LockReason, Minimized, ProjectEvents, SanitizedHtml,
+    SubjectState,
 };
-use crate::github::graphql::{IssueStatus, close_reason};
+use crate::github::graphql::{IssueStatus, close_reason, drop_close_of_merge, subject_state};
 use crate::github::head_branch::{HeadBranchFacts, HeadRef, can_push};
 use crate::links::is_github_url;
 
@@ -24,7 +26,7 @@ pub const REVIEW_COMMENT_LIMIT: i64 = 50;
 /// The output format of the normalizers. A cached conversation written in another format is fetched
 /// again, so bump this whenever an old cached payload would show less than a fresh fetch, or
 /// something wrong.
-pub const CONVERSATION_FORMAT: i64 = 22;
+pub const CONVERSATION_FORMAT: i64 = 23;
 /// The reply count the discussion query fetches per comment. A comment with more shows "More on
 /// GitHub".
 pub const DISCUSSION_REPLY_LIMIT: i64 = 50;
@@ -61,6 +63,9 @@ pub struct RawAuthor {
 pub struct RawActor {
     pub login: String,
     pub avatar_url: Option<String>,
+    /// `"Bot"` or `"User"`. Only an event's `actor` selects it.
+    #[serde(rename = "__typename")]
+    pub typename: Option<String>,
 }
 
 /// A requested reviewer or an assignee. A user, bot, mannequin, or organization has a `login`; a team has a
@@ -177,6 +182,11 @@ pub struct RawReferenced {
     pub title: Option<String>,
     pub url: Option<String>,
     pub repository: Option<RawRepositoryName>,
+    /// Only the source of a `CrossReferencedEvent` requests its state. The two states are different
+    /// enums in GitHub's schema, so each is requested under its own name.
+    pub issue_state: Option<String>,
+    pub pull_request_state: Option<String>,
+    pub state_reason: Option<String>,
 }
 
 /// What closed an issue or pull request: a commit, a pull request, or a project. A project carries
@@ -887,15 +897,28 @@ fn event_kind(timeline: &TimelineOf, node: &mut RawNode) -> Option<EventKind> {
                 EventKind::Disconnected { linked }
             }
         }
-        "CrossReferencedEvent" => EventKind::CrossReferenced {
-            source: linked_subject(
-                timeline.own_id,
-                node.source.take(),
-                None,
-                node.is_cross_repository.unwrap_or(false),
-            )?,
-            will_close_target: node.will_close_target.unwrap_or(false),
-        },
+        "CrossReferencedEvent" => {
+            let source = node.source.take()?;
+            let source_state = source
+                .issue_state
+                .as_deref()
+                .or(source.pull_request_state.as_deref())
+                .and_then(subject_state)
+                .filter(|state| *state != SubjectState::Open);
+            let source_close_reason = close_reason(source.state_reason.as_deref())
+                .filter(|_| source_state == Some(SubjectState::Closed));
+            EventKind::CrossReferenced {
+                source: linked_subject(
+                    timeline.own_id,
+                    Some(source),
+                    None,
+                    node.is_cross_repository.unwrap_or(false),
+                )?,
+                source_state,
+                source_close_reason,
+                will_close_target: node.will_close_target.unwrap_or(false),
+            }
+        }
         "ReferencedEvent" => {
             let commit = node.referenced_commit.take()?;
             let (author_name, user) = commit
@@ -1215,6 +1238,9 @@ fn timeline_item(
             .or(node.disabler)
             .or(node.enqueuer)
             .or(node.actor);
+        let actor_is_bot = actor
+            .as_ref()
+            .is_some_and(|actor| actor.typename.as_deref() == Some("Bot"));
         let actor_avatar_url = actor.as_ref().and_then(|actor| actor.avatar_url.clone());
         return Some(ConversationItem::Event(ConversationEvent {
             tag: EventTag::Event,
@@ -1223,6 +1249,7 @@ fn timeline_item(
             // An auto-merge row names the user who turned it on or off, as GitHub's row does. The actor covers a payload without one.
             actor: actor.map(|actor| actor.login),
             actor_avatar_url,
+            actor_is_bot,
             created_at: node.created_at.unwrap_or_default(),
         }));
     }
@@ -1284,26 +1311,6 @@ fn timeline_items(meta: &ThreadMeta, of: &TimelineOf, timeline: Timeline) -> Vec
         .into_iter()
         .filter_map(|node| timeline_item(meta, of, &previous_states, node))
         .collect()
-}
-
-/// GitHub records a merge as a merged event and a closed event with the same timestamp, and shows
-/// only the merge.
-fn drop_closed_events_at_merge(items: &mut Vec<ConversationItem>) {
-    let merged_at: Vec<String> = items
-        .iter()
-        .filter_map(|item| match item {
-            ConversationItem::Event(event) if matches!(event.kind, EventKind::Merged { .. }) => {
-                Some(event.created_at.clone())
-            }
-            _ => None,
-        })
-        .collect();
-    items.retain(|item| match item {
-        ConversationItem::Event(event) if matches!(event.kind, EventKind::Closed { .. }) => {
-            !merged_at.contains(&event.created_at)
-        }
-        _ => true,
-    });
 }
 
 fn subject_labels(labels: Option<RawSubjectLabels>) -> Vec<ConversationLabel> {
@@ -1430,7 +1437,15 @@ pub fn normalize_pull_request_with_project_events(
         repository: &meta.repository,
     };
     items.extend(timeline_items(meta, &of, pull_request.timeline_items));
-    drop_closed_events_at_merge(&mut items);
+    drop_close_of_merge(&mut items, |item| match item {
+        ConversationItem::Event(event) => match event.kind {
+            EventKind::Merged { .. } => Some(StateChange::Merged),
+            EventKind::Closed { .. } => Some(StateChange::Closed),
+            EventKind::Reopened => Some(StateChange::Reopened),
+            _ => None,
+        },
+        _ => None,
+    });
     let project_events = if include_project_events {
         ProjectEvents::Included
     } else {
@@ -2021,10 +2036,10 @@ mod tests {
     }
 
     #[test]
-    fn should_drop_the_closed_event_that_a_merge_records_at_the_same_time() {
+    fn should_drop_the_closed_event_that_a_merge_records_a_second_later() {
         let nodes = vec![
             merged_node("ME_1", "2026-11-15T12:00:00Z"),
-            closed_node("CE_1", "2026-11-15T12:00:00Z", Some("COMPLETED")),
+            closed_node("CE_1", "2026-11-15T12:00:01Z", Some("COMPLETED")),
         ];
         let conversation = normalize_pull_request(&meta(), pull_request(json!({}), nodes));
         assert_eq!(
@@ -2712,6 +2727,8 @@ mod tests {
                         repository: None,
                         url: "https://github.com/o/r/issues/9".into(),
                     },
+                    source_state: None,
+                    source_close_reason: None,
                     will_close_target: false,
                 },
             ),
@@ -2726,6 +2743,8 @@ mod tests {
                         repository: Some("x/y".into()),
                         url: "https://github.com/x/y/issues/4".into(),
                     },
+                    source_state: None,
+                    source_close_reason: None,
                     will_close_target: true,
                 },
             ),
@@ -2775,6 +2794,62 @@ mod tests {
             }
             let conversation = normalize_pull_request(&meta(), pull_request(json!({}), vec![node]));
             assert_eq!(kind_of(&conversation), expected, "{typename}");
+        }
+    }
+
+    #[test]
+    fn should_give_a_cross_reference_the_state_of_a_source_that_ended() {
+        let issue_source = |state: &str, reason: Option<&str>| {
+            let mut side = linked_side("Issue", "I_9", 9, "o/r");
+            side["issueState"] = json!(state);
+            side["stateReason"] = json!(reason);
+            side
+        };
+        let pull_request_source = |state: &str| {
+            let mut side = linked_side("PullRequest", "PR_9", 9, "o/r");
+            side["pullRequestState"] = json!(state);
+            side
+        };
+        let cases = [
+            (
+                pull_request_source("MERGED"),
+                Some(SubjectState::Merged),
+                None,
+            ),
+            (
+                pull_request_source("CLOSED"),
+                Some(SubjectState::Closed),
+                None,
+            ),
+            (pull_request_source("OPEN"), None, None),
+            (
+                issue_source("CLOSED", Some("COMPLETED")),
+                Some(SubjectState::Closed),
+                Some(CloseReason::Completed),
+            ),
+            (
+                issue_source("CLOSED", Some("NOT_PLANNED")),
+                Some(SubjectState::Closed),
+                Some(CloseReason::NotPlanned),
+            ),
+            (issue_source("OPEN", Some("REOPENED")), None, None),
+        ];
+        for (source, state, reason) in cases {
+            let node = subject_event("CrossReferencedEvent", "source", source.clone());
+            let conversation = normalize_issue(&meta(), issue("OPEN", vec![node]));
+            let EventKind::CrossReferenced {
+                source_state,
+                source_close_reason,
+                ..
+            } = kind_of(&conversation)
+            else {
+                panic!("expected a cross-reference");
+            };
+            assert_eq!(
+                (source_state, source_close_reason),
+                (state, reason),
+                "{source}"
+            );
         }
     }
 
@@ -3117,6 +3192,18 @@ mod tests {
             events[1].actor_avatar_url.as_deref(),
             Some("https://avatars.githubusercontent.com/alice")
         );
+    }
+
+    #[test]
+    fn should_flag_an_event_caused_by_a_bot() {
+        for (typename, is_bot) in [("Bot", true), ("User", false)] {
+            let mut labeled = event_node("LabeledEvent", "EV_1");
+            labeled["label"] = json!({"name": "dependencies"});
+            labeled["actor"] = json!({"__typename": typename, "login": "dependabot"});
+            let conversation =
+                normalize_pull_request(&meta(), pull_request(json!({}), vec![labeled]));
+            assert_eq!(event_of(&conversation.items[1]).actor_is_bot, is_bot);
+        }
     }
 
     #[test]

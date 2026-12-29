@@ -63,15 +63,17 @@ import type { LinkedCommit } from '../../ipc/bindings/LinkedCommit';
 import type { LinkedDiscussion } from '../../ipc/bindings/LinkedDiscussion';
 import type { LinkedProject } from '../../ipc/bindings/LinkedProject';
 import type { LinkedSubject } from '../../ipc/bindings/LinkedSubject';
+import type { SubjectState } from '../../ipc/bindings/SubjectState';
 import { AuthorTag } from '../author-tag';
 import { InlineCode } from '../inline-code';
 import { LinkDelegation } from '../link-delegation';
 import { SanitizedHtml } from '../sanitized-html';
 import { collapseToEvents, condenseLongThread, expandRuns, foldEnd, isEntry, SHOWN_AT_EACH_END, type Segment } from './collapse-to-events';
 import { CommitCheckMark } from './commit-check-mark';
-import { groupTimeline, type LabelSegment } from './group-timeline';
+import { groupTimeline, type LabelSegment, type TimelineUnit } from './group-timeline';
 import { markMentions } from './mark-mentions';
 import { MinimizedComment } from './minimized-comment';
+import { SubjectStateLabel } from './subject-state-label';
 import { Link } from '../link';
 import { sizedAvatarUrl } from '../sized-avatar-url';
 import { type DiffLine, parseDiffHunk } from './diff-hunk';
@@ -221,7 +223,7 @@ const CLOSED_AS: Record<CloseReason, string> = {
 };
 
 /** The title of an issue or pull request, then its `#12` (`owner/repo#12` in another repository) in muted text, on a line under the event. */
-function LinkedReference({ linked }: { linked: LinkedSubject }) {
+function LinkedReference({ linked, state = null, closeReason = null }: { linked: LinkedSubject; state?: SubjectState | null; closeReason?: CloseReason | null }) {
   return (
     <span className={styles.linkedReference}>
       <Link href={linked.url} underline className={styles.linkedTitle}>
@@ -230,6 +232,7 @@ function LinkedReference({ linked }: { linked: LinkedSubject }) {
           {linked.repository ?? ''}#{linked.number}
         </span>
       </Link>
+      {state !== null && <SubjectStateLabel kind={linked.kind} state={state} closeReason={closeReason} size="small" />}
     </span>
   );
 }
@@ -327,7 +330,7 @@ function forcePush(event: { refName: string | null; beforeOid: string | null; af
 }
 
 /** GitHub's timeline wording. A reviewer or assignee GitHub no longer returns reads as ghost, like a deleted account. */
-function eventVerb(event: ConversationEvent): ReactNode {
+function eventVerb(event: ConversationEvent, kind: ConversationKind): ReactNode {
   switch (event.event) {
     case 'merged':
       return (
@@ -445,8 +448,10 @@ function eventVerb(event: ConversationEvent): ReactNode {
       return event.linked.kind === 'pullRequest' ? 'linked a pull request that will close this issue' : 'linked an issue that may be closed by this pull request';
     case 'disconnected':
       return event.linked.kind === 'pullRequest' ? 'removed a link to a pull request' : 'removed a link to an issue';
-    case 'crossReferenced':
-      return event.willCloseTarget ? 'mentioned this in a pull request that will close it' : 'mentioned this';
+    case 'crossReferenced': {
+      const mentioned = `mentioned this ${kind === 'pullRequest' ? 'pull request' : 'issue'}`;
+      return event.willCloseTarget ? `${mentioned} in a pull request that will close it` : mentioned;
+    }
     case 'headRefDeleted':
       return (
         <>
@@ -846,12 +851,12 @@ function ReviewDiff({ hunk }: { hunk: string }) {
   );
 }
 
-/** The login of a comment or review author, with GitHub's bot label after a GitHub App account. Event lines show the login alone, as on GitHub. */
-function AuthorName({ author }: { author: ConversationAuthor }) {
+/** The login of whoever wrote a post or caused an event, with GitHub's bot label after a GitHub App account. */
+function AccountName({ login, isBot }: Pick<ConversationAuthor, 'login' | 'isBot'>) {
   return (
     <>
-      <span className={styles.identity}>{author.login}</span>
-      {author.isBot && (
+      <span className={styles.identity}>{login}</span>
+      {isBot && (
         <>
           {' '}
           <Label variant="secondary">Bot</Label>
@@ -891,7 +896,7 @@ function CommentBox({ entry, childSegments, htmlUrl, firstNewId, expansion, revi
             <Stack direction="horizontal" wrap="wrap" align="center" gap="condensed" paddingBlock="condensed" paddingInline="normal" className={styles.boxHeader}>
               {/* The avatar beside the box takes over from 768px. This one is decorative: the login follows it. */}
               {headerAvatar && <Avatar loading="lazy" className={styles.headerAvatar} src={sizedAvatarUrl(author.avatarUrl)} size={24} alt="" />}
-              <AuthorName author={author} />
+              <AccountName login={author.login} isBot={author.isBot} />
               {reviewCommentHeader ? <span>left a comment</span> : <RelativeTime date={new Date(entry.createdAt)} />}
               {state && (
                 <Label variant={state.variant}>
@@ -1030,7 +1035,7 @@ function ThreadComment({ entry, focusId = null, isFirstNew = false }: { entry: C
           header={
             <div className={styles.threadHeader}>
               <Avatar loading="lazy" className={styles.threadHeaderAvatar} src={sizedAvatarUrl(author.avatarUrl)} size={24} alt="" />
-              <AuthorName author={author} /> <RelativeTime date={new Date(entry.createdAt)} />
+              <AccountName login={author.login} isBot={author.isBot} /> <RelativeTime date={new Date(entry.createdAt)} />
               <HeaderTag author={author} />
             </div>
           }
@@ -1063,7 +1068,7 @@ function ReviewActivity({ entry, childSegments, htmlUrl, firstNewId, expansion, 
       <Timeline.Badge variant={activity.variant}>{activity.icon}</Timeline.Badge>
       <Timeline.Body className={styles.reviewBody}>
         <div>
-          <AuthorName author={author} />{' '}
+          <AccountName login={author.login} isBot={author.isBot} />{' '}
           <span>
             {activity.text}
             {entry.onBehalfOf.length > 0 && (
@@ -1105,20 +1110,12 @@ function ChildSegment({ segment, firstNewId, expansion }: { segment: Segment; fi
       if (isEntry(item)) {
         return <ThreadComment entry={item} focusId={expansion.focusId} isFirstNew={item.id === firstNewId} />;
       }
-      if (item.type === 'commit') {
-        throw new Error('A commit is never nested');
-      }
-      return (
-        <li {...focusProps(item.id, expansion.focusId)}>
-          {item.id === firstNewId && <NewDivider />}
-          <EventLine event={item} />
-        </li>
-      );
+      throw new Error('Only an entry is ever nested');
     }
   }
 }
 
-function EventLine({ event }: { event: ConversationEvent }) {
+function EventLine({ event, kind }: { event: ConversationEvent; kind: ConversationKind }) {
   // GitHub draws a commit that references this conversation as a commit row, with no actor or verb.
   if (event.event === 'referenced') {
     return <CommitLine commit={event.commit} author={event.author} authorName={event.authorName} />;
@@ -1126,9 +1123,9 @@ function EventLine({ event }: { event: ConversationEvent }) {
   return (
     <span className={styles.eventText}>
       <EventAvatar url={event.actorAvatarUrl} />
-      <span className={styles.identity}>{event.actor ?? GHOST.login}</span> {eventVerb(event)} <RelativeTime date={new Date(event.createdAt)} />
+      <AccountName login={event.actor ?? GHOST.login} isBot={event.actorIsBot} /> {eventVerb(event, kind)} <RelativeTime date={new Date(event.createdAt)} />
       {(event.event === 'connected' || event.event === 'disconnected') && <LinkedReference linked={event.linked} />}
-      {event.event === 'crossReferenced' && <LinkedReference linked={event.source} />}
+      {event.event === 'crossReferenced' && <LinkedReference linked={event.source} state={event.sourceState} closeReason={event.sourceCloseReason} />}
       {event.event === 'renamedTitle' && (
         <span className={styles.titleChange}>
           <del>{event.previousTitle}</del>
@@ -1159,7 +1156,7 @@ function LabelsLine({ changes }: { changes: LabelSegment[] }) {
   return (
     <span className={styles.eventText}>
       <EventAvatar url={first.actorAvatarUrl} />
-      <span className={styles.identity}>{first.actor ?? GHOST.login}</span>
+      <AccountName login={first.actor ?? GHOST.login} isBot={first.actorIsBot} />
       {added.length > 0 && <> added{pills(added)}</>}
       {added.length > 0 && removed.length > 0 && ' and'}
       {removed.length > 0 && <> removed{pills(removed)}</>} labels <RelativeTime date={new Date(first.createdAt)} />
@@ -1202,6 +1199,28 @@ function CommitRow({ commit, headCommit, focusId, condensed }: { commit: Convers
 
 /** The pull request's head commit and its current overall check result. A `null` state means it has no checks. */
 export type HeadCommit = { oid: string; state: CheckRollupState | null };
+
+function firstItemId(unit: TimelineUnit): string | null {
+  switch (unit.kind) {
+    case 'commits':
+      return unit.commits[0].item.id;
+    case 'labels':
+      return unit.changes[0].item.id;
+    case 'segment':
+      return unit.segment.kind === 'shown' ? unit.segment.item.id : null;
+  }
+}
+
+/** Whether GitHub's line under a pull request's merge or close shows: something follows the event, and it doesn't start with a line of its own. GitHub draws none on an issue. */
+function hasBreakAfter(kind: ConversationKind, unit: TimelineUnit, next: TimelineUnit | undefined, firstNewId: string | null): boolean {
+  const event = unit.kind === 'segment' && unit.segment.kind === 'shown' && unit.segment.item.type === 'event' ? unit.segment.item.event : null;
+  const endsPullRequest = kind === 'pullRequest' && (event === 'merged' || event === 'closed');
+  if (!endsPullRequest || next === undefined) {
+    return false;
+  }
+  const isHiddenRun = next.kind === 'segment' && next.segment.kind === 'hidden';
+  return !isHiddenRun && (firstNewId === null || firstItemId(next) !== firstNewId);
+}
 
 type ConversationTimelineProps = {
   conversation: Conversation;
@@ -1338,10 +1357,11 @@ export const ConversationTimeline = memo(function ConversationTimeline({ convers
                 <Timeline.Item {...focusProps(item.id, focusId)} className={styles.eventItem}>
                   <EventBadge kind={conversation.kind} event={item} />
                   <Timeline.Body>
-                    <EventLine event={item} />
+                    <EventLine event={item} kind={conversation.kind} />
                   </Timeline.Body>
                 </Timeline.Item>
               )}
+              {hasBreakAfter(conversation.kind, unit, units[index + 1] as TimelineUnit | undefined, firstNewId) && <Timeline.Break className={styles.timelineBreak} aria-hidden="true" />}
             </Fragment>
           );
         })}

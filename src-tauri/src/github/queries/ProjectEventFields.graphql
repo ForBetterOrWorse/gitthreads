@@ -2,6 +2,7 @@
   id
   createdAt
   actor {
+    __typename
     login
     avatarUrl
   }
@@ -14,6 +15,7 @@
   id
   createdAt
   actor {
+    __typename
     login
     avatarUrl
   }
@@ -26,6 +28,7 @@
   id
   createdAt
   actor {
+    __typename
     login
     avatarUrl
   }

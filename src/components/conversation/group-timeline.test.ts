@@ -11,11 +11,11 @@ function commit(id: string, login: string | null = 'octocat', authorName: string
 }
 
 function label(id: string, kind: 'labeled' | 'unlabeled' = 'labeled', actor: string | null = 'hubot', createdAt = '2026-06-01T13:00:00Z'): Segment {
-  const item: ConversationEvent = { type: 'event', id, actor, actorAvatarUrl: null, createdAt, event: kind, label: `label-${id}` };
+  const item: ConversationEvent = { type: 'event', id, actor, actorAvatarUrl: null, actorIsBot: false, createdAt, event: kind, label: `label-${id}` };
   return { kind: 'shown', item, children: [] };
 }
 
-const mergedEvent: ConversationEvent = { type: 'event', id: 'e1', actor: 'hubot', actorAvatarUrl: null, createdAt: '2026-06-01T13:00:00Z', event: 'merged', commit: null, refName: null };
+const mergedEvent: ConversationEvent = { type: 'event', id: 'e1', actor: 'hubot', actorAvatarUrl: null, actorIsBot: false, createdAt: '2026-06-01T13:00:00Z', event: 'merged', commit: null, refName: null };
 const event: Segment = { kind: 'shown', item: mergedEvent, children: [] };
 const hidden: Segment = { kind: 'hidden', items: [{ ...mergedEvent, id: 'h1' }] };
 const unavailable: Segment = { kind: 'unavailable', event: { id: 'gone', createdAt: '2026-06-01T13:00:00Z' } };

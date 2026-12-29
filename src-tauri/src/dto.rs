@@ -1776,8 +1776,11 @@ pub enum EventKind {
         linked: LinkedSubject,
     },
     /// Another issue or pull request mentioned this one. `will_close_target` is true when the mention closes this conversation on merge.
+    /// `source_state` is `None` while the source is open: its merge or close doesn't update this conversation, so a saved "open" could be wrong. `source_close_reason` is set only on a closed issue.
     CrossReferenced {
         source: LinkedSubject,
+        source_state: Option<SubjectState>,
+        source_close_reason: Option<CloseReason>,
         will_close_target: bool,
     },
     /// A commit mentioned this conversation.
@@ -2067,6 +2070,7 @@ pub struct ConversationEvent {
     /// The login of who caused the event. `None` when GitHub no longer returns that account, or, for an auto-merge event, when neither the user who turned it on or off nor the actor is returned (GitHub turned auto-merge off itself).
     pub actor: Option<String>,
     pub actor_avatar_url: Option<String>,
+    pub actor_is_bot: bool,
     pub created_at: String,
 }
 

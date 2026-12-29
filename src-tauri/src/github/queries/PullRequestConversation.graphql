@@ -198,6 +198,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -215,6 +216,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -223,6 +225,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -231,6 +234,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -282,6 +286,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -333,6 +338,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -347,6 +353,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -374,6 +381,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -382,6 +390,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -405,6 +414,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -416,6 +426,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -427,6 +438,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -436,6 +448,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -445,6 +458,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -455,6 +469,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -478,6 +493,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -488,6 +504,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -511,6 +528,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -535,6 +553,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -547,6 +566,8 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
                 number
                 title
                 url
+                issueState: state
+                stateReason
                 repository {
                   nameWithOwner
                 }
@@ -556,6 +577,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
                 number
                 title
                 url
+                pullRequestState: state
                 repository {
                   nameWithOwner
                 }
@@ -566,6 +588,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -590,6 +613,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -599,6 +623,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -607,6 +632,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -616,6 +642,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -627,6 +654,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -639,6 +667,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -651,6 +680,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -663,6 +693,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -676,6 +707,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -727,6 +759,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -778,6 +811,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -790,6 +824,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -799,6 +834,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -808,6 +844,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -817,6 +854,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -826,6 +864,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -843,6 +882,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -853,6 +893,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -863,6 +904,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -874,6 +916,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -886,6 +929,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -897,6 +941,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -908,6 +953,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -919,6 +965,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -930,6 +977,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }

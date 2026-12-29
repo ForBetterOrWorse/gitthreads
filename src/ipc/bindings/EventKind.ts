@@ -10,11 +10,12 @@ import type { LinkedDiscussion } from "./LinkedDiscussion";
 import type { LinkedProject } from "./LinkedProject";
 import type { LinkedSubject } from "./LinkedSubject";
 import type { LockReason } from "./LockReason";
+import type { SubjectState } from "./SubjectState";
 
 /**
  * What a timeline event records, with the data its line shows. The `event` key names the kind.
  */
-export type EventKind = { "event": "merged", commit: LinkedCommit | null, refName: string | null, } | { "event": "closed", closeReason: CloseReason | null, closer: Closer | null, duplicateOf: LinkedSubject | null, } | { "event": "reopened" } | { "event": "reviewRequested", subject: string | null, } | { "event": "assigned", subject: string | null, } | { "event": "headRefForcePushed", refName: string | null, beforeOid: string | null, afterOid: string | null, } | { "event": "readyForReview" } | { "event": "convertToDraft" } | { "event": "connected", linked: LinkedSubject, } | { "event": "disconnected", linked: LinkedSubject, } | { "event": "crossReferenced", source: LinkedSubject, willCloseTarget: boolean, } | { "event": "referenced", commit: LinkedCommit, 
+export type EventKind = { "event": "merged", commit: LinkedCommit | null, refName: string | null, } | { "event": "closed", closeReason: CloseReason | null, closer: Closer | null, duplicateOf: LinkedSubject | null, } | { "event": "reopened" } | { "event": "reviewRequested", subject: string | null, } | { "event": "assigned", subject: string | null, } | { "event": "headRefForcePushed", refName: string | null, beforeOid: string | null, afterOid: string | null, } | { "event": "readyForReview" } | { "event": "convertToDraft" } | { "event": "connected", linked: LinkedSubject, } | { "event": "disconnected", linked: LinkedSubject, } | { "event": "crossReferenced", source: LinkedSubject, sourceState: SubjectState | null, sourceCloseReason: CloseReason | null, willCloseTarget: boolean, } | { "event": "referenced", commit: LinkedCommit, 
 /**
  * The GitHub account of the commit's author. `None` when the author's email matches no account.
  */

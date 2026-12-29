@@ -42,6 +42,7 @@ fragment PullRequestTimelinePage on PullRequestTimelineItemsConnection {
       id
       createdAt
       actor {
+        __typename
         login
       }
       requestedReviewer {
@@ -58,6 +59,7 @@ fragment PullRequestTimelinePage on PullRequestTimelineItemsConnection {
       id
       createdAt
       actor {
+        __typename
         login
       }
       assignee {
@@ -71,6 +73,7 @@ fragment PullRequestTimelinePage on PullRequestTimelineItemsConnection {
       id
       createdAt
       actor {
+        __typename
         login
       }
     }
@@ -78,6 +81,7 @@ fragment PullRequestTimelinePage on PullRequestTimelineItemsConnection {
       id
       createdAt
       actor {
+        __typename
         login
       }
     }
@@ -85,6 +89,7 @@ fragment PullRequestTimelinePage on PullRequestTimelineItemsConnection {
       id
       createdAt
       actor {
+        __typename
         login
       }
     }
