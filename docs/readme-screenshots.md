@@ -39,7 +39,9 @@ All of them are in `docs/images/`. The feature images use the dark dimmed theme,
 
 ## Take the images
 
-Start a dev server, or use the one already running (`docs/development.md`, "Check the UI in a browser"). Then drive the page from a Node script with Playwright, run from the repository root:
+Start a dev server, or use the one already running (`docs/development.md`, "Check the UI in a browser"). Then drive the page from a Node script with Playwright.
+
+Playwright isn't a dependency of this project. Install it with its Chromium browser in a folder outside the repository, and keep the script there. Run the script from the repository root, because it loads the sample data by a path relative to it.
 
 - **Window:** open the page with `browser.newContext({ viewport: { width: 1320, height: 825 }, deviceScaleFactor: 2, colorScheme: 'dark' })`. Leave out any title bar, because the frame adds one.
 - **A new browser context for each image,** because opening a thread marks it as read and changes the counts.
@@ -101,6 +103,8 @@ Before each shot:
 1. Wait for the content. For a pull request, that includes the checks box at the end of the conversation. `need-attention.png` has no checks box, because it shows only the mentions, so wait for the last mention.
 2. Move the pointer to the top edge (`page.mouse.move(700, 0)`), so no row shows its hover buttons.
 3. Wait about a second for animations to end.
+
+Then save the image with `page.screenshot({ path })`.
 
 ## Frame the images
 
