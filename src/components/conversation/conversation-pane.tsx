@@ -5,10 +5,11 @@ import { isNotificationEvent, isThreadUnread, isWholeThread } from '../../inbox/
 import { runTriageAction } from '../../inbox/run-triage-action';
 import { itemKey, listNoun, resolveItem } from '../../inbox/select-items';
 import { lookupThreads, useInboxStore } from '../../store/inbox-store';
-import { useRestoredContentScroll, useRestoreStore } from '../../store/restore-store';
+import { isRestoring, useRestoredContentScroll, useRestoreStore } from '../../store/restore-store';
 import { useSessionStore } from '../../store/session-store';
 import { useSyncStore } from '../../store/sync-store';
-import { useViewStore } from '../../store/view-store';
+import { type MarkedRead, useViewStore } from '../../store/view-store';
+import { useWindowFocusStore } from '../../store/window-focus-store';
 import { type ActionId, type DescribableError, type ErrorEntry, describeGithubError, REPLIES_MISSING } from '../feedback/github-errors';
 import type { Message, MessageAction } from '../feedback/message';
 import { MessageBanner } from '../feedback/message-banner';
@@ -99,7 +100,15 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   const collapse = useMemo(() => (attention !== null && eventCategory !== null ? { events: attention.events, expanded: expansion.expanded, onExpand: expansion.expand } : undefined), [attention, eventCategory, expansion.expanded, expansion.expand]);
   // An event item shows the whole thread once every hidden run is expanded, or when its events leave nothing hidden.
   const showsWholeThread = eventCategory === null || expansion.view === 'expanded' || expansion.view === 'nothing-hidden';
-  const markedFor = useRef<{ key: string; wholeThread: boolean } | null>(null);
+  // A pane that mounts in a restored page goes on from what the replaced page had marked, so a thread the user marked unread stays unread.
+  const [restored] = useState(() => isRestoring(useRestoreStore.getState()));
+  const markedFor = useRef<MarkedRead | null>(restored ? useViewStore.getState().markedRead : null);
+  const setMarkedFor = useCallback((marked: MarkedRead | null) => {
+    markedFor.current = marked;
+    useViewStore.setState({ markedRead: marked });
+  }, []);
+  const userReturned = useRef(!restored);
+  const windowFocused = useWindowFocusStore((state) => state.focused);
   const heldRead = useRef<{ key: string; lastGoodSync: string | null } | null>(null);
   const lastGoodSync = useSyncStore((state) => state.syncStatus?.lastUpdatedAt ?? null);
   const capturedWhileHeld = useRef(false);
@@ -179,14 +188,23 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   // so activity that arrived meanwhile has reached the inbox and the new-updates check sees it. A thread closed before then sends none.
   // The read also waits for a conversation GitHub confirmed, because a failed load or a saved copy it never confirmed may lack the
   // activity that made the thread unread. So may a conversation whose replies didn't load. A thread closed before its conversation loads sends none.
+  // A restored page opened its thread while the user was away, so nothing in it is marked read until the window has focus.
   const confirmed = conversation !== null && !savedCopy && !conversation.repliesMissing;
   useEffect(() => {
+    if (windowFocused) {
+      userReturned.current = true;
+    }
     if (item === null || hasNewUpdates) {
-      markedFor.current = null;
+      if (!restoring) {
+        setMarkedFor(null);
+      }
       return;
     }
     const marked = markedFor.current;
     if (marked?.key === item.key && (marked.wholeThread || !showsWholeThread)) {
+      return;
+    }
+    if (!userReturned.current) {
       return;
     }
     const held = heldRead.current;
@@ -200,7 +218,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
       return;
     }
     heldRead.current = null;
-    markedFor.current = { key: item.key, wholeThread: showsWholeThread };
+    setMarkedFor({ key: item.key, wholeThread: showsWholeThread });
     if (!showsWholeThread) {
       if (attention?.unread) {
         runTriageAction('read', [item.key], { announce: false });
@@ -208,7 +226,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
     } else if (isThreadUnread(item.thread) && !item.thread.isDone) {
       runTriageAction('read', [item.thread.rowKey], { announce: false });
     }
-  }, [item, attention, showsWholeThread, hasNewUpdates, unavailableReason, lastGoodSync, confirmed]);
+  }, [item, attention, showsWholeThread, hasNewUpdates, unavailableReason, lastGoodSync, confirmed, restoring, windowFocused, setMarkedFor]);
 
   if (thread === null) {
     return (

@@ -15,6 +15,7 @@ import { usePreferencesStore } from '../../store/preferences-store';
 import { useSessionStore } from '../../store/session-store';
 import { useSyncStore } from '../../store/sync-store';
 import { useViewStore } from '../../store/view-store';
+import { useWindowFocusStore } from '../../store/window-focus-store';
 import { emitMockEvent, installTauriMocks } from '../../test/tauri-mocks';
 import { setAnnouncer } from '../live-region/announce';
 import { makeCiRun, makeConversation, makeThread } from './conversation-fixtures';
@@ -85,6 +86,26 @@ describe('ConversationPane', () => {
     await screen.findByText('Open');
 
     expect(useViewStore.getState().dividerSince).toEqual(dividerSince);
+  });
+
+  it.each([
+    { name: 'mark a restored unread thread read only once the window has focus', markedRead: null, readsAfterFocus: 1 },
+    { name: 'leave a restored thread unread when the replaced page had already marked it read', markedRead: { key: 't1', wholeThread: true }, readsAfterFocus: 0 },
+  ])('should $name', async ({ markedRead, readsAfterFocus }) => {
+    const markRead = vi.fn(() => ({ threads: [], removedRowKeys: [] }));
+    installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => makeConversation(), mark_read: markRead });
+    useWindowFocusStore.setState({ focused: false });
+    useRestoreStore.setState({ content: 0 });
+    useViewStore.setState({ openId: 't1', markedRead });
+    render(<ConversationPane />);
+    act(() => useInboxStore.setState({ threads: [makeThread({ unread: true })] }));
+    await screen.findByText('Open');
+    await act(async () => undefined);
+    expect(markRead).not.toHaveBeenCalled();
+
+    await act(async () => useWindowFocusStore.setState({ focused: true }));
+
+    expect(markRead).toHaveBeenCalledTimes(readsAfterFocus);
   });
 
   it('should show the header and a loading skeleton while no cache exists', () => {

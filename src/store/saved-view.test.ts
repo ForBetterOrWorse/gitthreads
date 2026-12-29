@@ -44,6 +44,7 @@ describe('saved view', () => {
       focusedId: 'b',
       openId: 'a',
       dividerSince: { rowKey: 'a', since: null },
+      markedRead: { key: 'a', wholeThread: true },
       news: { scope: 'bookmarked' as const, query: 'copilot', filters: { sources: ['blog' as const], readStates: [], labels: [] }, selection: new Set(['p1']), focusedId: 'p1', openId: 'p2' },
     };
     const openedThread = makeThread({ id: 'a', rowKey: 'a', isDone: true });
