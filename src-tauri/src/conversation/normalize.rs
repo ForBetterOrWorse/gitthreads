@@ -22,8 +22,9 @@ const GITHUB_PREFIX: &str = "https://github.com/";
 /// The review comment count the query fetches. A review with more shows "More on GitHub".
 pub const REVIEW_COMMENT_LIMIT: i64 = 50;
 /// The output format of the normalizers. A cached conversation written in another format is fetched
-/// again, so bump this whenever a change would make an old cached payload show less than a fresh fetch.
-pub const CONVERSATION_FORMAT: i64 = 21;
+/// again, so bump this whenever an old cached payload would show less than a fresh fetch, or
+/// something wrong.
+pub const CONVERSATION_FORMAT: i64 = 22;
 /// The reply count the discussion query fetches per comment. A comment with more shows "More on
 /// GitHub".
 pub const DISCUSSION_REPLY_LIMIT: i64 = 50;
@@ -407,7 +408,8 @@ pub struct RawSubjectLabels {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RawProjectEventCount {
-    pub total_count: i64,
+    /// Not `totalCount`, which on a pull request counts every timeline item and ignores `itemTypes`.
+    pub filtered_count: i64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1350,7 +1352,7 @@ pub fn normalize_issue_with_project_events(
         ProjectEvents::Included
     } else {
         ProjectEvents::Hidden {
-            count: issue.project_events.total_count,
+            count: issue.project_events.filtered_count,
         }
     };
     Conversation {
@@ -1433,7 +1435,7 @@ pub fn normalize_pull_request_with_project_events(
         ProjectEvents::Included
     } else {
         ProjectEvents::Hidden {
-            count: pull_request.project_events.total_count,
+            count: pull_request.project_events.filtered_count,
         }
     };
     Conversation {
@@ -1666,7 +1668,7 @@ mod tests {
             "url": "https://github.com/o/r/issues/7",
             "bodyHTML": "<p>It <b>crashes</b></p><script>x()</script>",
             "createdAt": "2026-11-14T09:00:00Z", "author": author_json("carol"),
-            "projectEvents": {"totalCount": 0},
+            "projectEvents": {"filteredCount": 0},
             "timelineItems": timeline(nodes),
         }))
         .unwrap()
@@ -1680,13 +1682,26 @@ mod tests {
             "author": author_json("carol"), "headRefName": "fix-it", "headRefOid": "abc123",
             "headRef": {"id": "REF_1", "name": "fix-it", "target": {"oid": "abc123"}},
             "headRepository": {"nameWithOwner": "o/r", "viewerPermission": "WRITE", "defaultBranchRef": {"name": "main"}},
-            "projectEvents": {"totalCount": 0},
+            "projectEvents": {"filteredCount": 0},
             "timelineItems": timeline(nodes),
         });
         for (key, replacement) in overrides.as_object().unwrap() {
             value[key] = replacement.clone();
         }
         serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn should_count_only_project_events_as_hidden_on_a_pull_request() {
+        let raw = pull_request(
+            json!({"projectEvents": {"totalCount": 14, "filteredCount": 0}}),
+            vec![],
+        );
+        let conversation = normalize_pull_request(&meta(), raw);
+        assert_eq!(
+            conversation.project_events,
+            Some(ProjectEvents::Hidden { count: 0 })
+        );
     }
 
     fn entry_of(item: &ConversationItem) -> &ConversationEntry {

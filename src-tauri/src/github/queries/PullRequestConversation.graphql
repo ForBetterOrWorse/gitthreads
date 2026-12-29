@@ -34,7 +34,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
           PROJECT_V2_ITEM_STATUS_CHANGED_EVENT
         ]
       ) {
-        totalCount
+        filteredCount
       }
       headRefName
       headRefOid

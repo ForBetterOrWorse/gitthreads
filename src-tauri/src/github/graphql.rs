@@ -2176,7 +2176,9 @@ mod tests {
         ];
         for (build, typenames) in cases {
             let default = build(false);
-            assert!(default.contains("projectEvents: timelineItems"));
+            let (_, count) = default.split_once("projectEvents: timelineItems").unwrap();
+            let (_, count) = count.split_once('{').unwrap();
+            assert!(count.trim_start().starts_with("filteredCount"));
             for typename in PROJECT_TYPENAMES {
                 assert!(
                     !default.contains(typename),
