@@ -12,6 +12,7 @@ Source of truth (read before changing behavior):
 - `docs/architecture.md`: module map, how data flows between modules, the rules that hold across files, and the token security boundary.
 - `docs/diagnostic-log.md`: what the diagnostic log records and never records, and when and how to add an event. Read it before adding a failure path.
 - `docs/development.md`: setup, scripts, checks before a commit, local data and how to reset it, the mock server.
+- `docs/readme-screenshots.md`: when and how to add or retake a README screenshot. Read it after a visible change to a screen the README shows.
 - `docs/releasing.md`: release batching, the release workflow, and its keys.
 - `docs/adr/`: why key decisions were made. Before changing a behavior, read the ADRs that cover it and are not `superseded`. `docs/adr/README.md` says when to add one and how.
 
