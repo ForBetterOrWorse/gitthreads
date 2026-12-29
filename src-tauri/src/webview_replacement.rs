@@ -22,9 +22,9 @@ const URGENT_ABOVE_MB: u32 = 600;
 const URGENT_AFTER_UNFOCUSED: Duration = Duration::from_secs(30);
 const URGENT_WAIT: Duration = Duration::from_secs(10 * 60);
 
-/// A new UI's memory peaks briefly, so the reading that says what a replacement left is taken no
-/// sooner than this after the new webview shows.
-const SETTLE: Duration = Duration::from_secs(60);
+/// A new UI's memory can peak for more than a minute, so the reading that says what a replacement
+/// left is taken no sooner than this after the new webview shows.
+const SETTLE: Duration = Duration::from_secs(3 * 60);
 
 const REPLACE_REQUESTED_EVENT: &str = "webview-replace-requested";
 
@@ -365,21 +365,21 @@ mod tests {
     fn should_report_a_replacement_once_from_the_first_settled_reading() {
         let shown = Instant::now() + secs(300);
         let mut schedule = replaced(shown);
-        let early = shown + secs(59);
+        let early = shown + secs(179);
         assert_eq!(schedule.after_reading("content-1", Some(400), early), None);
         assert_eq!(
-            schedule.after_reading("content-1", None, shown + secs(60)),
+            schedule.after_reading("content-1", None, shown + secs(180)),
             None
         );
         assert_eq!(
-            schedule.after_reading("content-1", Some(90), shown + secs(90)),
+            schedule.after_reading("content-1", Some(90), shown + secs(210)),
             Some(Replaced {
                 before_mb: 700,
                 after_mb: 90
             })
         );
         assert_eq!(
-            schedule.after_reading("content-1", Some(95), shown + secs(120)),
+            schedule.after_reading("content-1", Some(95), shown + secs(240)),
             None
         );
     }
@@ -393,7 +393,7 @@ mod tests {
             None
         );
         assert_eq!(
-            schedule.after_reading("content-1", Some(90), shown + secs(90)),
+            schedule.after_reading("content-1", Some(90), shown + secs(210)),
             None
         );
     }
