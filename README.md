@@ -11,6 +11,10 @@
 > [!NOTE]
 > GitThreads is still in beta.
 
+<p align="center">
+  <img src="docs/images/themes.png" alt="One GitThreads window cut diagonally into three themes: light on the left, dark dimmed in the middle, and dark on the right. The sidebar lists Inbox, Priority groups, and repositories with unread counts, the middle column lists threads, and the pull request &quot;Dark mode for email digests #471&quot; is open on the right." width="100%">
+</p>
+
 ## Contents
 
 - [Features](#features)
@@ -30,47 +34,73 @@
   <tr>
     <td width="50%" valign="top">
       <h3>Conversations as threads</h3>
-      Read a whole issue or pull request in one place.
+      Read a whole issue or pull request in one place, with its reviews and checks.
     </td>
-    <td width="50%" valign="top">
-      <h3>Need attention</h3>
-      Mentions, review requests, and assignments get their own groups. Each shows the exact event that needs you, not the entire thread.
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <img src="docs/images/thread.png" alt="GitThreads showing a merged pull request, &quot;docs: update API documentation #32&quot;. The sidebar lists Inbox, Priority groups, and repositories with unread counts, and the middle column lists notifications. The conversation on the right opens with the description, then an approval by one reviewer, then a review comment with a nested reply that shows a code diff." width="100%">
-    </td>
-    <td width="50%" valign="top">
-      <img src="docs/images/need-attention.png" alt="GitThreads with the Need attention group expanded in the sidebar, showing Mentioned you, Mentioned your team, Review requests, Assigned, Approval requests, and Security alerts, each with a count. Mentioned you is selected. On the right, an open pull request shows only the comment that mentions the user, under the notice &quot;Showing comments that mention you&quot; with a Show all button. Other activity is collapsed behind &quot;Load more&quot; rows." width="100%">
-    </td>
-  </tr>
-  <tr>
     <td width="50%" valign="top">
       <h3>New since you last read</h3>
-      An indicator marks where you left off, so you can skip straight to the new comments.
-    </td>
-    <td width="50%" valign="top">
-      <h3>Customizable desktop alerts</h3>
-      Turn alerts on or off for each group, such as Mentioned you or Requested your review.
+      A divider marks where you left off, so you can skip straight to the new activity.
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/images/new-since-last-read.png" alt="GitThreads showing an open issue, &quot;Update documentation for API changes #40&quot;, with its bug report at the top. Further down, a blue &quot;New since you last read&quot; divider separates older events from the newer ones below it: the issue was closed as completed, then reopened." width="100%">
+      <img src="docs/images/conversation.png" alt="GitThreads showing an open pull request, &quot;Show upload progress #482&quot;, with the labels enhancement and frontend. The conversation has the description, an approval, a comment, and a box that says &quot;All checks have passed&quot; above four successful checks." width="100%">
     </td>
     <td width="50%" valign="top">
-      <img src="docs/images/desktop-alerts.png" alt="GitThreads Settings showing desktop alerts for the Priority group. Switches turn Bookmarked, Need attention, Your PRs, and Your issues on or off. Need attention has switches for Mentioned you, Mentioned your team, Review requests, Assigned, Approval requests, and Security alerts, and turning it off stops alerts for every group below it." width="100%">
+      <img src="docs/images/new-since-last-read.png" alt="GitThreads showing the pull request &quot;Rate limit the export API #318&quot;. A blue &quot;New since you last read&quot; divider crosses the middle of the conversation. Above it are older commits and reviews. Below it are a new commit, a comment, and an approval." width="100%">
     </td>
   </tr>
   <tr>
-    <td colspan="2" valign="top">
-      <h3>Multiple themes</h3>
-      Light, dark, and dark dimmed.
-      <br><br>
-      <img src="docs/images/theme-light.png" alt="GitThreads in the light theme, with white and light gray panes. The sidebar, the thread list, and an open issue titled &quot;Security: Update vulnerable dependencies #71&quot; with its bug report and a reply are all in light colors." width="30%">&nbsp;&nbsp;
-      <img src="docs/images/theme-dark.png" alt="GitThreads in the dark theme, with near-black panes. The same sidebar, thread list, and open issue &quot;Security: Update vulnerable dependencies #71&quot; appear in dark colors." width="30%">&nbsp;&nbsp;
-      <img src="docs/images/theme-dark-dimmed.png" alt="GitThreads in the dark dimmed theme, with softer blue-gray dark panes. The same sidebar, thread list, and open issue &quot;Security: Update vulnerable dependencies #71&quot; appear in the dimmed dark colors." width="30%">
+    <td width="50%" valign="top">
+      <h3>Need attention</h3>
+      Mentions, review requests, and assignments get their own groups. Each shows the exact event that needs you.
+    </td>
+    <td width="50%" valign="top">
+      <h3>Reminders</h3>
+      Set a reminder on a thread.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/need-attention.png" alt="GitThreads with Need attention expanded in the sidebar, showing Mentioned you, Mentioned your team, Requested your review, Assigned you, Approval requests, and Security alerts. Mentioned you is selected. The open pull request shows only the two comments that mention the user, under the notice &quot;Showing comments that mention you&quot; with a Show all button." width="100%">
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/reminders.png" alt="GitThreads with the Reminders list open. The first thread says &quot;Reminder due&quot;. The three below it show when their reminders are due, such as &quot;Tomorrow, 10:00 AM&quot;. The second thread, a pull request, is open on the right." width="100%">
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>Command palette</h3>
+      Find any thread by its title or number, and narrow the search to an owner or a repository.
+    </td>
+    <td width="50%" valign="top">
+      <h3>Sidebar and desktop alerts</h3>
+      Choose what the sidebar shows, and which groups send a desktop alert.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/command-palette.png" alt="The command palette open over the GitThreads inbox, searching inside the owner larkmoor. &quot;do&quot; is typed in the search field, and the rest of the repository name &quot;docs&quot; is suggested in gray. Below are the larkmoor/docs repository, three matching threads, one of them marked Done, and a link to search on GitHub." width="100%">
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/sidebar-and-alerts.png" alt="GitThreads Settings with the Sidebar and Desktop alerts groups expanded in the menu. The Desktop alerts page for Priority is open, with switches for Your PRs, Your issues, Need attention, and each group in Need attention. Requested team review is off, and the rest are on." width="100%">
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>GitHub news</h3>
+      Read posts from GitHub's changelog and blog without leaving the app.
+    </td>
+    <td width="50%" valign="top">
+      <h3>GitHub status</h3>
+      See open incidents and the state of each GitHub service.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/github-news.png" alt="The GitHub news screen. The left pane groups posts under Changelog and Blog, the middle column lists posts by date, and a changelog post titled &quot;Decision models in GitHub Copilot&quot; is open on the right." width="100%">
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/github-status.png" alt="The GitHub status page with one open incident, &quot;Incident with Actions&quot;, and its two latest updates. Below it, a list of services shows Actions with degraded performance and the others as operational." width="100%">
     </td>
   </tr>
 </table>

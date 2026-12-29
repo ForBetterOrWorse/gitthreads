@@ -58,7 +58,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['scripts/browser-stub.js'],
+    files: ['scripts/browser-stub.js', 'scripts/readme-screenshot-data.js'],
     languageOptions: {
       sourceType: 'script',
       globals: { localStorage: 'readonly', setTimeout: 'readonly', structuredClone: 'readonly', window: 'readonly' },

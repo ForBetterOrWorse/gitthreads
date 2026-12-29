@@ -11,6 +11,8 @@
 //   __stub.calls                 every command that changes something, with its arguments
 //   __stub.fail                  a Set of command names that reject
 //   __stub.protectedBranches     a Set of thread ids whose branch delete_merged_branches refuses to delete
+//   __stub.overrides             answers by command name, used before the stub's own, such as { get_github_status: () => status }.
+//                                Each gets the command's arguments. Set them in a script loaded after this one
 //   __stub.focused               what the window reports as its focus when the page loads
 // Single-key shortcuts are on. Use page.emulateMedia({ colorScheme }) for light and dark.
 (() => {
@@ -143,7 +145,7 @@
     post('2026-12-01-deprecation-of-org-model-targeting-rules-preview', 'Targeted organization model rules are closing down', 'Retired', 12 * DAY, { labels: ['Enterprise Management Tools', 'Copilot'], read: true }),
   ];
   const idle = { state: 'idle', lastUpdatedAt: at(-60_000), firstSyncLeft: null };
-  const stub = { state, calls: [], fail: new Set(), protectedBranches: new Set(), focused: true, searchDelay: 0, doneDelay: 0 };
+  const stub = { state, calls: [], fail: new Set(), protectedBranches: new Set(), overrides: {}, focused: true, searchDelay: 0, doneDelay: 0 };
   const change = (ids, patch) => {
     const stored = [...state.threads, ...state.hidden];
     const rows = stored.filter((row) => row.notificationIds.some((id) => ids.includes(id)));
@@ -435,6 +437,9 @@
       }
       if (stub.fail.has(command)) {
         throw new Error(`Stubbed failure of ${command}`);
+      }
+      if (command in stub.overrides) {
+        return stub.overrides[command](args ?? {}) ?? null;
       }
       if (command in writes) {
         stub.calls.push({ command, args });

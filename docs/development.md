@@ -128,7 +128,7 @@ In a plain browser the UI shows no data, because its data comes from Rust. `scri
 
 - **It doesn't cover the app's own webview.** Check what depends on it, such as a click on a desktop alert, in the app itself.
 - **Some settings start collapsed.** In Settings, expand the Sidebar and Desktop alerts groups to reach their pages.
-- **Screenshots.** Save them in `.playwright-mcp/`, which Git ignores. Take them after a dialog's opening animation ends.
+- **Screenshots.** Save them in `.playwright-mcp/`, which Git ignores. Take them after a dialog's opening animation ends. For the images in the README, follow `docs/readme-screenshots.md`.
 
 ## CI
 
