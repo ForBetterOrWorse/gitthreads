@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <title>WebKit keeps a scroll area's old drawing after its content crosses 2048px</title>
+  <style>
+    .scroller {
+      width: 640px;
+      height: 800px;
+      overflow-y: auto;
+    }
+    .block {
+      box-sizing: border-box;
+      border: 1px solid gray;
+    }
+  </style>
+  <main></main>
+  <script>
+    const COUNT = 8;
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+
+    function block(height) {
+      const element = document.createElement('div');
+      element.className = 'block';
+      element.style.height = `${height}px`;
+      element.textContent = 'Text '.repeat(200);
+      return element;
+    }
+
+    // Each case starts with blocks of these heights, and changes them once they are on screen. Every one but `tall` crosses 2048px.
+    const cases = {
+      tall: { start: (height) => [height + 500], change: () => {} },
+      grow: { start: (height) => [height], change: (scroller) => scroller.append(block(500)) },
+      shrink: { start: (height) => [height, 600], change: (scroller) => scroller.lastChild.remove() },
+      workaround: {
+        start: (height) => [height],
+        change: async (scroller) => {
+          const { scrollTop } = scroller;
+          scroller.style.overflowY = 'clip';
+          await frame();
+          await frame();
+          scroller.append(block(500));
+          scroller.style.overflowY = '';
+          scroller.scrollTop = scrollTop;
+        },
+      },
+    };
+
+    // Shows one scroll area at a time and removes it, so the page ends as empty as it started.
+    window.run = async (name) => {
+      const { start, change } = cases[name];
+      for (let index = 0; index < COUNT; index++) {
+        const scroller = document.createElement('div');
+        scroller.className = 'scroller';
+        scroller.append(...start(1580 + 40 * index).map(block));
+        document.querySelector('main').append(scroller);
+        await wait(400);
+        await change(scroller);
+        await wait(400);
+        scroller.remove();
+        await wait(100);
+      }
+    };
+  </script>
+</html>

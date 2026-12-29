@@ -9,6 +9,7 @@ Read this doc, then only the ones that cover the task:
 | [Mock mode](mock-mode.md)             | The mock server: accounts, tokens, scenarios, mock cases, ticks, sign-in, news feeds, GitHub status, agent access |
 | [Local data](local-data.md)           | Where the app keeps its files, and how to reset the mock database                                                 |
 | [CI](ci.md)                           | When the Rust checks run, what to do when a job is cancelled or fails, the Actions lockfile, dependency updates   |
+| [UI memory](ui-memory.md)             | Why the UI's memory grows on macOS, how to reproduce and measure it, and what has been ruled out                  |
 | [Testing updates](testing-updates.md) | How to check a new version and the out-of-date screen end to end                                                  |
 
 ## Supported systems
