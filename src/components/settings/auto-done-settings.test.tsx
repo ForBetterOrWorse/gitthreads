@@ -85,6 +85,12 @@ describe('AutoDoneSettings', () => {
 
   const suggestion = (name: string) => screen.getByRole('button', { name: `Add suggested rule: ${name}` });
 
+  async function edit(user: ReturnType<typeof userEvent.setup>, label: string) {
+    await user.click(screen.getByRole('button', { name: moreName(label) }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Edit' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Type \(required\): / })).toHaveFocus());
+  }
+
   async function chooseDelete(user: ReturnType<typeof userEvent.setup>, label: string) {
     await user.click(screen.getByRole('button', { name: moreName(label) }));
     await user.click(await screen.findByRole('menuitem', { name: 'Delete' }));
@@ -191,6 +197,34 @@ describe('AutoDoneSettings', () => {
     await confirmDelete(user, 'one');
 
     await waitFor(() => expect(screen.getByRole('heading', { level: 2, name: 'Auto-done' })).toHaveFocus());
+  });
+
+  it('should open no second form while one is open', async () => {
+    const user = await openPage();
+    await edit(user, 'two');
+    await user.click(screen.getByRole('button', { name: 'Remove label condition' }));
+
+    await user.click(screen.getByRole('button', { name: 'Add rule' }));
+    await user.click(screen.getByRole('button', { name: moreName('one') }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Edit' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Duplicate' }));
+    await user.keyboard('{Escape}');
+
+    // The one form still holds the change made to it.
+    expect(screen.getByRole('form', { name: 'Edit rule' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Label: two' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: moreName('one') })).toBeInTheDocument();
+  });
+
+  it('should move focus into the form after deleting the rule beside the one being edited', async () => {
+    stored = [rule(1, 'one'), rule(2, 'two')];
+    const user = await openPage();
+    await edit(user, 'two');
+
+    await confirmDelete(user, 'one');
+
+    await waitFor(() => expect(deleted).toEqual([1]));
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Type \(required\): / })).toHaveFocus());
   });
 
   it('should add a suggestion in one press, focus its rule, and stop offering suggestions', async () => {

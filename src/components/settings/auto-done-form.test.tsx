@@ -3,11 +3,12 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AutoDoneFilter } from '../../ipc/bindings/AutoDoneFilter';
 import type { AutoDoneFilterConditions } from '../../ipc/bindings/AutoDoneFilterConditions';
+import type { AutoDoneOverlap } from '../../ipc/bindings/AutoDoneOverlap';
 import type { BotLookup } from '../../ipc/bindings/BotLookup';
 import { useSessionStore } from '../../store/session-store';
 import { useViewStore } from '../../store/view-store';
 import { installTauriMocks } from '../../test/tauri-mocks';
-import { AUTO_DONE_RULE_EXISTS, AUTO_DONE_RULE_SAVE_FAILED, AUTO_DONE_RULE_TOO_BROAD } from '../feedback/github-errors';
+import { AUTO_DONE_RULE_COVERED, AUTO_DONE_RULE_EXISTS, AUTO_DONE_RULE_SAVE_FAILED, AUTO_DONE_RULE_TOO_BROAD, describeAutoDoneOverlap } from '../feedback/github-errors';
 import { setAnnouncer } from '../live-region/announce';
 import { SettingsPage } from './settings-page';
 
@@ -24,7 +25,8 @@ const STORED: AutoDoneFilter = {
   },
 };
 
-const moreName = 'More actions for Type is issue or pull request, label is Deps or stale, and author is Any bot';
+const storedSentence = 'Type is issue or pull request, label is Deps or stale, and author is Any bot';
+const moreName = `More actions for ${storedSentence}`;
 
 // Under Node, Primer's list announcer finds no `live-region` element class, so this stands in for the browser's.
 customElements.define(
@@ -40,7 +42,8 @@ customElements.define(
 describe('the Auto-done rule form', () => {
   let stored: AutoDoneFilter[];
   let saves: { id: number | null; conditions: AutoDoneFilterConditions }[];
-  let answer: 'saved' | 'alreadyExists' | 'failed';
+  let answer: 'saved' | 'alreadyExists' | 'coveredBy' | 'failed';
+  let overlaps: AutoDoneOverlap[];
   let lookups: string[];
   let lookUp: (login: string) => BotLookup | Promise<BotLookup>;
 
@@ -50,6 +53,7 @@ describe('the Auto-done rule form', () => {
     stored = [STORED];
     saves = [];
     answer = 'saved';
+    overlaps = [];
     lookups = [];
     lookUp = () => ({ kind: 'notFound' });
     useViewStore.setState({ screen: 'settings', settingsSection: 'auto-done' });
@@ -65,11 +69,16 @@ describe('the Auto-done rule form', () => {
         ],
       }),
       count_auto_done_matches: () => 2,
+      check_auto_done_overlaps: () => overlaps,
+      set_auto_done_rule_enabled: () => undefined,
       save_auto_done_rule: (args) => {
         if (answer === 'failed') {
           throw new Error('disk full');
         }
         saves.push(args);
+        if (answer === 'coveredBy') {
+          return { kind: 'coveredBy', ruleId: STORED.id };
+        }
         return answer === 'alreadyExists' ? { kind: 'alreadyExists' } : { kind: 'saved', rule: { id: args.id ?? 8, enabled: args.id !== null, conditions: args.conditions } };
       },
       look_up_bot: ({ login }) => {
@@ -375,6 +384,36 @@ describe('the Auto-done rule form', () => {
 
     await toggle(user, 'Label', ['stale']);
     expect(screen.queryByText(AUTO_DONE_RULE_EXISTS)).not.toBeInTheDocument();
+  });
+
+  /** The rule named under the message with this text. */
+  const messageNaming = async (text: string) => within(await screen.findByRole('list', { name: text })).getByRole('listitem');
+
+  it('should keep the form open for a covered rule, name the rule that covers it, and drop the message once that rule is off', async () => {
+    answer = 'coveredBy';
+    const user = await addRule();
+    await toggle(user, 'Label', ['Deps']);
+    const spoken: string[] = [];
+    setAnnouncer((message) => spoken.push(message));
+    await save(user);
+
+    expect(await messageNaming(AUTO_DONE_RULE_COVERED)).toHaveTextContent(storedSentence);
+    expect(spoken).toEqual([`${AUTO_DONE_RULE_COVERED} ${storedSentence}`]);
+    expect(screen.getByRole('button', { name: 'Label: Deps' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: storedSentence }));
+    await waitFor(() => expect(screen.queryByText(AUTO_DONE_RULE_COVERED)).not.toBeInTheDocument());
+  });
+
+  it('should warn about an overlapping rule before Save, and still save', async () => {
+    overlaps = [{ ruleId: STORED.id, kind: 'overlaps' }];
+    const user = await addRule();
+    await toggle(user, 'Label', ['Deps']);
+
+    expect(await messageNaming(describeAutoDoneOverlap('overlaps', 1))).toHaveTextContent(storedSentence);
+    await save(user);
+    await waitFor(() => expect(screen.queryByRole('form')).not.toBeInTheDocument());
+    expect(saves).toHaveLength(1);
   });
 
   it('should keep the draft when saving fails', async () => {

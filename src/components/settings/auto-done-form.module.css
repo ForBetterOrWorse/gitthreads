@@ -1,3 +1,8 @@
+/* Space around the form when it is scrolled into view. */
+.form {
+  scroll-margin-block: var(--stack-padding-spacious);
+}
+
 .rows {
   margin: 0;
   padding: 0;
@@ -5,7 +10,7 @@
 }
 
 .line {
-  /* As wide as the conditions box above it. */
+  /* As wide as the conditions above it. */
   max-inline-size: none;
   margin: 0;
   overflow-wrap: anywhere;

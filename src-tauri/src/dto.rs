@@ -337,7 +337,7 @@ pub enum AutoDoneOverlapKind {
     /// One hides threads until a person responds and the other hides them from then on, so together
     /// they keep threads hidden after a response.
     HidesResponses,
-    /// Some threads can match both.
+    /// Some threads can match both, and at least one of the rules excludes something.
     Overlaps,
 }
 

@@ -31,7 +31,9 @@ pub fn warning(
     if a.splits_responses_with(&b) || b.splits_responses_with(&a) {
         return Some(AutoDoneOverlapKind::HidesResponses);
     }
-    overlaps_statuses(&a, &b).then_some(AutoDoneOverlapKind::Overlaps)
+    // Shared threads surprise the user only when one rule excludes threads that the other can match.
+    ((a.excludes_any() || b.excludes_any()) && overlaps_statuses(&a, &b))
+        .then_some(AutoDoneOverlapKind::Overlaps)
 }
 
 /// A rule's conditions by field.
@@ -111,6 +113,13 @@ impl<'a> Scope<'a> {
 
     fn matches_author(&self, author: &AutoDoneFilterAuthorValue) -> bool {
         self.names_author(author) && !self.excludes_author(author)
+    }
+
+    /// Whether the rule has an "is none of" condition.
+    fn excludes_any(&self) -> bool {
+        !self.excluded_authors.is_empty()
+            || !self.excluded_labels.is_empty()
+            || matches!(self.repositories, Some((AutoDoneFilterOp::None, _)))
     }
 
     /// Whether this rule hides threads until someone responds, and `other` hides them from then on.
@@ -702,8 +711,41 @@ mod tests {
                 Some(Overlaps),
             ),
         ];
-        for (case, draft, other, expected) in cases {
+        for (case, draft, mut other, expected) in cases {
+            // An exclusion that leaves the shared threads as they are, because without one in either
+            // rule, shared threads need no warning.
+            let excludes_author = other
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|given| given["field"] == "author" && given["op"] == "none");
+            if !excludes_author {
+                let bystander = none("author", json!([{"person": "hubot"}]));
+                other.as_array_mut().unwrap().push(bystander);
+            }
             assert_eq!(warning(&rule(draft), &rule(other)), expected, "{case}");
+        }
+    }
+
+    #[test]
+    fn should_warn_about_shared_threads_only_when_a_rule_excludes_some() {
+        let closed = || any("status", json!(["closed"]));
+        let label = || any("label", json!(["stale"]));
+        let exclusions = [
+            none("label", json!(["bug"])),
+            none("author", json!([{"person": "mona"}])),
+            none("repository", json!([{"repo": "acme/web"}])),
+        ];
+        assert_eq!(
+            warning(&rule(json!([label()])), &rule(json!([closed()]))),
+            None
+        );
+        for exclusion in exclusions {
+            let plain = rule(json!([label()]));
+            let excluding = rule(json!([closed(), exclusion]));
+            let expected = Some(AutoDoneOverlapKind::Overlaps);
+            assert_eq!(warning(&plain, &excluding), expected, "{excluding:?}");
+            assert_eq!(warning(&excluding, &plain), expected, "{excluding:?}");
         }
     }
 }

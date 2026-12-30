@@ -1,5 +1,6 @@
 import { AlertIcon, CheckCircleIcon, InfoIcon } from '@primer/octicons-react';
 import { platform } from '@tauri-apps/plugin-os';
+import type { AutoDoneOverlapKind } from '../../ipc/bindings/AutoDoneOverlapKind';
 import type { AuthMethod } from '../../ipc/bindings/AuthMethod';
 import type { ConversationError } from '../../ipc/bindings/ConversationError';
 import type { BranchRefusal } from '../../ipc/bindings/BranchRefusal';
@@ -604,7 +605,27 @@ export const AUTO_DONE_RULE_SAVE_FAILED = "Couldn't save this rule. Free up disk
 export const AUTO_DONE_RULE_EXISTS = 'Another rule already has these conditions. Change at least one condition to save this rule.';
 
 /** Shown when saving a rule that would do nothing. The rule it names comes after. */
-export const AUTO_DONE_RULE_COVERED = "A rule that's on already matches everything this rule would. Change at least one condition to save this rule.";
+export const AUTO_DONE_RULE_COVERED = "Change at least one condition to save this rule. Another rule that's on already matches everything it does:";
+
+const AUTO_DONE_OVERLAPS: Record<AutoDoneOverlapKind, { one: string; many: string }> = {
+  covers: {
+    one: 'This rule makes another rule unnecessary, because it matches everything that rule does:',
+    many: 'This rule makes other rules unnecessary, because it matches everything those rules do:',
+  },
+  hidesResponses: {
+    one: 'This rule and another rule together keep threads hidden even after someone responds:',
+    many: 'This rule and other rules together keep threads hidden even after someone responds:',
+  },
+  overlaps: {
+    one: 'Another rule matches some of the same threads. A thread that one rule excludes is still marked as done if the other rule matches it:',
+    many: 'Other rules match some of the same threads. A thread that one rule excludes is still marked as done if another rule matches it:',
+  },
+};
+
+/** A warning in the rule form about other rules, which are listed after it. */
+export function describeAutoDoneOverlap(kind: AutoDoneOverlapKind, count: number): string {
+  return count === 1 ? AUTO_DONE_OVERLAPS[kind].one : AUTO_DONE_OVERLAPS[kind].many;
+}
 
 export const AUTO_DONE_RULE_TOO_BROAD = 'This rule would match almost every thread. Add a label or repository, or choose only some of the types or statuses.';
 

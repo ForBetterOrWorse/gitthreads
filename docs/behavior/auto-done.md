@@ -12,6 +12,17 @@ A rule is a set of conditions on the author, label, repository, type, and status
 - **The user's own Delete branch counts as new activity** on a merged or closed pull request. GitHub doesn't update a pull request when its branch is deleted, and pressing the button shows the user is finished with it. For a branch deleted elsewhere, the app asks GitHub on a timer. It doesn't use `git ls-remote`, because it keeps no clones, a private repository would need the token handed to a git process, and it costs a call per repository.
 - **With no rules, the page suggests a few that one press adds.** They are for a user new to the feature, so each is simple enough to add without opening the form: finished pull requests from one kind of author. Closed issues aren't suggested, because a user may follow an issue to learn how it ended.
 
+## Rules beside each other
+
+Every rule does the same thing, so rules never conflict, and no rule takes priority over another. What a second rule can do is make the first one pointless, or hide threads that the first one was meant to keep.
+
+- **A rule that would do nothing can't be saved.** When a rule that is On already matches everything the new one would, saving names that rule. An Off rule never blocks another one, except an equal one, because it hides nothing.
+- **Turning a rule On and importing a backup are never refused,** even when the rule does nothing. Refusing would lose a rule the user already has. Saving a rule without changing its conditions always works for the same reason.
+- **The form warns about three things and still saves:** the rule makes another one unnecessary, the two together keep threads hidden after someone responds, or one excludes threads that the other can match. An exclusion belongs to its own rule, and a user may expect it to protect a thread from every rule.
+- **Sharing threads is not a problem in itself,** so rules that overlap with no exclusion in either get no warning. Most rules with a label overlap most others.
+- **Rules for two different labels don't count as overlapping,** although a thread can carry both labels. The warning would show on nearly every rule with a label.
+- **Two rules that together cover a third aren't noticed.** The third still saves and does nothing.
+
 ## Conditions
 
 - **Every rule names its types and its authors.** The user can always see what a rule covers, and that their own threads are in it only when they chose You. A default that skipped the user's own threads without saying so would surprise them.

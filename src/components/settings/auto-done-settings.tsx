@@ -1,5 +1,5 @@
 import { CopyIcon, KebabHorizontalIcon, PencilIcon, PlusIcon, TrashIcon } from '@primer/octicons-react';
-import { ActionList, ActionMenu, Button, Dialog, IconButton, Stack, Text, ToggleSwitch } from '@primer/react';
+import { ActionList, ActionMenu, Button, Dialog, IconButton, Stack, Text, ToggleSwitch, VisuallyHidden } from '@primer/react';
 import { InlineMessage } from '@primer/react/experimental';
 import { useEffect, useId, useRef, useState, type RefObject } from 'react';
 import { focusAfterLastInput } from '../../hooks/focus-pane';
@@ -15,7 +15,7 @@ import { draftFromConditions, newDraft, type DraftRow } from './auto-done-draft'
 import { AutoDoneForm } from './auto-done-form';
 import { describeAutoDoneRule, sentenceText, type SentencePart } from './auto-done-sentence';
 import styles from './auto-done-settings.module.css';
-import { ChosenValue } from './chosen-value';
+import { RuleSentence } from './rule-sentence';
 import { SectionIntro } from './section-intro';
 import { SettingSaveError } from './setting-save-error';
 import { TitledBox } from './titled-box';
@@ -68,7 +68,7 @@ const SUGGESTIONS: Suggestion[] = [
   },
 ];
 
-// Selectors rather than elements, because the list leaves the page while the form is open.
+// Selectors rather than elements, because a rule's button leaves the page while the rule is edited.
 const ADD_BUTTON = '[data-auto-done-add]';
 const ruleButton = (id: number) => `[data-auto-done-rule="${id}"]`;
 
@@ -76,6 +76,10 @@ function moreButton(id: number): HTMLElement | null {
   return document.querySelector<HTMLElement>(ruleButton(id));
 }
 
+/** Why nothing else can be added or edited while the form is open. */
+const FORM_OPEN = 'Save or cancel the rule you have open first.';
+
+/** With a `ruleId`, the form takes that rule's place. Without one, it is for a new rule and sits after the last rule. */
 type OpenForm = { ruleId: number | null; rows: DraftRow[]; openedBy: string };
 
 function withId(current: ReadonlySet<number>, id: number, present: boolean): Set<number> {
@@ -88,32 +92,21 @@ function withId(current: ReadonlySet<number>, id: number, present: boolean): Set
   return next;
 }
 
-/** A rule's sentence, with the values the user chose set apart from the words around them. */
-function RuleSentence({ parts }: { parts: SentencePart[] }) {
-  return parts.map(({ text, chosen }, index) =>
-    chosen ? (
-      <ChosenValue key={index} field={chosen}>
-        {text}
-      </ChosenValue>
-    ) : (
-      text
-    )
-  );
-}
-
 type RuleRowProps = {
   id: number;
   sentence: SentencePart[];
   enabled: boolean;
   saveFailed: boolean;
   deleteFailed: boolean;
+  /** The form is open for another rule. */
+  formOpen: boolean;
   onChange: (enabled: boolean) => void;
   onEdit: () => void;
   onDuplicate: () => void;
   onDelete: () => void;
 };
 
-function RuleRow({ id, sentence, enabled, saveFailed, deleteFailed, onChange, onEdit, onDuplicate, onDelete }: RuleRowProps) {
+function RuleRow({ id, sentence, enabled, saveFailed, deleteFailed, formOpen, onChange, onEdit, onDuplicate, onDelete }: RuleRowProps) {
   const sentenceId = useId();
   const saveErrorId = useId();
   const deleteErrorId = useId();
@@ -146,13 +139,13 @@ function RuleRow({ id, sentence, enabled, saveFailed, deleteFailed, onChange, on
                 </ActionMenu.Anchor>
                 <ActionMenu.Overlay align="end" width="small">
                   <ActionList>
-                    <ActionList.Item onSelect={onEdit}>
+                    <ActionList.Item inactiveText={formOpen ? FORM_OPEN : undefined} onSelect={onEdit}>
                       <ActionList.LeadingVisual>
                         <PencilIcon />
                       </ActionList.LeadingVisual>
                       Edit
                     </ActionList.Item>
-                    <ActionList.Item onSelect={onDuplicate}>
+                    <ActionList.Item inactiveText={formOpen ? FORM_OPEN : undefined} onSelect={onDuplicate}>
                       <ActionList.LeadingVisual>
                         <CopyIcon />
                       </ActionList.LeadingVisual>
@@ -236,10 +229,12 @@ export function AutoDoneSettings({ headingRef }: AutoDoneSettingsProps) {
   const focusNextRef = useRef<string | null>(null);
   const rulesTitleId = useId();
   const suggestionsTitleId = useId();
+  const formOpenId = useId();
 
   useEffect(() => {
     if (form === null && focusNextRef.current !== null) {
-      focusAfterLastInput(document.querySelector<HTMLElement>(focusNextRef.current));
+      // The rule whose menu opened the form can be deleted while the form is open.
+      focusAfterLastInput(document.querySelector<HTMLElement>(focusNextRef.current) ?? document.querySelector<HTMLElement>(ADD_BUTTON));
       focusNextRef.current = null;
     }
   }, [form, rules]);
@@ -321,13 +316,18 @@ export function AutoDoneSettings({ headingRef }: AutoDoneSettingsProps) {
     }
     const index = rules.findIndex((rule) => rule.id === id);
     const neighbor = rules[index + 1] ?? rules[index - 1];
-    focusAfterLastInput(neighbor ? moreButton(neighbor.id) : headingRef.current);
+    // The form stands in for the row of the rule being edited, and is all that is left when the last row goes.
+    const inForm = document.querySelector<HTMLElement>('[data-choose]');
+    focusAfterLastInput((neighbor ? moreButton(neighbor.id) : null) ?? inForm ?? headingRef.current);
     setRules((current) => current.filter((rule) => rule.id !== id));
   }
 
-  if (form && choices) {
-    return <AutoDoneForm ruleId={form.ruleId} initialRows={form.rows} choices={choices} onSaved={saved} onCancel={() => closeForm(form.openedBy)} />;
-  }
+  const formItem =
+    form && choices ? (
+      <li key="form">
+        <AutoDoneForm ruleId={form.ruleId} rules={rules} initialRows={form.rows} choices={choices} onSaved={saved} onCancel={() => closeForm(form.openedBy)} />
+      </li>
+    ) : null;
 
   return (
     <Stack gap="spacious">
@@ -337,30 +337,49 @@ export function AutoDoneSettings({ headingRef }: AutoDoneSettingsProps) {
           title="Rules"
           titleId={rulesTitleId}
           action={
-            <Button type="button" leadingVisual={PlusIcon} data-auto-done-add onClick={() => setForm({ ruleId: null, rows: newDraft(), openedBy: ADD_BUTTON })}>
-              Add rule
-            </Button>
+            <>
+              <Button
+                type="button"
+                leadingVisual={PlusIcon}
+                aria-disabled={form !== null}
+                aria-describedby={form ? formOpenId : undefined}
+                data-auto-done-add
+                onClick={() => {
+                  if (!form) {
+                    setForm({ ruleId: null, rows: newDraft(), openedBy: ADD_BUTTON });
+                  }
+                }}
+              >
+                Add rule
+              </Button>
+              {form ? <VisuallyHidden id={formOpenId}>{FORM_OPEN}</VisuallyHidden> : null}
+            </>
           }
         >
-          {rules.length > 0 ? (
+          {rules.length > 0 || formItem ? (
             <ul aria-labelledby={rulesTitleId} className={styles.rules}>
-              {rules.map((rule) => (
-                <RuleRow
-                  key={rule.id}
-                  id={rule.id}
-                  sentence={describeAutoDoneRule(rule.conditions, choices)}
-                  enabled={rule.enabled}
-                  saveFailed={saveFailed.has(rule.id)}
-                  deleteFailed={deleteFailed.has(rule.id)}
-                  onChange={(enabled) => void change(rule.id, enabled)}
-                  onEdit={() => setForm({ ruleId: rule.id, rows: draftFromConditions(rule.conditions), openedBy: ruleButton(rule.id) })}
-                  onDuplicate={() => setForm({ ruleId: null, rows: draftFromConditions(rule.conditions), openedBy: ruleButton(rule.id) })}
-                  onDelete={() => askToDelete(rule)}
-                />
-              ))}
+              {rules.map((rule) =>
+                rule.id === form?.ruleId ? (
+                  formItem
+                ) : (
+                  <RuleRow
+                    key={rule.id}
+                    id={rule.id}
+                    sentence={describeAutoDoneRule(rule.conditions, choices)}
+                    enabled={rule.enabled}
+                    saveFailed={saveFailed.has(rule.id)}
+                    deleteFailed={deleteFailed.has(rule.id)}
+                    formOpen={form !== null}
+                    onChange={(enabled) => void change(rule.id, enabled)}
+                    onEdit={() => setForm({ ruleId: rule.id, rows: draftFromConditions(rule.conditions), openedBy: ruleButton(rule.id) })}
+                    onDuplicate={() => setForm({ ruleId: null, rows: draftFromConditions(rule.conditions), openedBy: ruleButton(rule.id) })}
+                    onDelete={() => askToDelete(rule)}
+                  />
+                )
+              )}
+              {form?.ruleId === null ? formItem : null}
             </ul>
-          ) : null}
-          {rules.length === 0 ? (
+          ) : (
             <Stack gap="normal" padding="normal">
               <Text as="p" size="medium" className={styles.empty}>
                 No rules yet.
@@ -378,7 +397,7 @@ export function AutoDoneSettings({ headingRef }: AutoDoneSettingsProps) {
                 </Stack>
               ) : null}
             </Stack>
-          ) : null}
+          )}
         </TitledBox>
       ) : null}
       {confirming && choices ? (
