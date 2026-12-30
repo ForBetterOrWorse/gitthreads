@@ -24,7 +24,7 @@ const STORED: AutoDoneFilter = {
   },
 };
 
-const storedSentence = 'Type is issue or pull request, label is Deps or stale, and author is Any bot';
+const storedSentence = 'Label is Deps or stale, author is Any bot, and type is issue or pull request';
 const moreName = `More actions for ${storedSentence}`;
 
 // Under Node, Primer's list announcer finds no `live-region` element class, so this stands in for the browser's.
@@ -439,7 +439,7 @@ describe('the Auto-done rule form', () => {
     await toggle(user, 'Label', ['stale']);
     await save(user);
 
-    const updated = 'Type is issue or pull request, label is Deps, and author is Any bot';
+    const updated = 'Label is Deps, author is Any bot, and type is issue or pull request';
     await waitFor(() => expect(screen.getByRole('button', { name: `More actions for ${updated}` })).toHaveFocus());
     expect(saves).toEqual([expect.objectContaining({ id: 7 })]);
     expect(screen.getByRole('button', { name: updated })).toHaveAttribute('aria-pressed', 'true');

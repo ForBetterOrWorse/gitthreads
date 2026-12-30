@@ -22,31 +22,45 @@ function describeRule(conditions: AutoDoneFilterCondition[], choices = NO_CHOICE
 
 describe('describeAutoDoneRule', () => {
   it.each<[string, AutoDoneFilterCondition[]]>([
-    ['Pull request is merged, and author is Any bot', [by(BOTS), { field: 'type', op: 'any', values: ['pull-request'] }, { field: 'status', op: 'any', values: ['merged'] }]],
-    ['Issue is closed, and author is Other people', [by(PEOPLE), { field: 'type', op: 'any', values: ['issue'] }, { field: 'status', op: 'any', values: ['closed'] }]],
-    ['Pull request is merged or closed, and author is You', [by(YOU), { field: 'type', op: 'any', values: ['pull-request'] }, { field: 'status', op: 'any', values: ['merged', 'closed'] }]],
-    ['Pull request is newly opened, and author is Other people or Any bot', [by(PEOPLE, BOTS), { field: 'type', op: 'any', values: ['pull-request'] }, { field: 'status', op: 'any', values: ['new'] }]],
-    ['Issue or pull request is closed, and author is Any bot', [by(BOTS), { field: 'type', op: 'any', values: ['issue', 'pull-request'] }, { field: 'status', op: 'any', values: ['closed'] }]],
-    ['Type is pull request, and author is Any bot', [by(BOTS), { field: 'type', op: 'any', values: ['pull-request'] }]],
-    ['Issue or pull request is merged or closed, and author is Any bot', [by(BOTS), BOTH, { field: 'status', op: 'any', values: ['merged', 'closed'] }]],
-    ['Type is issue or pull request, label is dependencies or stale, and author is Other people or Any bot', [by(PEOPLE, BOTS), BOTH, { field: 'label', op: 'any', values: ['dependencies', 'stale'] }]],
-    ['Type is issue or pull request, label is bug, stale, or wip, and author is Other people', [by(PEOPLE), BOTH, { field: 'label', op: 'any', values: ['bug', 'stale', 'wip'] }]],
-    ['Type is issue or pull request, label is bug, label is wip, and author is Other people', [by(PEOPLE), BOTH, { field: 'label', op: 'any', values: ['bug'] }, { field: 'label', op: 'any', values: ['wip'] }]],
-    ["Issue or pull request is opened with responses, label isn't wip, and author is Other people", [by(PEOPLE), BOTH, { field: 'label', op: 'none', values: ['wip'] }, { field: 'status', op: 'any', values: ['open'] }]],
-    ["Issue or pull request is opened with responses, label isn't bug or wip, and author is Other people", [by(PEOPLE), BOTH, { field: 'label', op: 'none', values: ['bug', 'wip'] }, { field: 'status', op: 'any', values: ['open'] }]],
-    ['Type is issue or pull request, repository is acme/web, and author is Any bot', [by(BOTS), BOTH, { field: 'repository', op: 'any', values: [{ repo: 'acme/web' }] }]],
-    ['Type is issue or pull request, repository is acme/web or globex/*, and author is Any bot', [by(BOTS), BOTH, { field: 'repository', op: 'any', values: [{ repo: 'acme/web' }, { owner: 'globex' }] }]],
-    ["Issue or pull request is opened with responses, repository isn't acme/*, and author is Any bot", [by(BOTS), BOTH, { field: 'repository', op: 'none', values: [{ owner: 'acme' }] }, { field: 'status', op: 'any', values: ['open'] }]],
+    ['Author is Any bot, type is pull request, and status is merged', [by(BOTS), { field: 'type', op: 'any', values: ['pull-request'] }, { field: 'status', op: 'any', values: ['merged'] }]],
+    ['Author is Other people, type is issue, and status is closed', [by(PEOPLE), { field: 'type', op: 'any', values: ['issue'] }, { field: 'status', op: 'any', values: ['closed'] }]],
+    ['Author is You, type is pull request, and status is merged or closed', [by(YOU), { field: 'type', op: 'any', values: ['pull-request'] }, { field: 'status', op: 'any', values: ['merged', 'closed'] }]],
+    ['Author is Other people or Any bot, type is pull request, and status is newly opened', [by(PEOPLE, BOTS), { field: 'type', op: 'any', values: ['pull-request'] }, { field: 'status', op: 'any', values: ['new'] }]],
+    ['Author is Any bot, type is issue or pull request, and status is closed', [by(BOTS), { field: 'type', op: 'any', values: ['issue', 'pull-request'] }, { field: 'status', op: 'any', values: ['closed'] }]],
+    ['Author is Any bot, and type is pull request', [by(BOTS), { field: 'type', op: 'any', values: ['pull-request'] }]],
+    ['Author is Any bot, type is issue or pull request, and status is merged or closed', [by(BOTS), BOTH, { field: 'status', op: 'any', values: ['merged', 'closed'] }]],
+    ['Label is dependencies or stale, author is Other people or Any bot, and type is issue or pull request', [by(PEOPLE, BOTS), BOTH, { field: 'label', op: 'any', values: ['dependencies', 'stale'] }]],
+    ['Label is bug, stale, or wip, author is Other people, and type is issue or pull request', [by(PEOPLE), BOTH, { field: 'label', op: 'any', values: ['bug', 'stale', 'wip'] }]],
+    ['Label is bug, label is wip, author is Other people, and type is issue or pull request', [by(PEOPLE), BOTH, { field: 'label', op: 'any', values: ['bug'] }, { field: 'label', op: 'any', values: ['wip'] }]],
+    ["Author is Other people, type is issue or pull request, status is opened with responses, and label isn't wip", [by(PEOPLE), BOTH, { field: 'label', op: 'none', values: ['wip'] }, { field: 'status', op: 'any', values: ['open'] }]],
+    ["Author is Other people, type is issue or pull request, status is opened with responses, and label isn't bug or wip", [by(PEOPLE), BOTH, { field: 'label', op: 'none', values: ['bug', 'wip'] }, { field: 'status', op: 'any', values: ['open'] }]],
+    ['Repository is acme/web, author is Any bot, and type is issue or pull request', [by(BOTS), BOTH, { field: 'repository', op: 'any', values: [{ repo: 'acme/web' }] }]],
+    ['Repository is acme/web or globex/*, author is Any bot, and type is issue or pull request', [by(BOTS), BOTH, { field: 'repository', op: 'any', values: [{ repo: 'acme/web' }, { owner: 'globex' }] }]],
     [
-      'Pull request is merged, and author is Any bot except renovate',
+      "Author is Any bot, type is issue or pull request, status is opened with responses, and repository isn't acme/*",
+      [by(BOTS), BOTH, { field: 'repository', op: 'none', values: [{ owner: 'acme' }] }, { field: 'status', op: 'any', values: ['open'] }],
+    ],
+    [
+      'Author is Any bot except renovate, type is pull request, and status is merged',
       [by(BOTS), { field: 'author', op: 'none', values: [{ bot: 'renovate' }] }, { field: 'type', op: 'any', values: ['pull-request'] }, { field: 'status', op: 'any', values: ['merged'] }],
     ],
     [
-      'Pull request is merged, and author is Any bot except dependabot or renovate',
+      'Author is Any bot except dependabot or renovate, type is pull request, and status is merged',
       [by(BOTS), { field: 'author', op: 'none', values: [{ bot: 'dependabot' }, { bot: 'renovate' }] }, { field: 'type', op: 'any', values: ['pull-request'] }, { field: 'status', op: 'any', values: ['merged'] }],
     ],
-    ['Issue or pull request is draft or merged, and author is Any bot', [by(BOTS), BOTH, { field: 'status', op: 'any', values: ['draft', 'merged'] }]],
-    ['Pull request is merged, and author is renovate', [by({ bot: 'renovate' }), { field: 'type', op: 'any', values: ['pull-request'] }, { field: 'status', op: 'any', values: ['merged'] }]],
+    [
+      "Repository is acme/web, label is docs, author is Other people, type is pull request, status is closed, and label isn't bug",
+      [
+        by(PEOPLE),
+        { field: 'label', op: 'none', values: ['bug'] },
+        { field: 'label', op: 'any', values: ['docs'] },
+        { field: 'repository', op: 'any', values: [{ repo: 'acme/web' }] },
+        { field: 'type', op: 'any', values: ['pull-request'] },
+        { field: 'status', op: 'any', values: ['closed'] },
+      ],
+    ],
+    ['Author is Any bot, type is issue or pull request, and status is draft or merged', [by(BOTS), BOTH, { field: 'status', op: 'any', values: ['draft', 'merged'] }]],
+    ['Author is renovate, type is pull request, and status is merged', [by({ bot: 'renovate' }), { field: 'type', op: 'any', values: ['pull-request'] }, { field: 'status', op: 'any', values: ['merged'] }]],
   ])('should say "%s"', (sentence, conditions) => {
     expect(describeRule(conditions)).toBe(sentence);
   });
@@ -67,11 +81,12 @@ describe('describeAutoDoneRule', () => {
     );
 
     expect(parts.filter((part) => part.chosen).map((part) => [part.chosen, part.text])).toEqual([
+      ['author', 'Any bot'],
+      ['author', 'renovate'],
+      ['type', 'pull request'],
       ['status', 'merged'],
       ['label', 'bug'],
       ['label', 'wip'],
-      ['author', 'Any bot'],
-      ['author', 'renovate'],
     ]);
   });
 
@@ -86,10 +101,10 @@ describe('describeAutoDoneRule', () => {
   };
 
   it.each<[string, AutoDoneFilterCondition[]]>([
-    ['Type is issue or pull request, label is WIP, and author is OctoCat', [by({ person: 'octocat' }), BOTH, { field: 'label', op: 'any', values: ['wip'] }]],
-    ['Type is issue or pull request, repository is Acme/Web, and author is Renovate', [by({ bot: 'renovate' }), BOTH, { field: 'repository', op: 'any', values: [{ repo: 'acme/web' }] }]],
-    ['Type is issue or pull request, repository is Acme/*, and author is OCTOCAT', [by({ bot: 'octocat' }), BOTH, { field: 'repository', op: 'any', values: [{ owner: 'acme' }] }]],
-    ['Type is issue or pull request, label is stale, and author is Renovate except hubot', [by({ bot: 'renovate' }), BOTH, { field: 'author', op: 'none', values: [{ person: 'hubot' }] }, { field: 'label', op: 'any', values: ['stale'] }]],
+    ['Label is WIP, author is OctoCat, and type is issue or pull request', [by({ person: 'octocat' }), BOTH, { field: 'label', op: 'any', values: ['wip'] }]],
+    ['Repository is Acme/Web, author is Renovate, and type is issue or pull request', [by({ bot: 'renovate' }), BOTH, { field: 'repository', op: 'any', values: [{ repo: 'acme/web' }] }]],
+    ['Repository is Acme/*, author is OCTOCAT, and type is issue or pull request', [by({ bot: 'octocat' }), BOTH, { field: 'repository', op: 'any', values: [{ owner: 'acme' }] }]],
+    ['Label is stale, author is Renovate except hubot, and type is issue or pull request', [by({ bot: 'renovate' }), BOTH, { field: 'author', op: 'none', values: [{ person: 'hubot' }] }, { field: 'label', op: 'any', values: ['stale'] }]],
   ])("should show GitHub's casing where a choice has it: %s", (sentence, conditions) => {
     expect(describeRule(conditions, CHOICES)).toBe(sentence);
   });

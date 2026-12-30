@@ -13,6 +13,7 @@ import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
 import { Title } from '../title';
 import { draftFromConditions, newDraft, type DraftRow } from './auto-done-draft';
 import { AutoDoneForm } from './auto-done-form';
+import { sortAutoDoneRules } from './auto-done-order';
 import { describeAutoDoneRule, sentenceText, type SentencePart } from './auto-done-sentence';
 import styles from './auto-done-settings.module.css';
 import { RuleSentence } from './rule-sentence';
@@ -252,7 +253,8 @@ export function AutoDoneSettings({ headingRef }: AutoDoneSettingsProps) {
     let active = true;
     void Promise.all([getAutoDoneRules(), getAutoDoneChoices()]).then(([loadedRules, loadedChoices]) => {
       if (active) {
-        setRules(loadedRules);
+        // Sorted only here, so a rule the user adds or edits stays where they left it until the next visit.
+        setRules(sortAutoDoneRules(loadedRules));
         setSuggestions(loadedRules.length === 0 ? SUGGESTIONS : []);
         setChoices(loadedChoices);
       }
