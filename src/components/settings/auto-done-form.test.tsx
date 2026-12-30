@@ -103,7 +103,7 @@ describe('the Auto-done rule form', () => {
   async function addRule() {
     const user = await openPage();
     await user.click(screen.getByRole('button', { name: 'Add rule' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Label: Choose labels' })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Add rule' })).toHaveFocus());
     return user;
   }
 
@@ -111,7 +111,7 @@ describe('the Auto-done rule form', () => {
     await user.click(screen.getByRole('button', { name: moreName }));
     await user.click(await screen.findByRole('menuitem', { name: item }));
     // The form moves focus a frame after it opens, so wait for that before pressing anything in it.
-    await waitFor(() => expect(screen.getByRole('button', { name: /^Type \(required\): / })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole('heading', { name: item === 'Edit' ? 'Edit rule' : 'Add rule' })).toHaveFocus());
   }
 
   const picker = (field: string) => screen.getByRole('button', { name: new RegExp(`^${field}( \\(required\\))?: `) });
@@ -433,7 +433,7 @@ describe('the Auto-done rule form', () => {
     await user.keyboard('{Enter}');
     (await screen.findByRole('menuitem', { name: 'Edit' })).focus();
     await user.keyboard('{Enter}');
-    await waitFor(() => expect(screen.getByRole('button', { name: /^Type \(required\): / })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Edit rule' })).toHaveFocus());
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 
     await toggle(user, 'Label', ['stale']);

@@ -101,6 +101,8 @@ export function AutoDoneForm({ ruleId, rules, initialRows, choices, onSaved, onC
   const formRef = useRef<HTMLFormElement>(null);
   const rowsRef = useRef<HTMLUListElement>(null);
   const savingRef = useRef(false);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const headingId = useId();
   const titleId = useId();
   const tooBroadId = useId();
 
@@ -127,15 +129,11 @@ export function AutoDoneForm({ ruleId, rules, initialRows, choices, onSaved, onC
     return rowsRef.current?.querySelectorAll<HTMLElement>('li')[index];
   }
 
-  // A frame later, so the Enter that opened the form from a menu can't also press the button that takes focus.
+  // The heading takes focus, so a screen reader says which form opened and reads on through the conditions already filled in.
   useEffect(() => {
-    const frame = requestAnimationFrame(() => {
-      formRef.current?.scrollIntoView({ block: 'nearest' });
-      const empty = initialRows.findIndex((row) => row.values.length === 0);
-      focusAfterLastInput(rowElement(Math.max(empty, 0))?.querySelector<HTMLElement>('[data-choose]'));
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [initialRows]);
+    formRef.current?.scrollIntoView({ block: 'nearest' });
+    focusAfterLastInput(headingRef.current, { preventScroll: true });
+  }, []);
 
   useEffect(() => {
     if (addedKey !== null) {
@@ -197,8 +195,11 @@ export function AutoDoneForm({ ruleId, rules, initialRows, choices, onSaved, onC
   }
 
   return (
-    <form ref={formRef} aria-label={ruleId === null ? 'Add rule' : 'Edit rule'} className={styles.form} onSubmit={(event) => void save(event)}>
+    <form ref={formRef} aria-labelledby={headingId} className={styles.form} onSubmit={(event) => void save(event)}>
       <Stack gap="normal">
+        <Title level="section" as="h3" id={headingId} ref={headingRef} tabIndex={-1} className={editing ? styles.heading : styles.dividedHeading}>
+          {editing ? 'Edit rule' : 'Add rule'}
+        </Title>
         <Stack gap="none">
           <Title level="box" as="h4" id={titleId}>
             Mark as done when all of these match

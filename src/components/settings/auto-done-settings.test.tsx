@@ -91,7 +91,7 @@ describe('AutoDoneSettings', () => {
   async function edit(user: ReturnType<typeof userEvent.setup>, label: string) {
     await user.click(screen.getByRole('button', { name: moreName(label) }));
     await user.click(await screen.findByRole('menuitem', { name: 'Edit' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: /^Type \(required\): / })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Edit rule' })).toHaveFocus());
   }
 
   async function chooseDelete(user: ReturnType<typeof userEvent.setup>, label: string) {
@@ -207,7 +207,7 @@ describe('AutoDoneSettings', () => {
     await edit(user, 'two');
     await user.click(screen.getByRole('button', { name: 'Remove label condition' }));
 
-    await user.click(screen.getByRole('button', { name: 'Add rule' }));
+    expect(screen.queryByRole('button', { name: 'Add rule' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: moreName('one') }));
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
 

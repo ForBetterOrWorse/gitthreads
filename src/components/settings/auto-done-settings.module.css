@@ -1,3 +1,8 @@
+.box {
+  border: var(--borderWidth-thin) solid var(--borderColor-default);
+  border-radius: var(--borderRadius-medium);
+}
+
 .rules {
   margin: 0;
   padding: 0;
@@ -10,6 +15,21 @@
 
 .rules > li + li {
   border-block-start: var(--borderWidth-thin) solid var(--borderColor-muted);
+}
+
+/* Sets the form apart from the rules around it. */
+.editing {
+  background-color: var(--bgColor-muted);
+}
+
+.editing:first-child {
+  border-start-start-radius: var(--borderRadius-medium);
+  border-start-end-radius: var(--borderRadius-medium);
+}
+
+.editing:last-child {
+  border-end-start-radius: var(--borderRadius-medium);
+  border-end-end-radius: var(--borderRadius-medium);
 }
 
 /* Lets a long label or login wrap instead of pushing the controls out of the row. */

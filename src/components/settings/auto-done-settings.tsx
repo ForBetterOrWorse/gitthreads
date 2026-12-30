@@ -18,7 +18,6 @@ import styles from './auto-done-settings.module.css';
 import { RuleSentence } from './rule-sentence';
 import { SectionIntro } from './section-intro';
 import { SettingSaveError } from './setting-save-error';
-import { TitledBox } from './titled-box';
 
 const INTRO = [
   'Choose which issues and pull requests to mark as done automatically.',
@@ -68,7 +67,7 @@ const SUGGESTIONS: Suggestion[] = [
   },
 ];
 
-// Selectors rather than elements, because a rule's button leaves the page while the rule is edited.
+// Selectors rather than elements, because Add rule and an edited rule's button leave the page while the form is open.
 const ADD_BUTTON = '[data-auto-done-add]';
 const ruleButton = (id: number) => `[data-auto-done-rule="${id}"]`;
 
@@ -76,7 +75,7 @@ function moreButton(id: number): HTMLElement | null {
   return document.querySelector<HTMLElement>(ruleButton(id));
 }
 
-/** With a `ruleId`, the form takes that rule's place. Without one, it is for a new rule and sits after the last rule. */
+/** With a `ruleId`, the form takes that rule's place. Without one, it is for a new rule and sits under the list, in place of Add rule. */
 type OpenForm = { ruleId: number | null; rows: DraftRow[]; openedBy: string };
 
 function withId(current: ReadonlySet<number>, id: number, present: boolean): Set<number> {
@@ -229,7 +228,6 @@ export function AutoDoneSettings({ headingRef }: AutoDoneSettingsProps) {
   const addingRef = useRef(false);
   const returnFocusRef = useRef<HTMLElement | null>(null);
   const focusNextRef = useRef<string | null>(null);
-  const rulesTitleId = useId();
   const suggestionsTitleId = useId();
 
   useEffect(() => {
@@ -320,18 +318,14 @@ export function AutoDoneSettings({ headingRef }: AutoDoneSettingsProps) {
     setRules((current) => current.filter((rule) => rule.id !== id));
   }
 
-  const formItem =
-    form && choices ? (
-      <li key="form">
-        <AutoDoneForm ruleId={form.ruleId} rules={rules} initialRows={form.rows} choices={choices} onSaved={saved} onCancel={() => closeForm(form.openedBy)} />
-      </li>
-    ) : null;
+  const formElement = form && choices ? <AutoDoneForm ruleId={form.ruleId} rules={rules} initialRows={form.rows} choices={choices} onSaved={saved} onCancel={() => closeForm(form.openedBy)} /> : null;
+  const addingRule = form !== null && form.ruleId === null;
 
   // Hidden while the form is open. An added suggestion's button disappears, and its rule can't take focus until the form closes.
   const suggestionItem =
     suggestions.length > 0 && form === null ? (
       <Stack gap="cozy" padding="normal" className={styles.suggestions}>
-        <Title level="box" as="h4" id={suggestionsTitleId}>
+        <Title level="box" as="h3" id={suggestionsTitleId}>
           Suggested rules
         </Title>
         <ul aria-labelledby={suggestionsTitleId} className={styles.suggestionList}>
@@ -346,32 +340,15 @@ export function AutoDoneSettings({ headingRef }: AutoDoneSettingsProps) {
     <Stack gap="spacious">
       <SectionIntro paragraphs={INTRO} />
       {choices ? (
-        <TitledBox
-          title="Rules"
-          titleId={rulesTitleId}
-          action={
-            <Button
-              type="button"
-              leadingVisual={PlusIcon}
-              aria-disabled={form !== null}
-              data-auto-done-add
-              onClick={() => {
-                if (!form) {
-                  setSuggestions([]);
-                  setForm({ ruleId: null, rows: newDraft(), openedBy: ADD_BUTTON });
-                }
-              }}
-            >
-              Add rule
-            </Button>
-          }
-        >
-          {rules.length > 0 || formItem ? (
-            <>
-              <ul aria-labelledby={rulesTitleId} className={styles.rules}>
+        <Stack gap={addingRule ? 'spacious' : 'normal'}>
+          {rules.length > 0 ? (
+            <div className={styles.box}>
+              <ul aria-label="Rules" className={styles.rules}>
                 {rules.map((rule) =>
                   rule.id === form?.ruleId ? (
-                    formItem
+                    <li key="form" className={styles.editing}>
+                      {formElement}
+                    </li>
                   ) : (
                     <RuleRow
                       key={rule.id}
@@ -388,23 +365,40 @@ export function AutoDoneSettings({ headingRef }: AutoDoneSettingsProps) {
                     />
                   )
                 )}
-                {form?.ruleId === null ? formItem : null}
               </ul>
               {suggestionItem ? (
                 <Stack gap="none" padding="normal">
                   {suggestionItem}
                 </Stack>
               ) : null}
-            </>
-          ) : (
-            <Stack gap="normal" padding="normal">
-              <Text as="p" size="medium" className={styles.empty}>
-                No rules yet.
-              </Text>
-              {suggestionItem}
-            </Stack>
+            </div>
+          ) : addingRule ? null : (
+            <div className={styles.box}>
+              <Stack gap="normal" padding="normal">
+                <Text as="p" size="medium" className={styles.empty}>
+                  No rules yet.
+                </Text>
+                {suggestionItem}
+              </Stack>
+            </div>
           )}
-        </TitledBox>
+          {addingRule ? formElement : null}
+          {form === null ? (
+            <Stack direction="horizontal" gap="none">
+              <Button
+                type="button"
+                leadingVisual={PlusIcon}
+                data-auto-done-add
+                onClick={() => {
+                  setSuggestions([]);
+                  setForm({ ruleId: null, rows: newDraft(), openedBy: ADD_BUTTON });
+                }}
+              >
+                Add rule
+              </Button>
+            </Stack>
+          ) : null}
+        </Stack>
       ) : null}
       {confirming && choices ? (
         <Dialog
