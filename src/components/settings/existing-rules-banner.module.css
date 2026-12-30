@@ -5,9 +5,8 @@
 
 .rules {
   margin: 0;
-  padding: 0;
+  padding-inline-start: var(--base-size-24);
   overflow-wrap: anywhere;
-  list-style: none;
 }
 
 /* As tall as a rule's sentence in the list, so its values have room between wrapped lines. */
