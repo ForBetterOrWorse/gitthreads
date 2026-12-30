@@ -618,6 +618,45 @@ mod tests {
     }
 
     #[test]
+    fn should_drop_only_the_stored_close_of_a_merge_after_migrating_from_schema_15() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v15.sqlite3");
+        {
+            let conn = Connection::open(&path).unwrap();
+            for sql in &MIGRATIONS[..15] {
+                conn.execute_batch(sql).unwrap();
+            }
+            conn.execute_batch(
+                "INSERT INTO thread (id, repo_full_name, repo_owner, repo_name, repo_private,
+                    repo_html_url, subject_type, subject_title, reason, unread_remote, updated_at)
+                 VALUES ('merged', 'o/r', 'o', 'r', 0, 'https://g/o/r', 'PullRequest', 'A',
+                    'subscribed', 1, '2026-11-01T10:00:00Z'),
+                    ('closed', 'o/r', 'o', 'r', 0, 'https://g/o/r', 'PullRequest', 'B',
+                    'subscribed', 1, '2026-11-01T10:00:00Z');
+                 INSERT INTO update_event (thread_id, event_id, kind, created_at)
+                 VALUES ('merged', 'early-close', 'closed', '2026-11-01T08:00:00Z'),
+                    ('merged', 'reopen', 'reopened', '2026-11-01T09:00:00Z'),
+                    ('merged', 'merge', 'merged', '2026-11-01T10:00:00Z'),
+                    ('merged', 'close-of-merge', 'closed', '2026-11-01T10:00:00Z'),
+                    ('closed', 'plain-close', 'closed', '2026-11-01T10:00:00Z');",
+            )
+            .unwrap();
+            conn.pragma_update(None, "user_version", 15).unwrap();
+        }
+
+        let conn = open(&path).unwrap();
+
+        let kept: Vec<String> = conn
+            .prepare("SELECT event_id FROM update_event ORDER BY event_id")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(kept, ["early-close", "merge", "plain-close", "reopen"]);
+    }
+
+    #[test]
     fn should_keep_queued_actions_as_the_users_with_no_failures_after_migrating() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("v8.sqlite3");
