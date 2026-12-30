@@ -1,9 +1,11 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { openItem } from '../../inbox/open-item';
 import type { Thread } from '../../ipc/bindings/Thread';
 import { useInboxStore } from '../../store/inbox-store';
 import { usePreferencesStore } from '../../store/preferences-store';
+import { useRestoreStore } from '../../store/restore-store';
 import { useSyncStore } from '../../store/sync-store';
 import { NO_FILTERS, useViewStore, type NavKey } from '../../store/view-store';
 import { installTauriMocks } from '../../test/tauri-mocks';
@@ -300,6 +302,37 @@ describe('ThreadList', () => {
 
     // A "Today" header (32) and row (64) now sit above the "Older" header, so row 8 moved down 96px.
     expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ top: 696 }));
+  });
+
+  it('should scroll to a thread opened from outside the list', () => {
+    useInboxStore.setState({ threads: makeThreads(30) });
+    render(<ThreadList />);
+    const scroller = screen.getByTestId('thread-list-scroller');
+    Object.defineProperty(scroller, 'scrollHeight', { configurable: true, value: 5000 });
+    const scrollTo = vi.fn();
+    scroller.scrollTo = scrollTo;
+
+    act(() => openItem('id-20', 'key'));
+
+    // Row 20 ends at 32 + 64 * 21 = 1376, so its end meets the bottom of the 600px view at 776.
+    expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ top: 776 }));
+  });
+
+  it('should keep a restored list position before scrolling to a different thread opened from outside', () => {
+    useInboxStore.setState({ threads: makeThreads(30) });
+    useViewStore.setState({ openId: 'id-20', focusedId: 'id-20' });
+    useRestoreStore.setState({ loading: true, list: 200 });
+    render(<ThreadList />);
+    const scroller = screen.getByTestId('thread-list-scroller');
+    Object.defineProperty(scroller, 'scrollHeight', { configurable: true, value: 5000 });
+    const scrollTo = vi.fn();
+    scroller.scrollTo = scrollTo;
+
+    act(() => useRestoreStore.setState({ loading: false }));
+
+    expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ top: 200 }));
+    act(() => openItem('id-25', 'key'));
+    expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ top: 1096 }));
   });
 
   it.each<[string, NavKey, string]>([

@@ -874,6 +874,7 @@ mod tests {
                     },
                     actor: Some("octo".into()),
                     actor_avatar_url: None,
+                    actor_is_bot: false,
                     created_at: "2026-11-17T02:00:00Z".into(),
                 }),
             ],

@@ -1,4 +1,5 @@
 import {
+  isBotLogin,
   isConversationOnly,
   type MockAssignment,
   type MockAuthor,
@@ -166,7 +167,7 @@ function eventNode(event: MockStateEvent) {
 }
 
 function actorNode(login: string) {
-  return { login, avatarUrl: mockAvatarUrl(login) };
+  return { __typename: isBotLogin(login) ? 'Bot' : 'User', login, avatarUrl: mockAvatarUrl(login) };
 }
 
 function closerNode(closer: MockCloser) {
@@ -205,6 +206,11 @@ function linkedNode(linked: MockLinked) {
     url: linked.htmlUrl,
     repository: { nameWithOwner: linked.nameWithOwner },
   };
+}
+
+/** The state of a cross-reference's source, under the names the query gives it. */
+function referenceState({ kind, state, stateReason }: MockLinked) {
+  return kind === 'issue' ? { issueState: state ?? 'OPEN', stateReason: stateReason ?? null } : { pullRequestState: state ?? 'OPEN' };
 }
 
 function fieldNode(item: MockIssueFieldChange) {
@@ -253,7 +259,7 @@ function conversationOnlyNode(item: MockConversationOnlyItem, own: OwnConversati
       return { __typename: 'ConvertToDraftEvent', id: item.id, createdAt: item.createdAt, actor };
     case 'labeled':
     case 'unlabeled':
-      return { __typename: item.type === 'labeled' ? 'LabeledEvent' : 'UnlabeledEvent', id: item.id, createdAt: item.createdAt, actor, label: { name: item.label } };
+      return { __typename: item.type === 'labeled' ? 'LabeledEvent' : 'UnlabeledEvent', id: item.id, createdAt: item.createdAt, actor, label: labelNode(item.label) };
     case 'milestoned':
     case 'demilestoned':
       return { __typename: item.type === 'milestoned' ? 'MilestonedEvent' : 'DemilestonedEvent', id: item.id, createdAt: item.createdAt, actor, milestoneTitle: item.title };
@@ -277,7 +283,15 @@ function conversationOnlyNode(item: MockConversationOnlyItem, own: OwnConversati
         review: { id: item.reviewId, url: item.reviewUrl, author: { login: item.reviewAuthor } },
       };
     case 'cross-referenced':
-      return { __typename: 'CrossReferencedEvent', id: item.id, createdAt: item.createdAt, actor, isCrossRepository: item.isCrossRepository, willCloseTarget: item.willCloseTarget, source: linkedNode(item.source) };
+      return {
+        __typename: 'CrossReferencedEvent',
+        id: item.id,
+        createdAt: item.createdAt,
+        actor,
+        isCrossRepository: item.isCrossRepository,
+        willCloseTarget: item.willCloseTarget,
+        source: { ...linkedNode(item.source), ...referenceState(item.source) },
+      };
     case 'referenced':
       return {
         __typename: 'ReferencedEvent',

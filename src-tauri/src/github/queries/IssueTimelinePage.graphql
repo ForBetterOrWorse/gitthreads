@@ -19,6 +19,7 @@ fragment IssueTimelinePage on IssueTimelineItemsConnection {
       id
       createdAt
       actor {
+        __typename
         login
       }
       assignee {
@@ -32,6 +33,7 @@ fragment IssueTimelinePage on IssueTimelineItemsConnection {
       id
       createdAt
       actor {
+        __typename
         login
       }
     }
@@ -39,6 +41,7 @@ fragment IssueTimelinePage on IssueTimelineItemsConnection {
       id
       createdAt
       actor {
+        __typename
         login
       }
     }

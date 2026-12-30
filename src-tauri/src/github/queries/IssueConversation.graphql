@@ -110,6 +110,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             createdAt
             stateReason
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -158,6 +159,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -166,6 +168,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -217,6 +220,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -268,28 +272,33 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
             label {
               name
+              color
             }
           }
           ... on UnlabeledEvent {
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
             label {
               name
+              color
             }
           }
           ... on MilestonedEvent {
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -299,6 +308,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -308,6 +318,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -318,6 +329,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -341,6 +353,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -353,6 +366,8 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
                 number
                 title
                 url
+                issueState: state
+                stateReason
                 repository {
                   nameWithOwner
                 }
@@ -362,6 +377,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
                 number
                 title
                 url
+                pullRequestState: state
                 repository {
                   nameWithOwner
                 }
@@ -372,6 +388,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -396,6 +413,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -405,6 +423,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -413,6 +432,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -424,6 +444,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -432,6 +453,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -440,6 +462,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -491,6 +514,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -542,6 +566,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -559,6 +584,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -576,6 +602,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -593,6 +620,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -610,6 +638,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -621,6 +650,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -632,6 +662,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -646,6 +677,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -676,6 +708,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -710,6 +743,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -739,6 +773,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -756,6 +791,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -773,6 +809,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -790,6 +827,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -807,6 +845,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -820,6 +859,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -831,6 +871,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -843,6 +884,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -854,6 +896,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }
@@ -865,6 +908,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             id
             createdAt
             actor {
+              __typename
               login
               avatarUrl
             }

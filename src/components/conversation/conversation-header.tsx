@@ -1,4 +1,4 @@
-import { ActionBar, Stack, StateLabel } from '@primer/react';
+import { ActionBar, Stack } from '@primer/react';
 import type { Conversation } from '../../ipc/bindings/Conversation';
 import type { Thread } from '../../ipc/bindings/Thread';
 import type { ThreadAttention } from '../../ipc/bindings/ThreadAttention';
@@ -6,6 +6,7 @@ import { runTriageAction } from '../../inbox/run-triage-action';
 import { ThreadActionButtons } from '../thread-list/row-actions';
 import { Title } from '../title';
 import { CiRunTitle } from './ci-run-view';
+import { SubjectStateLabel } from './subject-state-label';
 import { RepositoryLabel } from './repository-label';
 import { RepositoryLabels } from './repository-labels';
 import styles from './conversation-header.module.css';
@@ -22,10 +23,6 @@ type ConversationHeaderProps = {
   titleId?: string;
 };
 
-type StateStatus = 'issueOpened' | 'issueDraft' | 'issueClosed' | 'issueClosedNotPlanned' | 'pullOpened' | 'pullClosed' | 'pullMerged' | 'draft' | 'open' | 'closed';
-
-const STATE_TEXT = { open: 'Open', closed: 'Closed', merged: 'Merged', draft: 'Draft' } as const;
-
 /**
  * The state to show. Draft or open comes from the thread, so the header agrees with the row. The saved conversation keeps the
  * state it was fetched with, while a pull request with a check status gets its thread's draft flag updated by polls, without a new
@@ -38,26 +35,9 @@ function currentState(thread: Thread, { state }: Conversation): Conversation['st
   return state;
 }
 
-function stateStatus({ kind, closeReason }: Conversation, state: Conversation['state']): StateStatus | null {
-  if (state === null) {
-    return null;
-  }
-  if (kind === 'pullRequest') {
-    return { open: 'pullOpened', closed: 'pullClosed', merged: 'pullMerged', draft: 'draft' }[state] as StateStatus;
-  }
-  if (kind === 'issue') {
-    if (state !== 'closed') {
-      return state === 'draft' ? 'issueDraft' : 'issueOpened';
-    }
-    return closeReason === 'completed' ? 'issueClosed' : 'issueClosedNotPlanned';
-  }
-  return state === 'closed' || state === 'merged' ? 'closed' : 'open';
-}
-
 export function ConversationHeader({ thread, attention = null, conversation, unavailableReason, titleId }: ConversationHeaderProps) {
   const number = thread.number ?? conversation?.number ?? null;
   const state = conversation ? currentState(thread, conversation) : null;
-  const status = conversation ? stateStatus(conversation, state) : null;
   const labels = conversation?.labels ?? [];
   const [owner, repoName] = thread.repoFullName.split('/');
   // What the notification is about, for the two kinds whose title alone doesn't identify it.
@@ -78,7 +58,7 @@ export function ConversationHeader({ thread, attention = null, conversation, una
       </Stack>
       <Stack direction="horizontal" wrap="wrap" align="start" gap="condensed" className={styles.meta}>
         <Stack direction="horizontal" align="start" gap="condensed" className={styles.source}>
-          {status && state ? <StateLabel status={status}>{STATE_TEXT[state]}</StateLabel> : null}
+          {conversation && state ? <SubjectStateLabel kind={conversation.kind} state={state} closeReason={conversation.closeReason} /> : null}
           <span className={styles.repo}>
             {`${owner}/`}
             <span className={styles.repoName}>{repoName}</span>

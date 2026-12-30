@@ -127,8 +127,8 @@ export function ThreadList() {
     setSelection: useViewStore.getState().setSelection,
   });
 
-  // A thread opened from a search can be anywhere in the Done list, and be there before its rows are, so the list scrolls to it once
-  // it has the row. Only once per opened thread, so a sync doesn't pull the reader back.
+  // A thread opened from the command palette or an alert can be anywhere in the list, and in Done before the rows load, so the list
+  // scrolls to it once it has the row. Only once per opened thread, so a sync doesn't pull the reader back.
   const inDone = showsDone(nav, scope, query);
   const loadingDone = inDone && doneThreads === null;
   const scrolledTo = useRef<string | null>(null);
@@ -137,7 +137,7 @@ export function ThreadList() {
   const keepScroll = useRef(restored);
   const restoreLoading = useRestoreStore((state) => state.loading);
   useEffect(() => {
-    if (!inDone || openId === null) {
+    if (openId === null) {
       keepScroll.current = false;
       scrolledTo.current = null;
       return;
@@ -155,7 +155,7 @@ export function ThreadList() {
       scrolledTo.current = openId;
       virtualizer.scrollToIndex(index, { align: 'auto' });
     }
-  }, [inDone, loadingDone, restoreLoading, ids, focusedId, openId, virtualizer]);
+  }, [loadingDone, restoreLoading, ids, focusedId, openId, virtualizer]);
 
   function handleBulkAction(kind: BulkActionKind) {
     const { selection: selected } = useViewStore.getState();

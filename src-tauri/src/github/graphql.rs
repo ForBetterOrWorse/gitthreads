@@ -1712,7 +1712,7 @@ fn review_state(state: Option<&str>) -> ReviewState {
     }
 }
 
-fn subject_state(state: &str) -> Option<SubjectState> {
+pub(crate) fn subject_state(state: &str) -> Option<SubjectState> {
     match state {
         "OPEN" => Some(SubjectState::Open),
         "CLOSED" => Some(SubjectState::Closed),
@@ -1841,10 +1841,40 @@ fn head_branch_deletable(state: Option<SubjectState>, head: &HeadBranchFields) -
 }
 
 fn timeline_events(nodes: Vec<TimelineNode>) -> Vec<ActivityEvent> {
-    nodes
+    let mut events: Vec<ActivityEvent> = nodes
         .into_iter()
         .flat_map(TimelineNode::into_events)
-        .collect()
+        .collect();
+    drop_close_of_merge(&mut events, |event| match event {
+        ActivityEvent::StateChanged { to, .. } => Some(*to),
+        _ => None,
+    });
+    events
+}
+
+/// GitHub records a merge as a merged event and a closed event, and shows only the merge. Their
+/// times can differ, so the order of events decides: a merged pull request can't be reopened, so a
+/// close with no reopen after it belongs to the merge. `items` run oldest first.
+pub(crate) fn drop_close_of_merge<T>(
+    items: &mut Vec<T>,
+    change: impl Fn(&T) -> Option<StateChange>,
+) {
+    if !items
+        .iter()
+        .any(|item| change(item) == Some(StateChange::Merged))
+    {
+        return;
+    }
+    let after_reopen = items
+        .iter()
+        .rposition(|item| change(item) == Some(StateChange::Reopened))
+        .map_or(0, |index| index + 1);
+    let mut index = 0;
+    items.retain(|item| {
+        let keep = index < after_reopen || change(item) != Some(StateChange::Closed);
+        index += 1;
+        keep
+    });
 }
 
 fn discussion_events(comments: Vec<DiscussionComment>) -> Vec<ActivityEvent> {
@@ -3613,6 +3643,25 @@ mod tests {
                 "{typename}"
             );
         }
+    }
+
+    #[test]
+    fn should_read_only_the_merge_when_github_also_records_a_close_a_second_later() {
+        let nodes = [
+            ("ClosedEvent", "CE_1", "2026-11-20T09:00:00Z"),
+            ("ReopenedEvent", "RE_1", "2026-11-20T09:30:00Z"),
+            ("MergedEvent", "ME_1", "2026-11-20T10:00:00Z"),
+            ("ClosedEvent", "CE_2", "2026-11-20T10:00:01Z"),
+        ]
+        .map(|(typename, id, created_at)| {
+            serde_json::from_value(json!({
+                "__typename": typename, "id": id, "createdAt": created_at,
+            }))
+            .unwrap()
+        });
+        let events = timeline_events(nodes.into());
+        let ids: Vec<&str> = events.iter().map(ActivityEvent::id).collect();
+        assert_eq!(ids, ["CE_1", "RE_1", "ME_1"]);
     }
 
     #[tokio::test]

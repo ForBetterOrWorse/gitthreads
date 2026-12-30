@@ -36,7 +36,10 @@
 }
 
 .linkedReference {
-  display: block;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--base-size-8);
   margin-block-start: var(--base-size-4);
   font-weight: var(--base-text-weight-semibold);
 }
@@ -49,6 +52,8 @@
 }
 
 .linkedTitle {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
   color: var(--fgColor-default);
 }
 
@@ -586,7 +591,7 @@
 .eventAvatar {
   /* Primer centers the avatar on the lowercase letters, which looks low beside a name. This lifts it 1px and keeps the line's height. */
   margin-block-start: calc(0rem - var(--base-size-2));
-  margin-inline-end: var(--base-size-8);
+  margin-inline-end: var(--base-size-4);
 }
 
 .timeline {
