@@ -489,6 +489,7 @@ mod tests {
     use std::time::Duration;
 
     use serde_json::json;
+    use tokio::task::JoinHandle;
     use wiremock::matchers::{body_string_contains, header, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -651,6 +652,36 @@ mod tests {
         async fn status(&self) -> SessionStatus {
             self.session.read().await.status
         }
+
+        /// Spawns `fresh_access_token` and returns once its refresh request is in flight.
+        async fn start_refresh(&self) -> JoinHandle<Result<SecretString, AuthError>> {
+            let auth = Arc::clone(&self.auth);
+            let refresh = tokio::spawn(async move { fresh_access_token(&auth).await });
+            within_timeout(async {
+                while self.refresh_requests().await == 0 {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await;
+            refresh
+        }
+
+        /// Changes the stored credential under the locks sign-in and sign-out take, in their order.
+        async fn replace_credential(&self, replacement: Option<&Credential>) {
+            let _session = self.session.write().await;
+            let _credential = within_timeout(self.auth.lock_credential()).await;
+            match replacement {
+                Some(credential) => self.store.set(ACCOUNT_ID, credential).unwrap(),
+                None => self.store.delete(ACCOUNT_ID).unwrap(),
+            }
+        }
+    }
+
+    /// Fails the test instead of hanging it when `wait` never ends.
+    async fn within_timeout<F: IntoFuture>(wait: F) -> F::Output {
+        tokio::time::timeout(Duration::from_secs(3), wait)
+            .await
+            .expect("timed out")
     }
 
     #[tokio::test]
@@ -733,6 +764,58 @@ mod tests {
         assert_eq!(tok(second), Ok("gho_new".to_owned()));
         assert_eq!(h.refresh_requests().await, 1);
         assert_eq!(stored(h.store.get(ACCOUNT_ID)), Ok(Some(parts(&rotated()))));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn should_keep_an_in_flight_successful_refresh_out_of_the_way_of_sign_out_and_sign_in() {
+        for (name, replacement) in [
+            ("sign out", None),
+            ("new sign in", Some(Credential::pat("ghp_mock"))),
+        ] {
+            let h = Harness::new(oauth(60)).await;
+            h.mount(token_reply().set_delay(Duration::from_millis(300)))
+                .await;
+            let refresh = h.start_refresh().await;
+
+            h.replace_credential(replacement.as_ref()).await;
+
+            assert_eq!(
+                tok(within_timeout(refresh).await.unwrap()),
+                Ok("gho_new".to_owned()),
+                "case {name}"
+            );
+            assert_eq!(
+                stored(h.store.get(ACCOUNT_ID)),
+                Ok(replacement.as_ref().map(parts)),
+                "case {name}"
+            );
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn should_not_deadlock_when_a_refused_refresh_meets_a_new_sign_in() {
+        let h = Harness::new(oauth(60)).await;
+        h.mount(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"error": "bad_refresh_token"}))
+                .set_delay(Duration::from_millis(300)),
+        )
+        .await;
+        let refresh = h.start_refresh().await;
+        let replacement = Credential::pat("ghp_mock");
+
+        h.replace_credential(Some(&replacement)).await;
+
+        assert_eq!(
+            tok(within_timeout(refresh).await.unwrap()),
+            Err(AuthError::Rejected)
+        );
+        assert_eq!(h.status().await, SessionStatus::SignedIn);
+        assert!(h.notified.lock().unwrap().is_empty());
+        assert_eq!(
+            stored(h.store.get(ACCOUNT_ID)),
+            Ok(Some(parts(&replacement)))
+        );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

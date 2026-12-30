@@ -1556,6 +1556,10 @@ mod tests {
         ResponseTemplate::new(422).set_body_string("secret internal trace")
     }
 
+    fn unauthorized_failure() -> ResponseTemplate {
+        ResponseTemplate::new(401)
+    }
+
     #[tokio::test]
     async fn should_stop_on_a_failure_that_will_repeat_and_leave_the_rest_not_tried() {
         let cases = [
@@ -1586,6 +1590,12 @@ mod tests {
                 ConversationError::Other {
                     message: fetch::REASON_GENERIC.to_owned(),
                 },
+            ),
+            (
+                "unauthorized on the check",
+                unauthorized_failure,
+                false,
+                ConversationError::SessionEnded,
             ),
         ];
         for (label, failure, on_delete, expected) in cases {

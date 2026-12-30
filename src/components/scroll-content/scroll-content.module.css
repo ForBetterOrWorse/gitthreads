@@ -1,0 +1,20 @@
+/*
+ * WebKit draws scrolling content up to 2048px tall as one surface, and taller content as tiles. When content on screen
+ * grows or shrinks across that height, WebKit on macOS keeps the old drawing, often 15 MB or more, until its process
+ * ends. Content in a layer of its own is not affected.
+ */
+.content {
+  will-change: transform;
+  display: flow-root;
+  min-block-size: 100%;
+}
+
+/* A percentage height can't resolve against this box, so a message centered in the scroll area grows to fill it instead. */
+.content:has(> [data-fills-scroll-area]) {
+  display: flex;
+  flex-direction: column;
+}
+
+.content > [data-fills-scroll-area] {
+  flex-grow: 1;
+}

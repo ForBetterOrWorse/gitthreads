@@ -9,6 +9,8 @@ export type UseConversationResult = {
   conversation: Conversation | null;
   /** A conversation shows that GitHub has not confirmed: the saved copy, or the last fetched one after a failed refresh. */
   savedCopy: boolean;
+  /** The read of this thread's saved copy has ended, whether it found one, found none, or failed. */
+  savedSettled: boolean;
   /** The latest failure. It can sit beside a conversation, so the reader sees that the copy may be out of date. */
   error: FetchError | null;
   /** The load hit a saved sign-in the app can't read and waits for the next good sync. It is no error, since the app banner states the cause. */
@@ -41,6 +43,7 @@ export type UseConversationResult = {
  */
 export function useConversation(threadId: string | null, updatedAt: string | null): UseConversationResult {
   const [saved, setSaved] = useState<{ threadId: string; conversation: Conversation } | null>(null);
+  const [savedReadFor, setSavedReadFor] = useState<string | null>(null);
   const visibleUpdatedAt = useRevisionWhileVisible(threadId, updatedAt);
   // Turning Read project changes on or off changes what a conversation holds, so each change counts as a new revision.
   const [projectSettingChanges, setProjectSettingChanges] = useState(0);
@@ -77,9 +80,13 @@ export function useConversation(threadId: string | null, updatedAt: string | nul
     getCachedConversation(threadId)
       .catch(() => null)
       .then((cached) => {
-        if (current && cached) {
+        if (!current) {
+          return;
+        }
+        if (cached) {
           setSaved({ threadId, conversation: cached });
         }
+        setSavedReadFor(threadId);
       });
     return () => {
       current = false;
@@ -94,6 +101,7 @@ export function useConversation(threadId: string | null, updatedAt: string | nul
   return {
     conversation,
     savedCopy: conversation !== null && (fetched.data === null || error !== null),
+    savedSettled: threadId !== null && savedReadFor === threadId,
     error,
     waitingForSignIn: fetched.waitingForSignIn,
     loading: threadId !== null && conversation === null && error === null && !fetched.waitingForSignIn,

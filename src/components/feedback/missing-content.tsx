@@ -20,7 +20,7 @@ export function MissingContent({ title, description, icon: Icon, action, heading
   const descriptionId = useId();
   // A caller can move focus here, so the root carries the title as its name and the description, which a screen reader reads on focus.
   return (
-    <div ref={ref} tabIndex={-1} role="group" aria-labelledby={title ? headingId : undefined} aria-describedby={description ? descriptionId : undefined} className={styles.root}>
+    <div ref={ref} tabIndex={-1} role="group" aria-labelledby={title ? headingId : undefined} aria-describedby={description ? descriptionId : undefined} data-fills-scroll-area className={styles.root}>
       <Blankslate size="small">
         {Icon && (
           <Blankslate.Visual className={styles.visual}>

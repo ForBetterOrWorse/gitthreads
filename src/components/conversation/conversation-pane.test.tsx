@@ -10,10 +10,12 @@ import type { ConversationItem } from '../../ipc/bindings/ConversationItem';
 import type { SyncStatus } from '../../ipc/bindings/SyncStatus';
 import type { Thread } from '../../ipc/bindings/Thread';
 import { useInboxStore } from '../../store/inbox-store';
+import { useRestoreStore } from '../../store/restore-store';
 import { usePreferencesStore } from '../../store/preferences-store';
 import { useSessionStore } from '../../store/session-store';
 import { useSyncStore } from '../../store/sync-store';
 import { useViewStore } from '../../store/view-store';
+import { useWindowFocusStore } from '../../store/window-focus-store';
 import { emitMockEvent, installTauriMocks } from '../../test/tauri-mocks';
 import { setAnnouncer } from '../live-region/announce';
 import { makeCiRun, makeConversation, makeThread } from './conversation-fixtures';
@@ -70,6 +72,59 @@ describe('ConversationPane', () => {
     expect(await screen.findByRole('heading', { name: 'Fix the flaky test #42' })).toBeInTheDocument();
     await act(async () => undefined);
     expect(markRead).not.toHaveBeenCalled();
+  });
+
+  it('should keep a restored divider while the open thread waits for the inbox', async () => {
+    const thread = makeThread();
+    const dividerSince = { rowKey: thread.rowKey, since: { time: '2026-06-01T10:00:00Z', headOid: null } };
+    installTauriMocks({ get_cached_conversation: () => makeConversation(), fetch_conversation: () => new Promise<Conversation>(() => undefined) });
+    useRestoreStore.setState({ content: 0 });
+    useViewStore.setState({ openId: thread.rowKey, dividerSince });
+    render(<ConversationPane />);
+
+    act(() => useInboxStore.setState({ threads: [thread] }));
+    await screen.findByText('Open');
+
+    expect(useViewStore.getState().dividerSince).toEqual(dividerSince);
+  });
+
+  it.each([
+    { name: 'mark a restored unread thread read only once the window has focus', markedRead: null, readsAfterFocus: 1 },
+    { name: 'leave a restored thread unread when the replaced page had already marked it read', markedRead: { key: 't1', wholeThread: true }, readsAfterFocus: 0 },
+  ])('should $name', async ({ markedRead, readsAfterFocus }) => {
+    const markRead = vi.fn(() => ({ threads: [], removedRowKeys: [] }));
+    installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => makeConversation(), mark_read: markRead });
+    useWindowFocusStore.setState({ focused: false });
+    useRestoreStore.setState({ content: 0 });
+    useViewStore.setState({ openId: 't1', markedRead });
+    render(<ConversationPane />);
+    act(() => useInboxStore.setState({ threads: [makeThread({ unread: true })] }));
+    await screen.findByText('Open');
+    await act(async () => undefined);
+    expect(markRead).not.toHaveBeenCalled();
+
+    await act(async () => useWindowFocusStore.setState({ focused: true }));
+
+    expect(markRead).toHaveBeenCalledTimes(readsAfterFocus);
+  });
+
+  it('should open a restored long thread with the same hidden items expanded', async () => {
+    const items = Array.from({ length: 50 }, (_, index) => comment(`c${index}`, new Date(Date.UTC(2026, 5, 1, 0, index)).toISOString(), `Comment ${index}`));
+    installTauriMocks({ get_cached_conversation: () => makeConversation({ items }), fetch_conversation: () => makeConversation({ items }) });
+    open([makeThread()]);
+    const { unmount: closeReplaced } = render(<ConversationPane />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Load more' }));
+    closeReplaced();
+
+    useRestoreStore.setState({ content: 0 });
+    const { unmount: closeRestored } = render(<ConversationPane />);
+    expect(await screen.findByText('Comment 20')).toBeInTheDocument();
+    closeRestored();
+
+    // Opened again later, it starts collapsed as usual.
+    render(<ConversationPane />);
+    await screen.findByRole('button', { name: 'Load more' });
+    expect(screen.queryByText('Comment 20')).not.toBeInTheDocument();
   });
 
   it('should show the header and a loading skeleton while no cache exists', () => {

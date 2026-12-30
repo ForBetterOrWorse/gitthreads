@@ -5,15 +5,18 @@ import { isNotificationEvent, isThreadUnread, isWholeThread } from '../../inbox/
 import { runTriageAction } from '../../inbox/run-triage-action';
 import { itemKey, listNoun, resolveItem } from '../../inbox/select-items';
 import { lookupThreads, useInboxStore } from '../../store/inbox-store';
+import { isRestoring, useRestoredContentScroll, useRestoreStore } from '../../store/restore-store';
 import { useSessionStore } from '../../store/session-store';
 import { useSyncStore } from '../../store/sync-store';
-import { useViewStore } from '../../store/view-store';
+import { type MarkedRead, useViewStore } from '../../store/view-store';
+import { useWindowFocusStore } from '../../store/window-focus-store';
 import { type ActionId, type DescribableError, type ErrorEntry, describeGithubError, REPLIES_MISSING } from '../feedback/github-errors';
 import type { Message, MessageAction } from '../feedback/message';
 import { MessageBanner } from '../feedback/message-banner';
 import { MissingContent } from '../feedback/missing-content';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
 import { Link } from '../link';
+import { ScrollContent } from '../scroll-content/scroll-content';
 import { AttentionPrompt } from './attention-prompt';
 import { CiRunView } from './ci-run-view';
 import { ConversationHeader } from './conversation-header';
@@ -76,7 +79,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   // (a mention on a commit or release has no entry in the conversation), and a thread item show the whole conversation.
   const attention = item?.attention ?? null;
   const eventCategory = attention !== null && !isWholeThread(attention.category) && !attention.events.every(isNotificationEvent) ? attention.category : null;
-  const { conversation, savedCopy, error, waitingForSignIn, loading, autoRetryAt, retriesUsedUp, retry, retriedByReader, reloadExpiredImages, imageReloadEnded } = useConversation(threadId, thread?.updatedAt ?? null);
+  const { conversation, savedCopy, savedSettled, error, waitingForSignIn, loading, autoRetryAt, retriesUsedUp, retry, retriedByReader, reloadExpiredImages, imageReloadEnded } = useConversation(threadId, thread?.updatedAt ?? null);
   const openFetch = useRef({ threadId, retry });
   openFetch.current = { threadId, retry };
   // The copy on screen stays until the new one arrives. An answer about a thread that is no longer open needs nothing, because opening it fetches.
@@ -88,13 +91,24 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   const titleId = useId();
   const bodyRef = useRef<HTMLDivElement>(null);
   const missingRef = useRef<HTMLDivElement>(null);
+  useRestoredContentScroll(savedSettled, bodyRef);
+  // A restored thread has no row until the inbox is read.
+  const restoring = useRestoreStore((state) => state.content !== null);
   const hasNewUpdates = useInboxStore((state) => rowKey !== null && state.hasNewUpdates(rowKey));
   const loadedItems = conversation === null || conversation.kind === 'none' ? null : conversation.items;
   const expansion = useAttentionExpansion(item?.key ?? null, eventCategory === null ? null : loadedItems, eventCategory === null ? null : (attention?.events ?? null));
   const collapse = useMemo(() => (attention !== null && eventCategory !== null ? { events: attention.events, expanded: expansion.expanded, onExpand: expansion.expand } : undefined), [attention, eventCategory, expansion.expanded, expansion.expand]);
   // An event item shows the whole thread once every hidden run is expanded, or when its events leave nothing hidden.
   const showsWholeThread = eventCategory === null || expansion.view === 'expanded' || expansion.view === 'nothing-hidden';
-  const markedFor = useRef<{ key: string; wholeThread: boolean } | null>(null);
+  // A pane that mounts in a restored page goes on from what the replaced page had marked, so a thread the user marked unread stays unread.
+  const [restored] = useState(() => isRestoring(useRestoreStore.getState()));
+  const markedFor = useRef<MarkedRead | null>(restored ? useViewStore.getState().markedRead : null);
+  const setMarkedFor = useCallback((marked: MarkedRead | null) => {
+    markedFor.current = marked;
+    useViewStore.setState({ markedRead: marked });
+  }, []);
+  const userReturned = useRef(!restored);
+  const windowFocused = useWindowFocusStore((state) => state.focused);
   const heldRead = useRef<{ key: string; lastGoodSync: string | null } | null>(null);
   const lastGoodSync = useSyncStore((state) => state.syncStatus?.lastUpdatedAt ?? null);
   const capturedWhileHeld = useRef(false);
@@ -155,12 +169,14 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   // A thread opened with new updates is not marked read, so loading them captures again from the loaded thread.
   useEffect(() => {
     if (rowKey === null) {
-      setDividerSince(null);
+      if (!restoring) {
+        setDividerSince(null);
+      }
     } else if (useViewStore.getState().dividerSince?.rowKey !== rowKey || capturedWhileHeld.current) {
       setDividerSince({ rowKey, since: thread?.unread ? thread.newSince : null });
     }
     capturedWhileHeld.current = hasNewUpdates;
-  }, [rowKey, thread, hasNewUpdates, setDividerSince]);
+  }, [rowKey, thread, hasNewUpdates, restoring, setDividerSince]);
 
   // The ref outlives StrictMode's simulated remount, so each open marks read once. An event item that shows only its events marks
   // only them read; anything that shows the whole thread marks the thread read, which marks all its events read too. An event item
@@ -172,14 +188,23 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   // so activity that arrived meanwhile has reached the inbox and the new-updates check sees it. A thread closed before then sends none.
   // The read also waits for a conversation GitHub confirmed, because a failed load or a saved copy it never confirmed may lack the
   // activity that made the thread unread. So may a conversation whose replies didn't load. A thread closed before its conversation loads sends none.
+  // A restored page opened its thread while the user was away, so nothing in it is marked read until the window has focus.
   const confirmed = conversation !== null && !savedCopy && !conversation.repliesMissing;
   useEffect(() => {
+    if (windowFocused) {
+      userReturned.current = true;
+    }
     if (item === null || hasNewUpdates) {
-      markedFor.current = null;
+      if (!restoring) {
+        setMarkedFor(null);
+      }
       return;
     }
     const marked = markedFor.current;
     if (marked?.key === item.key && (marked.wholeThread || !showsWholeThread)) {
+      return;
+    }
+    if (!userReturned.current) {
       return;
     }
     const held = heldRead.current;
@@ -193,7 +218,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
       return;
     }
     heldRead.current = null;
-    markedFor.current = { key: item.key, wholeThread: showsWholeThread };
+    setMarkedFor({ key: item.key, wholeThread: showsWholeThread });
     if (!showsWholeThread) {
       if (attention?.unread) {
         runTriageAction('read', [item.key], { announce: false });
@@ -201,7 +226,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
     } else if (isThreadUnread(item.thread) && !item.thread.isDone) {
       runTriageAction('read', [item.thread.rowKey], { announce: false });
     }
-  }, [item, attention, showsWholeThread, hasNewUpdates, unavailableReason, lastGoodSync, confirmed]);
+  }, [item, attention, showsWholeThread, hasNewUpdates, unavailableReason, lastGoodSync, confirmed, restoring, windowFocused, setMarkedFor]);
 
   if (thread === null) {
     return (
@@ -271,12 +296,13 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
     const stackFooter = shownStack === null ? undefined : <StackSection stack={shownStack.stack} result={shownStack.result} />;
     body =
       collapse !== undefined ? (
-        <ConversationTimeline key={item?.key} conversation={conversation} collapse={collapse} />
+        <ConversationTimeline key={item?.key} itemKey={item?.key} conversation={conversation} collapse={collapse} />
       ) : (
         <>
           {/* The break separates the timeline from the box that follows it. PR checks show nothing while they report an error about the whole pull request. */}
           <ConversationTimeline
             key={thread.id}
+            itemKey={item?.key}
             conversation={conversation}
             newSince={newSince}
             confirmed={confirmed}
@@ -322,11 +348,13 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
       <div className={styles.bodyFrame}>
         {/* eslint-disable-next-line jsx-a11y-x/no-noninteractive-tabindex -- a scrollable region must be focusable (WCAG 2.1.1). */}
         <div ref={bodyRef} role="region" aria-labelledby={titleId} tabIndex={0} data-pane-body className={styles.body} onErrorCapture={handleImageError}>
-          <MessageBanner className={styles.errorBox} message={paneError === null ? null : messageFor(paneError)} />
-          {eventCategory !== null && <AttentionPrompt thread={thread} category={eventCategory} expansion={expansion} unavailableReason={unavailableReason} />}
-          <DeleteBranchBanner threadId={thread.id} conversation={conversation} unavailableReason={unavailableReason} />
-          {body}
-          {showsWholeThread && (conversation?.kind === 'issue' || conversation?.kind === 'pullRequest') && conversation.projectEvents?.kind === 'hidden' && conversation.projectEvents.count > 0 && <ProjectChangesFooter kind={conversation.kind} />}
+          <ScrollContent contentKey={conversation === null ? null : rowKey}>
+            <MessageBanner className={styles.errorBox} message={paneError === null ? null : messageFor(paneError)} />
+            {eventCategory !== null && <AttentionPrompt thread={thread} category={eventCategory} expansion={expansion} unavailableReason={unavailableReason} />}
+            <DeleteBranchBanner threadId={thread.id} conversation={conversation} unavailableReason={unavailableReason} />
+            {body}
+            {showsWholeThread && (conversation?.kind === 'issue' || conversation?.kind === 'pullRequest') && conversation.projectEvents?.kind === 'hidden' && conversation.projectEvents.count > 0 && <ProjectChangesFooter kind={conversation.kind} />}
+          </ScrollContent>
         </div>
       </div>
     </div>

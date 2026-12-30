@@ -120,7 +120,7 @@ Before merging each release PR, a maintainer checks that each query needs no sco
 
 4. Confirm that every run prints `null`.
 
-Only a maintainer runs these commands. Agents never use or read a real token.
+Only a maintainer runs these commands, because they pass a token directly.
 
 ## Source maps
 

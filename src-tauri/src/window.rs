@@ -1,9 +1,14 @@
 //! The main window and the webview inside it. The app has one native window, `main`, for its
 //! whole life. Its content is a child webview that runs in one webview data store: the
-//! signed-in account's, or the sign-in screen's. A store is fixed when a webview is created, so a
-//! store change adds the next webview (`content-0`, `content-1`, ...) behind the current one,
-//! waits until its UI reports that the first screen rendered, then closes the current one, which
-//! reveals it. The window never moves, never leaves its Space, and never shows two pages.
+//! signed-in account's, or the sign-in screen's. A new webview (`content-0`, `content-1`, ...) is
+//! added behind the current one, and once its UI reports that the first screen rendered, the
+//! current one closes, which reveals it. The window never moves, never leaves its Space, and never
+//! shows two pages.
+//!
+//! Two things add a webview. A store change needs one, because a webview's store is fixed when it
+//! is created. A replacement builds one in the same store, so the system can free the memory the
+//! old one holds. It hands the new page a saved view of what the user had open, and is canceled
+//! if the window gains focus before the new page shows. A store change wins over a replacement.
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -24,6 +29,7 @@ use crate::screen_lock;
 use crate::state::AppState;
 use crate::storage::{create_private_dir, webview_data_dir, webview_store_id};
 use crate::sync::poller::SyncCommand;
+use crate::webview_replacement;
 
 const MAIN_WINDOW: &str = "main";
 const CONTENT_LABEL_PREFIX: &str = "content-";
@@ -90,11 +96,24 @@ struct Content {
     store: [u8; 16],
 }
 
+/// What the user had open, as JSON text from the page being replaced. It can hold search text and
+/// thread ids, so it stays in memory and its `Debug` output leaves it out.
+struct SavedView(String);
+
+impl std::fmt::Debug for SavedView {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("SavedView(..)")
+    }
+}
+
 #[derive(Debug)]
 struct Incoming {
     content: Content,
-    /// Callers waiting until this webview is shown. Dropped unsent when a later switch replaces it.
+    /// Callers waiting until this webview is shown. Dropped unsent when this webview is discarded,
+    /// canceled, or fails to build.
     shown: Vec<oneshot::Sender<()>>,
+    /// `Some` when this webview replaces the current one in the same store.
+    saved_view: Option<SavedView>,
 }
 
 /// Which content webview is shown and which one is loading to replace it.
@@ -127,6 +146,8 @@ struct Promotion {
     previous: Option<String>,
     /// Released once `previous` is closed.
     shown: Vec<oneshot::Sender<()>>,
+    /// The new webview replaces `previous` in the same store.
+    replacement: bool,
 }
 
 impl ContentWebviews {
@@ -144,17 +165,14 @@ impl ContentWebviews {
         {
             return Request::Stay;
         }
-        let content = Content {
-            label: format!("{CONTENT_LABEL_PREFIX}{}", self.next_index),
-            store,
-        };
-        self.next_index += 1;
+        let content = self.next_content(store);
         let (sender, shown) = oneshot::channel();
         let discard = self
             .incoming
             .replace(Incoming {
                 content: content.clone(),
                 shown: vec![sender],
+                saved_view: None,
             })
             .map(|incoming| incoming.content.label);
         Request::Build {
@@ -164,14 +182,64 @@ impl ContentWebviews {
         }
     }
 
+    fn next_content(&mut self, store: [u8; 16]) -> Content {
+        let content = Content {
+            label: format!("{CONTENT_LABEL_PREFIX}{}", self.next_index),
+            store,
+        };
+        self.next_index += 1;
+        content
+    }
+
+    /// The webview to build so the current one, `caller`, can be replaced in its store. `None`
+    /// while any webview is incoming, or when `caller` is not the current webview: a page being
+    /// replaced can still have a call in flight.
+    fn replace(&mut self, caller: &str, view: String) -> Option<Content> {
+        if self.incoming.is_some() {
+            return None;
+        }
+        let store = self
+            .current
+            .as_ref()
+            .filter(|current| current.label == caller)?
+            .store;
+        let content = self.next_content(store);
+        self.incoming = Some(Incoming {
+            content: content.clone(),
+            shown: Vec::new(),
+            saved_view: Some(SavedView(view)),
+        });
+        Some(content)
+    }
+
+    /// The saved view, for the incoming replacement only. Another webview, such as another
+    /// account's, must never read it.
+    fn saved_view(&self, label: &str) -> Option<String> {
+        let incoming = self.incoming.as_ref()?;
+        if incoming.content.label != label {
+            return None;
+        }
+        incoming.saved_view.as_ref().map(|view| view.0.clone())
+    }
+
+    /// Forgets an incoming replacement and returns its label, to close. An incoming store change
+    /// stays.
+    fn cancel_replacement(&mut self) -> Option<String> {
+        self.incoming
+            .take_if(|incoming| incoming.saved_view.is_some())
+            .map(|incoming| incoming.content.label)
+    }
+
+    fn is_incoming(&self, label: &str) -> bool {
+        self.incoming
+            .as_ref()
+            .is_some_and(|incoming| incoming.content.label == label)
+    }
+
     /// `None` when `label` is not the incoming webview: a repeated report (React runs effects
     /// twice in development) or a reload of a webview already shown.
     fn first_screen_rendered(&mut self, label: &str) -> Option<Promotion> {
-        if self
-            .incoming
-            .as_ref()
-            .is_none_or(|incoming| incoming.content.label != label)
-        {
+        if !self.is_incoming(label) {
             return None;
         }
         let incoming = self.incoming.take()?;
@@ -182,16 +250,13 @@ impl ContentWebviews {
         Some(Promotion {
             previous,
             shown: incoming.shown,
+            replacement: incoming.saved_view.is_some(),
         })
     }
 
     /// Forgets an incoming webview that failed to build. Its waiters are released.
     fn abandon(&mut self, label: &str) {
-        if self
-            .incoming
-            .as_ref()
-            .is_some_and(|incoming| incoming.content.label == label)
-        {
+        if self.is_incoming(label) {
             self.incoming = None;
         }
     }
@@ -504,15 +569,19 @@ fn hide_after_full_screen_exit(app: &AppHandle) -> tauri::Result<()> {
 }
 
 /// Moves the main window to a content webview in `store`, and returns once that webview is shown
-/// and the previous one is closed. Returns at once when the current webview already uses
-/// `store`. The caller must hold no lock the new webview's first screen needs (the session, the
+/// and the previous one is closed. Returns at once when the current webview already uses `store`
+/// and nothing is incoming; while a replacement is incoming, once it is shown or given up. The
+/// caller must hold no lock the new webview's first screen needs (the session, the
 /// database).
 pub async fn switch_main_window(app: &AppHandle, store: [u8; 16]) {
     let request = content_webviews(app).request(store);
     let (content, shown) = match request {
         Request::Stay => return,
         Request::Wait(shown) => {
-            // An error means a later switch replaced that webview, so this one is done too.
+            // An error means that webview was given up: a later switch discarded it, it failed to
+            // build, or it was a replacement canceled by focus. A later switch takes over from
+            // this one, and a replacement leaves the current webview, already in `store`. Either
+            // way this one is done.
             let _ = shown.await;
             return;
         }
@@ -609,7 +678,48 @@ fn build_content(app: &AppHandle, content: &Content) -> tauri::Result<()> {
     // that fails to register leaves the webview working without it.
     #[cfg(not(target_os = "macos"))]
     let _ = webview.with_webview(diagnostics::memory::watch_web_process);
+    // A store change runs off the main thread, so it can discard this webview before `add_child`
+    // has added it, and then finds nothing to close.
+    let wanted = content_webviews(app).is_incoming(&content.label);
+    if !wanted {
+        let _ = webview.close();
+    }
     Ok(())
+}
+
+/// Starts replacing `caller`, the current content webview, with a new one in the same store, which
+/// reads `view` with `saved_view`. Does nothing while the main window has focus, while any webview
+/// is incoming, or when `caller` is not the current webview. Must run on the main thread.
+pub fn replace_webview(caller: &Webview, view: String) -> tauri::Result<()> {
+    let app = caller.app_handle();
+    let window = main_window(app).expect("the main window exists before any content webview");
+    if window.is_focused()? {
+        return Ok(());
+    }
+    let content = content_webviews(app).replace(caller.label(), view);
+    let Some(content) = content else {
+        return Ok(());
+    };
+    if let Err(error) = build_content(app, &content) {
+        record_failure(WindowStep::BuildWebview, &error);
+        content_webviews(app).abandon(&content.label);
+    }
+    Ok(())
+}
+
+/// The view saved for `webview`, when it is the incoming replacement. `webview` is the calling
+/// webview, so a page cannot name another one. Reading it keeps it, because React runs effects
+/// twice in development.
+pub fn saved_view(webview: &Webview) -> Option<String> {
+    content_webviews(webview.app_handle()).saved_view(webview.label())
+}
+
+/// Keeps the current page: the user is back before its replacement showed.
+fn cancel_replacement(app: &AppHandle) {
+    let label = content_webviews(app).cancel_replacement();
+    if let Some(webview) = label.and_then(|label| app.get_webview(&label)) {
+        let _ = webview.close();
+    }
 }
 
 /// The content webview shown in the main window, if any.
@@ -621,7 +731,13 @@ pub fn current_content(app: &AppHandle) -> Option<Webview> {
     app.get_webview(&label)
 }
 
-/// Open content webviews. More than one outside a switch points at a webview that was never closed.
+/// Whether a content webview is loading, to replace the current one.
+pub fn is_loading_content(app: &AppHandle) -> bool {
+    content_webviews(app).incoming.is_some()
+}
+
+/// Open content webviews. More than one outside a switch or a replacement points at a webview that
+/// was never closed.
 pub fn content_webview_count(app: &AppHandle) -> u32 {
     let count = app
         .webviews()
@@ -656,8 +772,11 @@ fn signal_release(object: &objc2::runtime::AnyObject, sender: oneshot::Sender<()
 /// `webview` is the calling webview, so a page cannot name another one.
 pub fn first_screen_rendered(webview: &Webview) -> tauri::Result<()> {
     let app = webview.app_handle();
-    let Some(Promotion { previous, shown }) =
-        content_webviews(app).first_screen_rendered(webview.label())
+    let Some(Promotion {
+        previous,
+        shown,
+        replacement,
+    }) = content_webviews(app).first_screen_rendered(webview.label())
     else {
         return Ok(());
     };
@@ -677,6 +796,9 @@ pub fn first_screen_rendered(webview: &Webview) -> tauri::Result<()> {
     // Makes the new page the window's first responder, so the keyboard reaches it. It does not
     // activate the app.
     webview.set_focus()?;
+    if replacement {
+        webview_replacement::replacement_shown(app, webview.label());
+    }
     for sender in shown {
         // An error means the caller stopped waiting.
         let _ = sender.send(());
@@ -687,6 +809,7 @@ pub fn first_screen_rendered(webview: &Webview) -> tauri::Result<()> {
 /// Hides the window and tells the page, which gets no native event for a hide by the app.
 fn hide(window: &Window) {
     let _ = window.hide();
+    webview_replacement::closed_changed(window.app_handle(), true);
     let _ = window
         .app_handle()
         .emit(WINDOW_VISIBILITY_EVENT, WindowVisibility { visible: false });
@@ -696,6 +819,7 @@ fn show(window: &Window) {
     closing(window.app_handle()).shown();
     let _ = window.unminimize();
     let _ = window.show();
+    webview_replacement::closed_changed(window.app_handle(), false);
     let _ = window
         .app_handle()
         .emit(WINDOW_VISIBILITY_EVENT, WindowVisibility { visible: true });
@@ -729,7 +853,13 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
                 CloseAction::Wait => {}
             }
         }
-        WindowEvent::Focused(true) => check_on_focus(window.app_handle()),
+        &WindowEvent::Focused(focused) => {
+            webview_replacement::focus_changed(window.app_handle(), focused);
+            if focused {
+                cancel_replacement(window.app_handle());
+                check_on_focus(window.app_handle());
+            }
+        }
         _ => {}
     }
 }
@@ -857,6 +987,7 @@ mod tests {
 
         let promotion = webviews.first_screen_rendered("content-1").unwrap();
         assert_eq!(promotion.previous.as_deref(), Some("content-0"));
+        assert!(!promotion.replacement);
         assert_eq!(
             webviews.current,
             Some(Content {
@@ -920,6 +1051,107 @@ mod tests {
         assert!(webviews.incoming.is_none());
         assert!(shown.try_recv().is_err());
         assert!(matches!(webviews.request(A), Request::Stay));
+    }
+
+    const VIEW: &str = r#"{"search":"secret words"}"#;
+
+    /// Starts replacing the current webview `content-0`, and returns the new label.
+    fn replacing(webviews: &mut ContentWebviews) -> String {
+        webviews.replace("content-0", VIEW.into()).unwrap().label
+    }
+
+    #[test]
+    fn should_replace_the_current_webview_with_the_next_label_in_the_same_store() {
+        let mut webviews = launched(A);
+        let next = Content {
+            label: "content-1".into(),
+            store: A,
+        };
+        assert_eq!(
+            webviews.replace("content-0", VIEW.into()),
+            Some(next.clone())
+        );
+        assert_eq!(webviews.current.as_ref().unwrap().label, "content-0");
+
+        let promotion = webviews.first_screen_rendered("content-1").unwrap();
+        assert_eq!(promotion.previous.as_deref(), Some("content-0"));
+        assert!(promotion.replacement);
+        assert_eq!(webviews.current, Some(next));
+    }
+
+    #[test]
+    fn should_discard_a_replacement_and_its_view_for_an_account_change() {
+        let mut webviews = launched(A);
+        let replacement = replacing(&mut webviews);
+        let (label, discard, _shown) = build(webviews.request(B));
+        assert_eq!(discard.as_deref(), Some(replacement.as_str()));
+        assert_eq!(webviews.saved_view(&replacement), None);
+        assert_eq!(webviews.saved_view(&label), None);
+        assert!(webviews.first_screen_rendered(&replacement).is_none());
+        let promotion = webviews.first_screen_rendered(&label).unwrap();
+        assert_eq!(promotion.previous.as_deref(), Some("content-0"));
+        assert_eq!(webviews.current.unwrap().store, B);
+    }
+
+    #[test]
+    fn should_refuse_a_replacement() {
+        let loading = |store| {
+            let mut webviews = launched(A);
+            let _ = webviews.request(store);
+            webviews
+        };
+        let mut replaced = launched(A);
+        let label = replacing(&mut replaced);
+        replaced.first_screen_rendered(&label).unwrap();
+        let mut already = launched(A);
+        replacing(&mut already);
+
+        for (case, mut webviews) in [
+            ("during an account change", loading(B)),
+            ("during another replacement", already),
+            ("from a page already replaced", replaced),
+        ] {
+            assert_eq!(webviews.replace("content-0", VIEW.into()), None, "{case}");
+        }
+    }
+
+    #[test]
+    fn should_show_the_saved_view_only_to_the_incoming_replacement() {
+        let mut webviews = launched(A);
+        let label = replacing(&mut webviews);
+        assert_eq!(webviews.saved_view("content-0"), None);
+        assert_eq!(webviews.saved_view("content-7"), None);
+        assert_eq!(webviews.saved_view(&label).as_deref(), Some(VIEW));
+        assert_eq!(webviews.saved_view(&label).as_deref(), Some(VIEW));
+        assert!(!format!("{webviews:?}").contains("secret words"));
+
+        webviews.first_screen_rendered(&label).unwrap();
+        assert_eq!(webviews.saved_view(&label), None);
+    }
+
+    #[test]
+    fn should_cancel_a_replacement_on_focus_and_release_its_waiters() {
+        let mut webviews = launched(A);
+        let label = replacing(&mut webviews);
+        let Request::Wait(mut waiting) = webviews.request(A) else {
+            panic!("expected to wait on the replacement");
+        };
+        assert_eq!(webviews.cancel_replacement(), Some(label.clone()));
+        assert_eq!(
+            waiting.try_recv(),
+            Err(oneshot::error::TryRecvError::Closed)
+        );
+        assert_eq!(webviews.saved_view(&label), None);
+        assert!(webviews.first_screen_rendered(&label).is_none());
+        assert_eq!(webviews.current.unwrap().label, "content-0");
+    }
+
+    #[test]
+    fn should_not_cancel_an_account_change_on_focus() {
+        let mut webviews = launched(A);
+        let (label, _, _shown) = build(webviews.request(B));
+        assert_eq!(webviews.cancel_replacement(), None);
+        assert!(webviews.first_screen_rendered(&label).is_some());
     }
 
     fn is_ready(future: impl Future<Output = ()>) -> bool {

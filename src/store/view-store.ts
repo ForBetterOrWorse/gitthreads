@@ -50,6 +50,9 @@ export type Failure = { message: string; blocked?: true; action?: { label: strin
  */
 export type NewUpdatesRefusal = { rowKey: string; holdId: number; message: string };
 
+/** The open item the app already marked read, and whether that covered the whole thread or only the item's events. */
+export type MarkedRead = { key: string; wholeThread: boolean };
+
 /** The thread the reminder dialog is open on, by row key, with the list item and the control it was opened from, which get focus back. */
 export type ReminderTarget = { rowKey: string; itemKey: string; opener: HTMLElement | null };
 
@@ -99,6 +102,10 @@ type ViewState = {
   paletteOpen: boolean;
   /** What the user had seen of the open thread, captured when it opened and before marking it read. `since` is `null` when the thread had nothing new. Open on GitHub sends its time so the page opens at the first new event. */
   dividerSince: { rowKey: string; since: NewSince | null } | null;
+  /** Written by the conversation pane, for a page that replaces this one. */
+  markedRead: MarkedRead | null;
+  /** The hidden runs the reader expanded in the open item, by first item id. Written for a page that replaces this one. */
+  expandedRuns: { itemKey: string; ids: string[] } | null;
   /** Shows the Settings page. Without a section it keeps the one last shown. */
   openSettings: (section?: SettingsSection) => void;
   closeSettings: () => void;
@@ -159,6 +166,8 @@ export const useViewStore = create<ViewState>()((set, get) => ({
   reminderDialog: null,
   paletteOpen: false,
   dividerSince: null,
+  markedRead: null,
+  expandedRuns: null,
   openSettings: (section) =>
     set((state) => ({
       screen: 'settings',

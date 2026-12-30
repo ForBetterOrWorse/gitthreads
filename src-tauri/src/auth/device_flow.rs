@@ -602,6 +602,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn should_request_a_device_code_with_the_project_scope() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path(DEVICE_CODE_PATH))
+            .and(header("accept", "application/json"))
+            .and(body_string_contains("client_id=mock-client-id"))
+            .and(body_string_contains(
+                "scope=notifications+read%3Aorg+read%3Aproject+repo",
+            ))
+            .respond_with(reply(json!({
+                "device_code": "dc_secret",
+                "user_code": "WDJB-MJHT",
+                "verification_uri": "https://github.com/login/device",
+                "expires_in": 600,
+                "interval": 7,
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let harness = Harness::new(&server);
+
+        let grant = harness
+            .flow(&RecordingSleeper::default())
+            .request_project_device_code()
+            .await
+            .unwrap();
+
+        assert_eq!(grant.user_code, "WDJB-MJHT");
+    }
+
+    #[tokio::test]
     async fn should_default_the_expiry_and_interval_when_the_response_omits_them() {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
@@ -936,6 +967,34 @@ mod tests {
                 Stop::Failed(Failure::ScopeMismatch),
                 "{scope}"
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn should_accept_only_a_project_device_grant_with_the_project_scope() {
+        for (scope, accepted) in [
+            ("notifications,read:org,read:project,repo", true),
+            ("notifications,read:org,repo", false),
+        ] {
+            let server = MockServer::start().await;
+            mount_token(&server, vec![token_reply(scope)]).await;
+            let harness = Harness::new(&server);
+
+            let result = harness
+                .flow(&RecordingSleeper::default())
+                .await_project_credential(&grant(5))
+                .await;
+
+            if accepted {
+                let credential = result.unwrap();
+                assert_eq!(credential.exposed_access_token(), "gho_mock");
+            } else {
+                assert_eq!(
+                    result.unwrap_err(),
+                    Stop::Failed(Failure::ScopeMismatch),
+                    "{scope}"
+                );
+            }
         }
     }
 

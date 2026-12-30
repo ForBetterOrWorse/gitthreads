@@ -311,6 +311,13 @@ mod tests {
             reason: WebviewEndReason::Unknown,
             last_ui_mb: MaybeMb(last_ui_mb),
         };
+        let memory_changed = |drawings| DiagEvent::MemoryChanged {
+            app_mb: 48,
+            ui_mb: MaybeMb(Some(531)),
+            threads: 261,
+            webviews: 1,
+            drawings,
+        };
         let opened = |migrated_from, size_mb| DiagEvent::DbOpened {
             schema_version: 13,
             migrated_from,
@@ -389,6 +396,17 @@ mod tests {
             (
                 ended(None),
                 "webview.ended reason=unknown last_ui_mb=unknown",
+            ),
+            (
+                memory_changed(Some(Drawings {
+                    graphics_mb: MaybeMb(Some(266)),
+                    height_crossings: 12,
+                })),
+                "memory.changed app_mb=48 ui_mb=531 threads=261 webviews=1 graphics_mb=266 height_crossings=12",
+            ),
+            (
+                memory_changed(None),
+                "memory.changed app_mb=48 ui_mb=531 threads=261 webviews=1",
             ),
             (
                 opened(Some(12), Some(4)),

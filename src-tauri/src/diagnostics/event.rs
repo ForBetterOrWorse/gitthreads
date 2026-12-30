@@ -207,6 +207,14 @@ impl fmt::Display for MaybeMb {
     }
 }
 
+/// What tells the WebKit bug that keeps old drawings from another memory problem: the drawn part of
+/// the UI's memory, and how often content on screen crossed the height that sets the bug off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Drawings {
+    pub graphics_mb: MaybeMb,
+    pub height_crossings: u32,
+}
+
 /// Where in the webview an error surfaced. Arrives over IPC, so an unknown value is refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
@@ -470,10 +478,16 @@ pub enum DiagEvent {
         ui_mb: MaybeMb,
         threads: u32,
         webviews: u32,
+        /// Only on macOS, where the bug is.
+        drawings: Option<Drawings>,
     },
     WebviewEnded {
         reason: WebviewEndReason,
         last_ui_mb: MaybeMb,
+    },
+    WebviewReplaced {
+        before_mb: u32,
+        after_mb: u32,
     },
 }
 
@@ -495,7 +509,8 @@ impl DiagEvent {
             | Self::ChecksCaughtUp { .. }
             | Self::NewsCheckFailed { .. }
             | Self::StatusCheckFailed { .. }
-            | Self::MemoryChanged { .. } => Level::Info,
+            | Self::MemoryChanged { .. }
+            | Self::WebviewReplaced { .. } => Level::Info,
             Self::SessionErase { ok: true, .. } => Level::Info,
             Self::AppPreviousSession
             | Self::DbFailed { .. }
@@ -722,13 +737,34 @@ impl fmt::Display for DiagEvent {
                 ui_mb,
                 threads,
                 webviews,
-            } => write!(
-                f,
-                "memory.changed app_mb={app_mb} ui_mb={ui_mb} threads={threads} webviews={webviews}"
-            ),
+                drawings,
+            } => {
+                write!(
+                    f,
+                    "memory.changed app_mb={app_mb} ui_mb={ui_mb} threads={threads} webviews={webviews}"
+                )?;
+                if let Some(Drawings {
+                    graphics_mb,
+                    height_crossings,
+                }) = drawings
+                {
+                    write!(
+                        f,
+                        " graphics_mb={graphics_mb} height_crossings={height_crossings}"
+                    )?;
+                }
+                Ok(())
+            }
             Self::WebviewEnded { reason, last_ui_mb } => {
                 write!(f, "webview.ended reason={reason} last_ui_mb={last_ui_mb}")
             }
+            Self::WebviewReplaced {
+                before_mb,
+                after_mb,
+            } => write!(
+                f,
+                "webview.replaced before_mb={before_mb} after_mb={after_mb}"
+            ),
         }
     }
 }

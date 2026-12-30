@@ -1,23 +1,28 @@
 import { LinkIcon } from '@primer/octicons-react';
 import { ActionBar, Label, Stack } from '@primer/react';
 import '@primer/css/dist/markdown.css';
-import { useCallback, useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { getNewsPostBody } from '../../ipc/commands';
 import type { NewsPost } from '../../ipc/bindings/NewsPost';
 import { useNewsStore } from '../../store/news-store';
+import { useRestoredContentScroll } from '../../store/restore-store';
 import { useViewStore } from '../../store/view-store';
 import { formatDate } from '../app-shell/format-time';
 import { MissingContent } from '../feedback/missing-content';
 import { LinkDelegation } from '../link-delegation';
 import { SanitizedHtml } from '../sanitized-html';
+import { ScrollContent } from '../scroll-content/scroll-content';
 import { Title } from '../title';
 import { newsKind } from './news-kind';
 import styles from './news-post-pane.module.css';
 import { PostActionButtons } from './post-action-buttons';
 
-function PostBody({ guid }: { guid: string }) {
+function PostBody({ guid, scrollerRef }: { guid: string; scrollerRef: RefObject<HTMLDivElement | null> }) {
   const [html, setHtml] = useState<string | null>(null);
+  // Set when the read ends, also without a body.
+  const [settled, setSettled] = useState(false);
+  useRestoredContentScroll(settled, scrollerRef);
   const [headingLinks, setHeadingLinks] = useState<HTMLAnchorElement[]>([]);
 
   const attachBody = useCallback((element: HTMLDivElement | null) => {
@@ -26,11 +31,17 @@ function PostBody({ guid }: { guid: string }) {
 
   useEffect(() => {
     let current = true;
-    void getNewsPostBody(guid).then((body) => {
-      if (current) {
-        setHtml(body);
-      }
-    });
+    void getNewsPostBody(guid)
+      .then((body) => {
+        if (current) {
+          setHtml(body);
+        }
+      })
+      .finally(() => {
+        if (current) {
+          setSettled(true);
+        }
+      });
     return () => {
       current = false;
     };
@@ -83,6 +94,7 @@ export function NewsPostPane() {
   const openId = useViewStore((state) => state.news.openId);
   const post = useNewsStore((state) => state.posts.find((candidate) => candidate.guid === openId));
   const titleId = useId();
+  const bodyRef = useRef<HTMLDivElement>(null);
 
   if (post === undefined) {
     return (
@@ -98,8 +110,10 @@ export function NewsPostPane() {
       <PostHeader post={post} titleId={titleId} />
       <div className={styles.bodyFrame}>
         {/* eslint-disable-next-line jsx-a11y-x/no-noninteractive-tabindex -- a scrollable region must be focusable (WCAG 2.1.1). */}
-        <div role="region" aria-labelledby={titleId} tabIndex={0} data-pane-body className={styles.body}>
-          <PostBody key={post.guid} guid={post.guid} />
+        <div ref={bodyRef} role="region" aria-labelledby={titleId} tabIndex={0} data-pane-body className={styles.body}>
+          <ScrollContent contentKey={post.guid}>
+            <PostBody key={post.guid} guid={post.guid} scrollerRef={bodyRef} />
+          </ScrollContent>
         </div>
       </div>
     </div>
