@@ -117,13 +117,35 @@ pub fn validate(bytes: &[u8], rules: &UrlRules) -> Result<Backup, ImportFailure>
         Some(_) => {}
         None => return Err(ImportFailure::damaged(ImportRefusal::Shape)),
     }
-    let backup: Backup =
+    let mut backup: Backup =
         serde_json::from_value(value).map_err(|_| ImportFailure::damaged(ImportRefusal::Shape))?;
+    if backup.version < OPEN_NEEDS_REPLY_VERSION {
+        widen_open_rules(&mut backup);
+    }
     check_sidebar_rows(&backup.preferences)?;
     for account in &backup.accounts {
         check_account(account, rules)?;
     }
     Ok(backup)
+}
+
+/// From this version on, a rule's `open` status covers only threads a person replied to.
+const OPEN_NEEDS_REPLY_VERSION: u32 = 6;
+
+/// Adds `new` beside each `open`, which covered every open thread in an older file.
+fn widen_open_rules(backup: &mut Backup) {
+    let conditions = backup
+        .accounts
+        .iter_mut()
+        .flat_map(|account| &mut account.auto_done_filters)
+        .flat_map(|filter| &mut filter.conditions.conditions);
+    for condition in conditions {
+        if let AutoDoneFilterCondition::Status { values, .. } = condition
+            && values.contains(&AutoDoneFilterStatus::Open)
+        {
+            values.push(AutoDoneFilterStatus::New);
+        }
+    }
 }
 
 fn check_sidebar_rows(preferences: &BackupPreferences) -> Result<(), ImportFailure> {
@@ -1247,6 +1269,41 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn should_cover_open_threads_without_replies_for_an_open_rule_of_a_version_5_backup() {
+        let with_status = |statuses: Value| {
+            json!([
+                { "field": "author", "op": "any", "values": [{ "group": "bots" }] },
+                { "field": "type", "op": "any", "values": ["pull-request"] },
+                { "field": "status", "op": "any", "values": statuses },
+            ])
+        };
+        for (version, expected) in [(5, json!(["new", "open"])), (6, json!(["open"]))] {
+            let value = old_file(
+                version,
+                json!({ "autoDoneFilters": [{
+                    "conditions": { "match": "all", "conditions": with_status(json!(["open"])) },
+                    "enabled": true,
+                }] }),
+            );
+            let backup = validate_value(&value).unwrap();
+            let (_b, mut target) = temp_db();
+            add_account(&target, 1, "octo");
+
+            merge_into(&mut target, &backup).unwrap();
+
+            assert_eq!(
+                stored_filters(&target),
+                [stored(
+                    &filter(with_status(expected)),
+                    true,
+                    "2026-02-03T04:05:06Z"
+                )],
+                "version {version}"
+            );
+        }
     }
 
     #[test]

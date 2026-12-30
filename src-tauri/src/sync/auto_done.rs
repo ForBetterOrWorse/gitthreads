@@ -14,6 +14,7 @@ use crate::dto::{
 };
 
 /// What the sync knows about one thread when deciding whether to mark it Done.
+#[derive(Clone)]
 pub struct AutoDoneFacts {
     pub subject_type: SubjectType,
     pub subject_state: Option<SubjectState>,
@@ -136,9 +137,12 @@ pub fn matches(conditions: &AutoDoneFilterConditions, facts: &AutoDoneFacts) -> 
                     listed == (*op == AutoDoneFilterOp::Any)
                 }
                 AutoDoneFilterCondition::Type { values, .. } => values.contains(&kind),
-                AutoDoneFilterCondition::Status { values, .. } => values
-                    .iter()
-                    .any(|status| has_status(facts, state, *status)),
+                AutoDoneFilterCondition::Status { values, .. } => {
+                    covers_whatever_replies(facts, state, values)
+                        || values
+                            .iter()
+                            .any(|status| has_status(facts, state, *status))
+                }
             }),
     }
 }
@@ -168,16 +172,33 @@ fn is_bot(facts: &AutoDoneFacts, login: &str) -> bool {
     group_of(facts) == AutoDoneFilterGroup::Bots && facts.bot_login.as_deref() == Some(login)
 }
 
+/// Whether the thread is an open one that `statuses` cover with or without replies. Then it matters
+/// neither whether a person replied, which is unknown for a workflow run, nor when it was opened.
+fn covers_whatever_replies(
+    facts: &AutoDoneFacts,
+    state: SubjectState,
+    statuses: &[AutoDoneFilterStatus],
+) -> bool {
+    state == SubjectState::Open
+        && !facts.is_draft
+        && statuses.contains(&AutoDoneFilterStatus::New)
+        && statuses.contains(&AutoDoneFilterStatus::Open)
+}
+
 fn has_status(facts: &AutoDoneFacts, state: SubjectState, status: AutoDoneFilterStatus) -> bool {
     match status {
         AutoDoneFilterStatus::New => {
-            state == SubjectState::Open && facts.opened_at.is_some() && !facts.has_person_reply
+            state == SubjectState::Open
+                && !facts.is_draft
+                && facts.opened_at.is_some()
+                && !facts.has_person_reply
         }
-        AutoDoneFilterStatus::Open => state == SubjectState::Open && !facts.is_draft,
+        AutoDoneFilterStatus::Open => {
+            state == SubjectState::Open && !facts.is_draft && facts.has_person_reply
+        }
         AutoDoneFilterStatus::Draft => state == SubjectState::Open && facts.is_draft,
-        // A draft is unfinished work, even when it was closed.
-        AutoDoneFilterStatus::Merged => state == SubjectState::Merged && !facts.is_draft,
-        AutoDoneFilterStatus::Closed => state == SubjectState::Closed && !facts.is_draft,
+        AutoDoneFilterStatus::Merged => state == SubjectState::Merged,
+        AutoDoneFilterStatus::Closed => state == SubjectState::Closed,
     }
 }
 
@@ -207,7 +228,7 @@ fn is_held_back(rule: &AutoDoneFilterRow, facts: &AutoDoneFacts, trigger: Trigge
 }
 
 /// Rules act only on activity after `active_since`, so turning one on does not sweep up old
-/// threads. For the `new` status that activity is the opening itself. One status of the thread's
+/// threads. For the `new` status without `open`, that activity is the opening itself. One status of the thread's
 /// with new activity is enough. An unreadable time is never new.
 fn has_new_activity(rule: &AutoDoneFilterRow, facts: &AutoDoneFacts) -> bool {
     let is_newer = |time: &str| is_strictly_newer(time, &rule.active_since);
@@ -222,6 +243,9 @@ fn has_new_activity(rule: &AutoDoneFilterRow, facts: &AutoDoneFacts) -> bool {
     let (Some(statuses), Some(state)) = (statuses, facts.subject_state) else {
         return is_newer(&facts.updated_at);
     };
+    if covers_whatever_replies(facts, state, statuses) {
+        return is_newer(&facts.updated_at);
+    }
     statuses
         .iter()
         .filter(|status| has_status(facts, state, **status))
@@ -374,7 +398,8 @@ pub enum AfterStateCheck {
 
 /// `apply` after a state check of the thread, which reads no events. That settles a merged or closed
 /// thread. For an open one, only a full check can tell when it was opened, whether a person replied,
-/// and what it asks of the user, so an unknown opening counts as recent here.
+/// and what it asks of the user. So an unknown opening counts as recent here, and a rule may cover the
+/// thread when it would with or without a reply.
 pub fn apply_after_state_check(
     conn: &Connection,
     thread_id: &str,
@@ -388,7 +413,12 @@ pub fn apply_after_state_check(
         if row.facts.opened_at.is_none() {
             row.facts.opened_at = Some(row.facts.updated_at.clone());
         }
-        return Ok(if should_mark_done(&row.facts, rules, Trigger::Sync) {
+        let mut replied = row.facts.clone();
+        replied.has_person_reply = true;
+        let may_match = [&row.facts, &replied]
+            .into_iter()
+            .any(|facts| should_mark_done(facts, rules, Trigger::Sync));
+        return Ok(if may_match {
             AfterStateCheck::NeedsFullCheck
         } else {
             AfterStateCheck::Kept
@@ -700,17 +730,9 @@ mod tests {
             BOT_PR_CLOSED,
             false,
         ));
-        let mut bot_draft = bot(PullRequest, Closed, false);
-        bot_draft.is_draft = true;
-        cases.push(("bot draft", bot_draft, BOT_PR_CLOSED, false));
-
         let mut no_state = facts(PullRequest, Closed, true);
         no_state.subject_state = None;
         cases.push(("no state", no_state, YOUR_PR_CLOSED, false));
-
-        let mut draft = facts(PullRequest, Closed, true);
-        draft.is_draft = true;
-        cases.push(("draft", draft, YOUR_PR_CLOSED, false));
 
         let mut branch_there = facts(PullRequest, Merged, true);
         branch_there.head_branch_exists = Some(true);
@@ -866,7 +888,7 @@ mod tests {
 
         let mut draft = facts(PullRequest, Open, false);
         draft.is_draft = true;
-        cases.push(("draft PR opened", draft, on(OTHER_PR_OPENED), true));
+        cases.push(("draft PR opened", draft, on(OTHER_PR_OPENED), false));
 
         let mut before = facts(PullRequest, Open, false);
         before.opened_at = Some(BEFORE.to_string());
@@ -905,6 +927,62 @@ mod tests {
         for (name, facts, rules, expected) in cases {
             let decided = should_mark_done(&facts, &rules, Trigger::Sync);
             assert_eq!(decided, expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn should_cover_open_threads_by_whether_a_person_replied() {
+        // (name, opened at, draft, replied, Done by `new`, by `open`, by both)
+        let cases = [
+            ("no reply", Some(AFTER), false, false, true, false, true),
+            ("replied", Some(AFTER), false, true, false, true, true),
+            (
+                "old, no reply",
+                Some(BEFORE),
+                false,
+                false,
+                false,
+                false,
+                true,
+            ),
+            ("workflow run only", None, false, false, false, false, true),
+            (
+                "draft, no reply",
+                Some(AFTER),
+                true,
+                false,
+                false,
+                false,
+                false,
+            ),
+            (
+                "draft, replied",
+                Some(AFTER),
+                true,
+                true,
+                false,
+                false,
+                false,
+            ),
+        ];
+        for (name, opened_at, is_draft, has_person_reply, new, open, both) in cases {
+            let mut facts = facts(SubjectType::PullRequest, SubjectState::Open, false);
+            facts.opened_at = opened_at.map(str::to_string);
+            facts.is_draft = is_draft;
+            facts.has_person_reply = has_person_reply;
+            for (statuses, expected) in [
+                (json!(["new"]), new),
+                (json!(["open"]), open),
+                (json!(["new", "open"]), both),
+            ] {
+                let rules = rules([json!([
+                    {"field": "author", "op": "any", "values": [{"group": "people"}]},
+                    {"field": "type", "op": "any", "values": ["pull-request"]},
+                    {"field": "status", "op": "any", "values": statuses},
+                ])]);
+                let decided = should_mark_done(&facts, &rules, Trigger::Sync);
+                assert_eq!(decided, expected, "{name}, {statuses}");
+            }
         }
     }
 
@@ -1218,6 +1296,10 @@ mod tests {
             is_draft: true,
             ..pr(state)
         };
+        let draft_issue = || AutoDoneFacts {
+            is_draft: true,
+            ..facts(Issue, Open, false)
+        };
         let replied = || AutoDoneFacts {
             has_person_reply: true,
             ..pr(Open)
@@ -1407,32 +1489,21 @@ mod tests {
                 facts(Issue, Open, false),
                 false,
             ),
-            ("open", status("open"), pr(Open), true),
+            ("open, replied to", status("open"), replied(), true),
+            ("open, no reply", status("open"), pr(Open), false),
             ("open, a draft", status("open"), draft(Open), false),
             ("open, closed", status("open"), pr(Closed), false),
             ("draft", status("draft"), draft(Open), true),
             ("draft, ready", status("draft"), pr(Open), false),
-            ("draft, closed draft", status("draft"), draft(Closed), false),
+            ("draft, closed", status("draft"), pr(Closed), false),
+            ("draft, an issue", status("draft"), draft_issue(), true),
             ("merged, closed", status("merged"), pr(Closed), false),
-            ("merged, draft", status("merged"), draft(Merged), false),
             ("closed, merged", status("closed"), pr(Merged), false),
-            (
-                "closed, closed draft",
-                status("closed"),
-                draft(Closed),
-                false,
-            ),
             ("new", status("new"), pr(Open), true),
-            ("new, a draft", status("new"), draft(Open), true),
+            ("new, a draft", status("new"), draft(Open), false),
             ("new, replied to", status("new"), replied(), false),
             ("new, opening unknown", status("new"), not_opened(), false),
             ("new, closed", status("new"), pr(Closed), false),
-            (
-                "no status, closed draft",
-                kind("pull-request"),
-                draft(Closed),
-                true,
-            ),
             ("no status, no state", label("none"), no_state(), false),
             (
                 "no type, discussion",

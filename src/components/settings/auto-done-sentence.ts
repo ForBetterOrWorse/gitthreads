@@ -8,12 +8,12 @@ import type { AutoDoneFilterStatus } from '../../ipc/bindings/AutoDoneFilterStat
 import type { AutoDoneFilterType } from '../../ipc/bindings/AutoDoneFilterType';
 
 export const TYPE_WORDS: Record<AutoDoneFilterType, string> = { issue: 'issue', 'pull-request': 'pull request' };
-export const STATUS_WORDS: Record<AutoDoneFilterStatus, string> = { new: 'newly opened', open: 'open', draft: 'draft', merged: 'merged', closed: 'closed' };
+export const STATUS_WORDS: Record<AutoDoneFilterStatus, string> = { new: 'newly opened', open: 'opened with responses', draft: 'draft', merged: 'merged', closed: 'closed' };
 const GROUP_WORDS: Record<AutoDoneFilterGroup, string> = { you: 'You', people: 'Other people', bots: 'Any bot' };
 
-/** An issue is never a draft or merged. */
+/** Only a pull request can be merged. */
 export function isPullRequestOnly(status: string): boolean {
-  return status === 'draft' || status === 'merged';
+  return status === 'merged';
 }
 
 export type ValueField = AutoDoneFilterCondition['field'];

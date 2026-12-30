@@ -42,7 +42,7 @@ describe('the Auto-done rule draft', () => {
     ['new and closed issues', draft(['people'], ['type', 'issue'], ['status', 'new', 'closed']), `${HIDDEN}. Newly opened matches come back when a person comments.`, openAnd('Closed', 'issues', ISSUE_REASONS)],
     ['your new and merged', draft(['you', 'people'], ['type', 'pull-request'], ['status', 'new', 'merged']), `${HIDDEN}. Newly opened matches come back when a person comments or reviews. ${BRANCH}`, openAnd('Merged', 'pull requests', PR_REASONS)],
     ['any status, you among the authors', draft(['you', 'bots'], BOTH, ['label', 'label:stale']), `${HIDDEN}. ${BRANCH}`, openAnd('Merged or closed', 'issues and pull requests', PR_REASONS)],
-    ['every state chosen', draft(['people'], ['type', 'pull-request'], ['status', 'open', 'draft', 'merged', 'closed']), `${HIDDEN}.`, openAnd('Merged or closed', 'pull requests', PR_REASONS)],
+    ['every state chosen', draft(['people'], ['type', 'pull-request'], ['status', 'new', 'open', 'draft', 'merged', 'closed']), `${HIDDEN}.`, openAnd('Merged or closed', 'pull requests', PR_REASONS)],
     ['closed of both types', draft(['people'], BOTH, ['status', 'closed']), `${HIDDEN}.`, onlyEnded('issues and pull requests')],
   ])('should describe %s', (_, rows, effect, stillShown) => {
     expect(describeDraft(rows)).toEqual({ effect, stillShown });
@@ -50,7 +50,7 @@ describe('the Auto-done rule draft', () => {
 
   it.each<[number, DraftRow[], string]>([
     [12, draft(['people'], ['type', 'pull-request']), 'Matches 12 pull requests in your GitThreads inbox.'],
-    [1, draft(['people'], BOTH, ['status', 'draft']), 'Matches 1 pull request in your GitThreads inbox.'],
+    [1, draft(['people'], BOTH, ['status', 'merged']), 'Matches 1 pull request in your GitThreads inbox.'],
     [1, draft(['people'], BOTH, ['label', 'label:a']), 'Matches 1 issue or pull request in your GitThreads inbox.'],
     [0, draft(['people'], ['type', 'issue']), 'Matches no issues in your GitThreads inbox.'],
   ])('should word %i matches', (count, rows, line) => {

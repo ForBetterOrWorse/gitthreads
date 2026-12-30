@@ -17,3 +17,30 @@ WHERE kind = 'closed'
       WHERE reopen.thread_id = update_event.thread_id AND reopen.kind = 'reopened'
         AND julianday(reopen.created_at) > julianday(update_event.created_at)
   );
+
+-- A rule's `open` status covers only threads a person replied to, and `new` covers the others, so a
+-- rule with `open` gets both. Statuses are saved in a fixed order with `new` first, so a list that
+-- starts with `open` has no `new`.
+-- A rule that already has both, and is otherwise equal, takes over the On state and the start time.
+UPDATE auto_done_filter
+SET active_since = CASE WHEN auto_done_filter.enabled
+        THEN min(auto_done_filter.active_since, narrow.active_since)
+        ELSE narrow.active_since END,
+    enabled = 1
+FROM auto_done_filter narrow
+WHERE narrow.enabled AND narrow.id <> auto_done_filter.id
+  AND auto_done_filter.conditions = replace(narrow.conditions,
+      '"field":"status","op":"any","values":["open"',
+      '"field":"status","op":"any","values":["new","open"');
+DELETE FROM auto_done_filter
+WHERE EXISTS (
+    SELECT 1 FROM auto_done_filter wide
+    WHERE wide.id <> auto_done_filter.id
+      AND wide.conditions = replace(auto_done_filter.conditions,
+          '"field":"status","op":"any","values":["open"',
+          '"field":"status","op":"any","values":["new","open"')
+);
+UPDATE auto_done_filter
+SET conditions = replace(conditions,
+    '"field":"status","op":"any","values":["open"',
+    '"field":"status","op":"any","values":["new","open"');

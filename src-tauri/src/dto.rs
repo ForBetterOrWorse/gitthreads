@@ -459,7 +459,8 @@ pub enum AutoDoneFilterType {
     PullRequest,
 }
 
-/// `New` is a thread that was just opened, so it overlaps `Open` and `Draft`.
+/// Every thread has exactly one. `New` is an open thread that no person has commented on or reviewed,
+/// `Open` is one that a person has, and `Draft` is an open draft with or without either.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export, export_to = "../../src/ipc/bindings/")]
@@ -510,6 +511,7 @@ impl CanonicalAutoDoneFilter {
                 }
                 AutoDoneFilterCondition::Status { values, .. } => {
                     narrowed |= [
+                        AutoDoneFilterStatus::New,
                         AutoDoneFilterStatus::Open,
                         AutoDoneFilterStatus::Draft,
                         AutoDoneFilterStatus::Merged,
@@ -2786,7 +2788,6 @@ mod tests {
             r#"{"field":"label","op":"none","values":["a"]}"#,
             r#"{"field":"repository","op":"none","values":[{"owner":"o"}]}"#,
             r#"{"field":"author","op":"none","values":[{"bot":"a"}]}"#,
-            r#"{"field":"status","op":"any","values":["open","draft","merged","closed"]}"#,
             r#"{"field":"status","op":"any","values":["new","open","draft","merged","closed"]}"#,
         ];
         assert_eq!(canonical_rule(&format!("{PEOPLE},{BOTH_TYPES}")), None);
