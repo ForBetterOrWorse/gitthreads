@@ -22,6 +22,7 @@ import { CiRunView } from './ci-run-view';
 import { ConversationHeader } from './conversation-header';
 import styles from './conversation-pane.module.css';
 import { ConversationTimeline, firstNewItemId, showImageFailed } from './conversation-timeline';
+import { DetailsDrawer, hasDetails } from './details-drawer';
 import type { HeadCommit } from './conversation-timeline';
 import { ClosedPrompt } from './closed-prompt';
 import { DeleteBranchBanner } from './delete-branch-banner';
@@ -90,6 +91,15 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   }, []);
   const titleId = useId();
   const bodyRef = useRef<HTMLDivElement>(null);
+  const detailsButtonRef = useRef<HTMLButtonElement>(null);
+  const detailsOpen = useViewStore((state) => state.detailsOpen);
+  const showsDetails = thread !== null && hasDetails(thread);
+  // Closing the thread, or opening one without details, closes the drawer for good, so it doesn't come back with a later thread.
+  useEffect(() => {
+    if (detailsOpen && !showsDetails) {
+      useViewStore.getState().setDetailsOpen(false);
+    }
+  }, [detailsOpen, showsDetails]);
   const missingRef = useRef<HTMLDivElement>(null);
   useRestoredContentScroll(savedSettled, bodyRef);
   // A restored thread has no row until the inbox is read.
@@ -344,7 +354,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   return (
     <div className={styles.pane}>
       <NewUpdatesBanner rowKey={thread.rowKey} shown={hasNewUpdates} />
-      <ConversationHeader thread={thread} attention={item?.attention} conversation={conversation} unavailableReason={unavailableReason} titleId={titleId} />
+      <ConversationHeader thread={thread} attention={item?.attention} conversation={conversation} unavailableReason={unavailableReason} titleId={titleId} detailsButtonRef={detailsButtonRef} />
       <div className={styles.bodyFrame}>
         {/* eslint-disable-next-line jsx-a11y-x/no-noninteractive-tabindex -- a scrollable region must be focusable (WCAG 2.1.1). */}
         <div ref={bodyRef} role="region" aria-labelledby={titleId} tabIndex={0} data-pane-body className={styles.body} onErrorCapture={handleImageError}>
@@ -356,6 +366,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
             {showsWholeThread && (conversation?.kind === 'issue' || conversation?.kind === 'pullRequest') && conversation.projectEvents?.kind === 'hidden' && conversation.projectEvents.count > 0 && <ProjectChangesFooter kind={conversation.kind} />}
           </ScrollContent>
         </div>
+        {showsDetails && <DetailsDrawer returnFocusRef={detailsButtonRef} contentKey={thread.rowKey} />}
       </div>
     </div>
   );

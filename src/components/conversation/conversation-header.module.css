@@ -69,14 +69,15 @@
 
 /*
  * The padding makes the labels as tall as the state label, so the buttons center on either as the last line. The maximum leaves
- * room for the buttons and the gap before them in the header's full width. Below the name, a long label then gives way to "+N"
- * instead of pushing the buttons to a fourth line.
+ * room, in the header's full width, for the gap and the buttons of an issue or pull request, the only threads with labels: five
+ * buttons and the divider after Details. Below the name, a long label then gives way to "+N" instead of pushing the buttons to
+ * a fourth line.
  */
 .labels {
   flex: 1 1 auto;
   padding-block: var(--base-size-2);
   min-inline-size: 0;
-  max-inline-size: calc(100cqi - 11.75rem);
+  max-inline-size: calc(100cqi - 12.3125rem);
 }
 
 .firstLabelWidth {

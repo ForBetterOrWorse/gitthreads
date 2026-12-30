@@ -100,6 +100,8 @@ type ViewState = {
   newUpdatesRefusal: NewUpdatesRefusal | null;
   reminderDialog: ReminderTarget | null;
   paletteOpen: boolean;
+  /** Whether the details drawer is over the open thread. */
+  detailsOpen: boolean;
   /** What the user had seen of the open thread, captured when it opened and before marking it read. `since` is `null` when the thread had nothing new. Open on GitHub sends its time so the page opens at the first new event. */
   dividerSince: { rowKey: string; since: NewSince | null } | null;
   /** Written by the conversation pane, for a page that replaces this one. */
@@ -143,6 +145,7 @@ type ViewState = {
   closeReminderDialog: () => void;
   openPalette: () => void;
   closePalette: () => void;
+  setDetailsOpen: (detailsOpen: boolean) => void;
   setDividerSince: (dividerSince: { rowKey: string; since: NewSince | null } | null) => void;
 };
 
@@ -165,6 +168,7 @@ export const useViewStore = create<ViewState>()((set, get) => ({
   newUpdatesRefusal: null,
   reminderDialog: null,
   paletteOpen: false,
+  detailsOpen: false,
   dividerSince: null,
   markedRead: null,
   expandedRuns: null,
@@ -212,5 +216,6 @@ export const useViewStore = create<ViewState>()((set, get) => ({
   closeReminderDialog: () => set({ reminderDialog: null }),
   openPalette: () => set({ paletteOpen: true }),
   closePalette: () => set({ paletteOpen: false }),
+  setDetailsOpen: (detailsOpen) => set({ detailsOpen }),
   setDividerSince: (dividerSince) => set({ dividerSince }),
 }));

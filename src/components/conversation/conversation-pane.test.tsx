@@ -1369,6 +1369,46 @@ describe('ConversationPane', () => {
     });
   });
 
+  describe('the details drawer', () => {
+    const pullRequest = makeThread({ id: 'pr', title: 'A pull request' });
+    const issue = makeThread({ id: 'issue', title: 'An issue', subjectType: 'Issue' });
+    const release = makeThread({ id: 'release', title: 'A release', subjectType: 'Release', number: null });
+    const detailsButton = () => screen.getByRole('button', { name: 'Details' });
+    const show = (thread: Thread) => act(async () => useViewStore.getState().setOpenId(thread.rowKey));
+
+    beforeEach(() => {
+      useViewStore.setState({ detailsOpen: false });
+      installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => makeConversation() });
+      open([pullRequest, issue, release]);
+    });
+
+    async function openDrawer() {
+      render(<ConversationPane />);
+      await userEvent.click(detailsButton());
+    }
+
+    it('should stay open when another issue or pull request opens', async () => {
+      await openDrawer();
+
+      await show(issue);
+
+      expect(screen.getByRole('complementary', { name: 'Details' })).toBeInTheDocument();
+      expect(detailsButton()).toHaveAttribute('aria-expanded', 'true');
+    });
+
+    it('should close for a thread with no details, and stay closed when an issue opens after it', async () => {
+      await openDrawer();
+
+      await show(release);
+
+      expect(screen.queryByRole('complementary', { name: 'Details' })).not.toBeInTheDocument();
+
+      await show(issue);
+
+      expect(detailsButton()).toHaveAttribute('aria-expanded', 'false');
+    });
+  });
+
   describe('the box that ends a finished pull request', () => {
     const MERGED = 'Pull request successfully merged and closed';
     const CLOSED = 'Closed with unmerged commits';
