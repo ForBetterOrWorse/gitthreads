@@ -3,6 +3,7 @@ import {
   BlockedIcon,
   CheckCircleFillIcon,
   CheckIcon,
+  CircleSlashIcon,
   CommentDiscussionIcon,
   CommentIcon,
   DiffAddedIcon,
