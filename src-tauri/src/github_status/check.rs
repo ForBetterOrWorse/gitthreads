@@ -14,7 +14,7 @@ use tokio::sync::{Notify, watch};
 use super::fetch::{FetchError, StatusSource};
 use super::parse::{GithubStatus, ParseError, parse};
 use crate::actions::Clock;
-use crate::app_update::wait_until_next_check;
+use crate::app_update::{wait_until_next_check, wait_until_seen};
 use crate::diagnostics::event::FailureKind;
 use crate::diagnostics::{DiagEvent, LastFailure};
 use crate::dto::GithubStatusCheck;
@@ -108,20 +108,7 @@ pub async fn run(
 ) {
     let mut last_failure = LastFailure::default();
     while !stopped.load(Ordering::SeqCst) {
-        loop {
-            visible
-                .wait_for(|visible| *visible)
-                .await
-                .expect("the app state holds the sender while the app runs");
-            screen_locked
-                .wait_for(|locked| !*locked)
-                .await
-                .expect("the app state holds the sender while the app runs");
-            // The window may have hidden during the wait for the unlock.
-            if *visible.borrow() {
-                break;
-            }
-        }
+        wait_until_seen(&mut visible, &mut screen_locked).await;
         let started = clock.now();
         let result = check(&source).await;
         if stopped.load(Ordering::SeqCst) {

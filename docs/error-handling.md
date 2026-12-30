@@ -42,7 +42,7 @@ These hold across the app (`docs/adr/2026-12-05-retry-limits.md`, `docs/adr/2026
 - **A lasting failure offers no retry.** It names who can fix it and offers Open on GitHub.
 - **A failure the user may fix offers Try again at once,** for a limited number of presses, then Open on GitHub. The sign-in banner's Try again has no limit, since nothing would replace it.
 - **One layer retries.** The pane's retry is the only one for a conversation's first page. A later page is sent once more, because that keeps the pages already fetched. So is each page of a pull request's review replies, because the pane doesn't retry when only the replies are missing.
-- **The user's own action shows its result beside the control they pressed.** A triage press and Restart to update GitThreads have no control that stays on screen, so their results show in a dismissible app banner.
+- **The user's own action shows its result beside the control they pressed.** A triage press and Restart to update GitThreads have no control that stays on screen, so their results show in a dismissible app banner. Restart to update on the About page uses that same banner, so one failure never shows twice.
 - **The app never repeats an action the user started.** A failed Delete branch or Delete merged branches waits for the user. The action queue is the exception (see "Queued actions").
 - **Errors carry fixed text, never a response body** (`docs/architecture.md`, "GitHub access"). The exception is GitHub's own message when it refuses a branch delete, because that message names the rule that blocked it.
 
@@ -129,4 +129,5 @@ Mark as read, Mark as done, Unsubscribe, and Subscribe change the screen at once
 | Replace token, backup, erase data  | User       | The user                                                | Beside the control                                                                                                            |
 | Sign-in screen                     | User       | The user                                                | Banner at the top of the screen, or beside the field for a token problem                                                      |
 | Sign-out                           | User       | The user                                                | Banner in the Sign out dialog                                                                                                 |
+| Check for updates                  | User       | The user                                                | By the button on the About page                                                                                               |
 | Restart to update GitThreads       | User       | The user                                                | Dismissible app banner                                                                                                        |

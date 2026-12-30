@@ -18,7 +18,7 @@ use super::fetch::{Feeds, FetchError, PageSource};
 use super::parse::{ParseError, parse_feed};
 use super::{FeedPost, Source};
 use crate::actions::Clock;
-use crate::app_update::wait_until_next_check;
+use crate::app_update::{wait_until_next_check, wait_until_seen};
 use crate::db::news as store;
 use crate::diagnostics::event::{FailureKind, NewsSource};
 use crate::diagnostics::{DiagEvent, LastFailure};
@@ -224,20 +224,7 @@ pub async fn run(
     let mut source = NewsChangeSource::Schedule;
     let mut failures = <[LastFailure; 2]>::default();
     while !stopped.load(Ordering::SeqCst) {
-        loop {
-            visible
-                .wait_for(|visible| *visible)
-                .await
-                .expect("the app state holds the sender while the app runs");
-            screen_locked
-                .wait_for(|locked| !*locked)
-                .await
-                .expect("the app state holds the sender while the app runs");
-            // The window may have hidden during the wait for the unlock.
-            if *visible.borrow() {
-                break;
-            }
-        }
+        wait_until_seen(&mut visible, &mut screen_locked).await;
         let started = clock.now();
         let result = check_feeds(&feeds, &db, &stopped, started, &mut failures).await;
         let interval = if result.is_ok() {

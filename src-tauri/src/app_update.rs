@@ -377,7 +377,8 @@ fn record_failure(step: UpdateStep, kind: FailureKind) {
 }
 
 /// Checks at once, then four hours after the start of each check by the wall clock. Every failure
-/// is logged and the next check tries again. A due check waits while the screen is locked.
+/// is logged and the next check tries again. A due check waits while the window is hidden or the
+/// screen is locked.
 /// `check_lock` makes a check and `download_now` take turns.
 #[expect(
     clippy::too_many_arguments,
@@ -389,6 +390,7 @@ pub async fn run<S: VersionSource>(
     source: S,
     store: PackageStore,
     waiting: WaitingStore,
+    mut visible: watch::Receiver<bool>,
     mut screen_locked: watch::Receiver<bool>,
     clock: impl Clock,
     sleeper: impl Sleeper,
@@ -396,10 +398,7 @@ pub async fn run<S: VersionSource>(
     emit: impl Fn(AppUpdate),
 ) {
     loop {
-        screen_locked
-            .wait_for(|locked| !*locked)
-            .await
-            .expect("the app state holds the sender while the app runs");
+        wait_until_seen(&mut visible, &mut screen_locked).await;
         let started = clock.now();
         {
             let _turn = check_lock.lock().await;
@@ -548,6 +547,27 @@ async fn check_once<S: VersionSource>(
     Ok(CheckOutcome::Ready)
 }
 
+/// Waits until someone could see the window: it is visible and the screen is unlocked.
+pub(crate) async fn wait_until_seen(
+    visible: &mut watch::Receiver<bool>,
+    screen_locked: &mut watch::Receiver<bool>,
+) {
+    loop {
+        visible
+            .wait_for(|visible| *visible)
+            .await
+            .expect("the app state holds the sender while the app runs");
+        screen_locked
+            .wait_for(|locked| !*locked)
+            .await
+            .expect("the app state holds the sender while the app runs");
+        // The window may have hidden during the wait for the unlock.
+        if *visible.borrow() {
+            return;
+        }
+    }
+}
+
 /// Waits until `interval` has passed since `started` by the wall clock.
 pub(crate) async fn wait_until_next_check(
     started: Timestamp,
@@ -678,6 +698,7 @@ impl VersionSource for PluginSource {
 pub fn start(
     app: &AppHandle,
     endpoint: UpdateEndpoint,
+    visible: watch::Receiver<bool>,
     screen_locked: watch::Receiver<bool>,
 ) -> tauri::Result<()> {
     let installs_on_quit =
@@ -710,6 +731,7 @@ pub fn start(
             checks.source.clone(),
             checks.store.clone(),
             checks.waiting.clone(),
+            visible,
             screen_locked,
             crate::actions::SystemClock,
             TokioSleeper,
@@ -1146,6 +1168,7 @@ mod tests {
                 Arc::clone(&source),
                 PackageStore::new(dir.path().join("updates")),
                 waiting,
+                watch::Sender::new(true).subscribe(),
                 watch::Sender::new(false).subscribe(),
                 Arc::clone(&time),
                 Arc::clone(&time),
@@ -1359,6 +1382,7 @@ mod tests {
             Arc::clone(&download.source),
             download.store(),
             waiting_store(&download.dir),
+            watch::Sender::new(true).subscribe(),
             watch::Sender::new(false).subscribe(),
             Arc::clone(&time),
             Arc::clone(&time),
@@ -1390,7 +1414,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn should_hold_a_due_check_until_the_screen_unlocks() {
+    async fn should_hold_a_due_check_until_the_screen_is_unlocked_and_the_window_visible() {
+        let visible = watch::Sender::new(true);
         let screen = watch::Sender::new(true);
         let time = FakeTime::new();
         let source = FakeSource::new(&time, vec![], vec![]);
@@ -1401,18 +1426,28 @@ mod tests {
             Arc::clone(&download.source),
             download.store(),
             waiting_store(&download.dir),
+            visible.subscribe(),
             screen.subscribe(),
             Arc::clone(&time),
             Arc::clone(&time),
             true,
             |_| {},
         );
-        let unlocked = async {
+        let seen = async {
             for _ in 0..10 {
                 tokio::task::yield_now().await;
             }
             assert!(source.check_times.lock().unwrap().is_empty());
+
+            // The window hides while the check waits for the unlock.
+            visible.send_replace(false);
             screen.send_replace(false);
+            for _ in 0..10 {
+                tokio::task::yield_now().await;
+            }
+            assert!(source.check_times.lock().unwrap().is_empty());
+
+            visible.send_replace(true);
             for _ in 0..10 {
                 tokio::task::yield_now().await;
             }
@@ -1420,7 +1455,7 @@ mod tests {
         tokio::select! {
             biased;
             () = background => unreachable!("the loop never ends"),
-            () = unlocked => {}
+            () = seen => {}
         }
 
         assert_eq!(source.check_times.lock().unwrap().len(), 1);

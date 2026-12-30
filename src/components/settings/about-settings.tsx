@@ -7,20 +7,24 @@ import { DiagnosticLogDialog } from '../dialogs/diagnostic-log-dialog';
 import { ExternalLinkButton } from '../external-button';
 import { Title } from '../title';
 import styles from './about-settings.module.css';
+import { CheckForUpdates } from './check-for-updates';
 import { formatReleaseDate, parseReleaseNotes } from './release-notes';
 import { ReleaseNotesGroups } from './release-notes-groups';
 
 export function AboutHeading() {
   const currentVersion = useAppUpdateStore((state) => state.appUpdate?.currentVersion);
   return (
-    <Stack gap="none">
+    <Stack gap="condensed">
       <Title level="page" as="h2">
         About GitThreads
       </Title>
       {currentVersion ? (
-        <Text size="medium" className={styles.muted}>
-          Version {currentVersion}
-        </Text>
+        <Stack direction="horizontal" align="center" gap="condensed" wrap="wrap">
+          <Text size="medium" className={styles.muted}>
+            Version {currentVersion}
+          </Text>
+          <CheckForUpdates />
+        </Stack>
       ) : null}
     </Stack>
   );
