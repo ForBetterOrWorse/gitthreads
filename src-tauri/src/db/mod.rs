@@ -19,7 +19,7 @@ use rusqlite::{Connection, OpenFlags};
 use crate::diagnostics::event::{DbFailureKind, DbOp};
 use crate::diagnostics::{self, DiagEvent};
 
-pub const SCHEMA_VERSION: i32 = 15;
+pub const SCHEMA_VERSION: i32 = 16;
 
 const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [
     include_str!("migrations/0001_initial.sql"),
@@ -37,6 +37,7 @@ const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [
     include_str!("migrations/0013_attention_event_teams.sql"),
     include_str!("migrations/0014_project_permissions.sql"),
     include_str!("migrations/0015_thread_author_and_checks.sql"),
+    include_str!("migrations/0016_deployment_recheck.sql"),
 ];
 
 /// Why opening the app's database failed.
@@ -582,6 +583,38 @@ mod tests {
             )
             .unwrap();
         assert_eq!((from_viewer_pr, number, checked_for), (false, None, None));
+    }
+
+    #[test]
+    fn should_look_up_only_unnamed_deployments_again_after_migrating_from_schema_15() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v15.sqlite3");
+        {
+            let conn = Connection::open(&path).unwrap();
+            for sql in &MIGRATIONS[..15] {
+                conn.execute_batch(sql).unwrap();
+            }
+            conn.execute_batch(
+                "INSERT INTO thread (id, repo_full_name, repo_owner, repo_name, repo_private,
+                    repo_html_url, subject_type, subject_title, reason, unread_remote, updated_at,
+                    deployment_environment, deployment_checked_for)
+                 VALUES ('named', 'o/r', 'o', 'r', 0, 'https://g/o/r', 'WorkflowRun', 'D',
+                    'approval_requested', 1, '2026-11-01T00:00:00Z', 'prod', '2026-11-01T00:00:00Z'),
+                    ('unnamed', 'o/r', 'o', 'r', 0, 'https://g/o/r', 'WorkflowRun', 'D',
+                    'approval_requested', 1, '2026-11-01T00:00:00Z', NULL, '2026-11-01T00:00:00Z');",
+            )
+            .unwrap();
+            conn.pragma_update(None, "user_version", 15).unwrap();
+        }
+
+        let conn = open(&path).unwrap();
+
+        let queued: Vec<String> = threads::deployment_queue(&conn)
+            .unwrap()
+            .into_iter()
+            .map(|thread| thread.id)
+            .collect();
+        assert_eq!(queued, ["unnamed"]);
     }
 
     #[test]

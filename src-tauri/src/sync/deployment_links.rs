@@ -2,6 +2,7 @@
 //! names neither, so the requester and the time are all there is to match on.
 
 use std::collections::BTreeSet;
+use std::ops::RangeInclusive;
 use std::sync::atomic::AtomicBool;
 
 use jiff::{SignedDuration, Timestamp};
@@ -24,6 +25,11 @@ use crate::state::ClosableDb;
 /// How long before the notification its run may have started. The jobs before a deployment, such as
 /// a build, run in between.
 const RUN_AGE: SignedDuration = SignedDuration::from_hours(24);
+
+/// How long after a deployment starts to wait GitHub usually sends its notification. It tells apart
+/// runs that began to wait close together, which all fit the wider window.
+const USUAL_DELAY: RangeInclusive<SignedDuration> =
+    SignedDuration::from_secs(20)..=SignedDuration::from_secs(30);
 
 /// The most runs checked for one notification, each of which costs up to three requests. With more
 /// under way at once, the run is not looked for.
@@ -87,6 +93,15 @@ fn requester(title: &str) -> Option<&str> {
         .filter(|login| !login.is_empty() && !login.contains(char::is_whitespace))
 }
 
+/// A run that fits a notification.
+struct Match {
+    run: RawRun,
+    /// Never empty.
+    environments: BTreeSet<String>,
+    /// Whether one of its jobs began `USUAL_DELAY` before the notification.
+    usual_delay: bool,
+}
+
 /// The requests about one thread's repository.
 struct Lookup<'a> {
     client: &'a GitHubClient,
@@ -130,8 +145,13 @@ impl Lookup<'_> {
         Ok(runs)
     }
 
-    /// Whether a job of `run` started to wait, or to run, just before the notification.
-    async fn has_job_at(&self, run: &RawRun, notified_at: Timestamp) -> Result<bool, RequestError> {
+    /// How long before the notification each job of `run` started to wait, or to run. Holds only the
+    /// jobs close enough to be what the notification is about.
+    async fn job_delays(
+        &self,
+        run: &RawRun,
+        notified_at: Timestamp,
+    ) -> Result<Vec<SignedDuration>, RequestError> {
         let path = ApiPath::with_segments(
             "/repos/{}/{}/actions/runs/{}/attempts/{}/jobs",
             &[
@@ -142,13 +162,15 @@ impl Lookup<'_> {
             ],
         )?
         .with_query(&[("per_page", "100")]);
-        let window = notified_at - WINDOW_BEFORE..=notified_at + WINDOW_AFTER;
+        let window = -WINDOW_AFTER..=WINDOW_BEFORE;
         Ok(self
             .get::<RawJobsResponse>("DeploymentJobs", &path)
             .await?
             .jobs
             .iter()
-            .any(|job| window.contains(&job.created_at)))
+            .map(|job| notified_at.duration_since(job.created_at))
+            .filter(|delay| window.contains(delay))
+            .collect())
     }
 
     /// The environments of `run` that wait for the user's review, else the ones a person reviewed.
@@ -181,8 +203,9 @@ impl Lookup<'_> {
             .collect())
     }
 
-    /// The one deployment the notification can be about. `None` when several runs or environments
-    /// fit, because naming the wrong one could lead the user to approve it.
+    /// The one deployment the notification can be about. When several runs fit, it is the only one
+    /// with the usual delay. `None` when several runs or environments are left, because naming the
+    /// wrong one could lead the user to approve it.
     async fn find(&self) -> Result<Option<Deployment>, RequestError> {
         let (Some(requester), Ok(notified_at)) = (
             requester(&self.thread.title),
@@ -194,27 +217,46 @@ impl Lookup<'_> {
         if candidates.len() > MAX_CANDIDATES {
             return Ok(None);
         }
-        let mut found = None;
+        let mut matches = Vec::new();
         for run in candidates {
-            if !self.has_job_at(&run, notified_at).await? {
+            let delays = self.job_delays(&run, notified_at).await?;
+            if delays.is_empty() {
                 continue;
             }
-            let mut environments = self.reviewed_environments(&run).await?.into_iter();
-            let Some(environment) = environments.next() else {
-                continue;
-            };
-            if found.is_some() || environments.next().is_some() {
-                return Ok(None);
+            let environments = self.reviewed_environments(&run).await?;
+            if !environments.is_empty() {
+                matches.push(Match {
+                    run,
+                    environments,
+                    usual_delay: delays.iter().any(|delay| USUAL_DELAY.contains(delay)),
+                });
             }
-            found = Some((run, environment));
         }
-        Ok(found.and_then(|(run, environment)| {
-            is_github_url(&run.html_url).then_some(Deployment {
-                environment,
-                workflow: run.name?,
-                run_number: run.run_number,
-                html_url: run.html_url,
-            })
+        if matches.len() > 1 {
+            matches.retain(|found| found.usual_delay);
+        }
+        let Ok(
+            [
+                Match {
+                    run, environments, ..
+                },
+            ],
+        ) = <[Match; 1]>::try_from(matches)
+        else {
+            return Ok(None);
+        };
+        let mut environments = environments.into_iter();
+        let (Some(environment), None) = (environments.next(), environments.next()) else {
+            return Ok(None);
+        };
+        if !is_github_url(&run.html_url) {
+            return Ok(None);
+        }
+        Ok(run.name.map(|workflow| Deployment {
+            environment,
+            workflow,
+            run_number: run.run_number,
+            html_url: run.html_url,
         }))
     }
 }
@@ -475,12 +517,56 @@ mod tests {
                 Some("prod"),
             ),
             (
-                "two runs fit",
+                "two runs fit, both with the usual delay",
                 vec![
                     waiting(),
                     run(8, json!([pending("staging", true)]), json!([])),
                 ],
                 None,
+            ),
+            (
+                "another run began to wait 13 seconds later",
+                vec![
+                    waiting(),
+                    Run {
+                        job_at: "2026-11-16T08:59:48Z",
+                        ..run(8, json!([pending("staging", true)]), json!([]))
+                    },
+                ],
+                Some("prod"),
+            ),
+            (
+                "another run began to wait 13 seconds earlier",
+                vec![
+                    Run {
+                        job_at: "2026-11-16T08:59:22Z",
+                        ..run(8, json!([]), json!([approval(&["staging"], "User")]))
+                    },
+                    waiting(),
+                ],
+                Some("prod"),
+            ),
+            (
+                "two runs fit, neither with the usual delay",
+                vec![
+                    Run {
+                        job_at: "2026-11-16T08:59:10Z",
+                        ..waiting()
+                    },
+                    Run {
+                        job_at: "2026-11-16T08:59:50Z",
+                        ..run(8, json!([pending("staging", true)]), json!([]))
+                    },
+                ],
+                None,
+            ),
+            (
+                "one run fits, without the usual delay",
+                vec![Run {
+                    job_at: "2026-11-16T08:59:10Z",
+                    ..waiting()
+                }],
+                Some("prod"),
             ),
             (
                 "two environments of one run fit",
