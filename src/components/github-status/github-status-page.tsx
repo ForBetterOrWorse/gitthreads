@@ -51,16 +51,16 @@ function IncidentItem({ incident }: { incident: Incident }) {
     <li className={IMPACT_CLASSES[incident.impact]}>
       <Stack as="article" gap="none" className={styles.incidentCard}>
         <Stack as="header" direction="horizontal" align="center" wrap="wrap" gap="normal" padding="normal" className={styles.incidentHeader}>
-          <Title level="section" as="h3" className={styles.incidentTitle}>
+          <Title level="page" as="h3" className={styles.incidentTitle}>
             {/* The header color shows the impact, so the icon names it for screen readers. */}
             <ImpactIcon aria-label={impactLabel} />
             <span>{incident.name}</span>
           </Title>
         </Stack>
-        <Stack gap="none" padding="spacious">
+        <Stack gap="none" paddingBlock="spacious" paddingInline="normal">
           <Stack as="ul" gap="spacious" padding="none" className={styles.updates}>
             {incident.updates.map((update, index) => (
-              <Stack as="li" key={`${update.displayAt}-${index}`} gap="condensed">
+              <Stack as="li" key={`${update.displayAt}-${index}`} gap="tight">
                 <p className={styles.updateText}>
                   <span className={styles.updateStage}>{STAGE_LABELS[update.stage]}</span> - {update.body}
                 </p>

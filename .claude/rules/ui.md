@@ -18,7 +18,7 @@ paths:
   - Take any other size from a Primer token, such as `--text-body-size-small` (12px) for secondary text. Never size text in px. Code in a sentence and text in Primer's Markdown scale with the text around them, in em.
   - A time takes the size of the line it sits on: 14px in a comment header, 12px on its own line or in a 12px line.
   - Draw every title with `Title` (`src/components/title.tsx`). Its `level` sets the look, and its `as` sets the heading's place in the page outline. All levels are semibold.
-    - `page` (20px): the title of a screen or pane, and the large centered result of a workflow run.
+    - `page` (20px): the title of a screen or pane, the large centered result of a workflow run, and an incident's title in its colored header on the status page.
     - `section` (16px): a section on a page, and the title of a conversation or news post. Conversation titles stay 16px, because at 20px long titles wrap and the header's bottom border no longer lines up with the strips above the list.
     - `box` (14px): a box, a group in a list, or a heading inside a dialog, whose own title is 14px.
     - Leave the titles Primer draws itself alone, such as dialog titles and `Blankslate`.

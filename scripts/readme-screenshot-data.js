@@ -464,10 +464,14 @@
       incidents: [
         {
           id: 'lv4q3xm9r0rk',
-          name: 'Incident with Actions',
+          name: 'Delays in Actions runner group updates',
           stage: 'investigating',
           impact: 'degraded',
-          updates: [update(6, 'Some GitHub Actions workflow runs may experience delays or errors when starting. We’re investigating and preparing a mitigation.'), update(8, 'We are investigating reports of degraded performance for Actions')],
+          updates: [
+            update(6, 'We are continuing to investigate the reports of delays in Actions runner group updates.'),
+            update(37, 'We are investigating reports of delays to Actions runner group updates.'),
+            update(37, 'We are investigating reports of degraded performance for Actions'),
+          ],
         },
       ],
       appOutage: [],

@@ -100,7 +100,7 @@
       <img src="docs/images/github-news.png" alt="The GitHub news screen. The left pane groups posts under Changelog and Blog, the middle column lists posts by date, and a changelog post titled &quot;Decision models in GitHub Copilot&quot; is open on the right." width="100%">
     </td>
     <td width="50%" valign="top">
-      <img src="docs/images/github-status.png" alt="The GitHub status page with one open incident, &quot;Incident with Actions&quot;, and its two latest updates. Below it, a list of services shows Actions with degraded performance and the others as operational." width="100%">
+      <img src="docs/images/github-status.png" alt="The GitHub status page with one open incident, &quot;Delays in Actions runner group updates&quot;, and its three updates. Below it, a list of services shows Actions with degraded performance and the others as operational." width="100%">
     </td>
   </tr>
 </table>
