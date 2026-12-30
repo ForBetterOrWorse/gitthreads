@@ -104,6 +104,7 @@ Some cases need a note:
 - **CI run.** Its title is "Conversation: CI run not found workflow run failed for mock-case-ci branch", because the app asks for a CI run's details only when the title is in GitHub's format.
 - **Cross-reference from a private repository.** It fails nothing. One timeline node is `null` with a `FORBIDDEN` error, so the thread loads without that row.
 - **Stacks.** The other pull requests in a stack have no threads of their own.
+- **Details.** The cases are "Details: every reviewer status", "Details: assignee, milestone, project, and linked pull request", "Details: nothing to show", and "Details: server error". Seeing the project needs a sign-in with `read:project`, such as `ghp_read_project_mainuser`, and the Read project changes setting on.
 
 ## Ticks
 
@@ -149,7 +150,7 @@ To sign in as an account: click "Sign in with GitHub", and while the code screen
 - `hold` is the default. The code screen stays up, and a waiting code follows the next outcome you set.
 - `disabled`, `server-error`, and `other` fail the request for a code, so no code screen shows. `other` is an error the app does not know.
 
-The issued token's scope is the union of the scopes requested for that account so far, so asking for `read:project` once keeps it on every later sign-in, as on GitHub. A conversation query with the project part fails with `INSUFFICIENT_SCOPES` for a token without `read:project`.
+The issued token's scope is the union of the scopes requested for that account so far, so asking for `read:project` once keeps it on every later sign-in, as on GitHub. A conversation or details query with the project part fails with `INSUFFICIENT_SCOPES` for a token without `read:project`.
 
 ## Token refresh (OAuth)
 

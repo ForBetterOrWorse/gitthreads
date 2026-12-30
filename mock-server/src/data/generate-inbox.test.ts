@@ -68,7 +68,7 @@ describe('generateInbox', () => {
     it('should put every case in one public repository, read and older than every generated thread', () => {
       const oldestGenerated = withCases.threads.slice(0, THREAD_COUNT).reduce((oldest, { notification }) => Math.min(oldest, Date.parse(notification.updated_at)), Infinity);
 
-      expect(errorThreads).toHaveLength(34);
+      expect(errorThreads).toHaveLength(35);
       expect(new Set(withCases.threads.map(({ notification }) => notification.id)).size).toBe(withCases.threads.length);
       for (const { notification } of errorThreads) {
         expect(notification.repository).toMatchObject({ full_name: MOCK_CASES_REPO, private: false });

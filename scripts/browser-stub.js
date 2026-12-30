@@ -288,6 +288,28 @@
       fetchedForUpdatedAt: row.updatedAt,
     };
   };
+  const person = (name, status, asCodeOwner = false) => ({ name, avatarUrl: '', status, asCodeOwner });
+  const linked = (repo, path, number, title) => ({ state: 'open', isDraft: false, closeReason: null, title, number, url: `https://github.com/${repo}/${path}/${number}` });
+  const project = (title, number, status) => ({ title, status, url: `https://github.com/orgs/acme/projects/${number}` });
+  // Details by thread id. Every other thread has none.
+  const details = {
+    plain: {
+      reviewers: [person('mona-reads', 'approved'), person('hubot', 'changesRequested'), person('monalisa', 'commented'), person('octocat', 'awaiting'), person('code-owner', 'awaiting', true), { ...person('frontend', 'awaiting'), avatarUrl: null }],
+      linkedItems: [linked('acme/api', 'issues', 105, 'Support a second account')],
+      branches: { base: 'main', head: 'date-picker/keyboard-support' },
+    },
+    soon: {
+      assignees: [{ login: 'octo-dev', avatarUrl: '' }],
+      projects: [project('Roadmap', 1, 'In Progress')],
+      milestone: { title: 'v3.3', url: 'https://github.com/acme/api/milestone/4' },
+      linkedItems: [linked('acme/frontend', 'pull', 101, 'Add keyboard support to the date picker')],
+    },
+  };
+  const threadDetails = ({ threadId }) => {
+    const found = { reviewers: [], assignees: [], projects: [], milestone: null, linkedItems: [], branches: null, ...details[threadId] };
+    const setting = (stub.overrides.get_read_project_changes ?? reads.get_read_project_changes)();
+    return structuredClone({ ...found, projects: setting.enabled ? found.projects : null });
+  };
   const writes = {
     save_auto_done_rule: ({ conditions }) => {
       const rule = { id: state.autoDoneRules.length + 1, enabled: true, conditions };
@@ -401,6 +423,7 @@
         stack: stacks[threadId] ?? null,
       };
     },
+    fetch_thread_details: threadDetails,
     get_read_project_changes: () => ({ enabled: false, turnedOffByApp: false, scopeStatus: 'missing' }),
     get_auto_done_rules: () => structuredClone(state.autoDoneRules),
     get_auto_done_choices: () => ({ labels: [], repositories: [], authors: [] }),
