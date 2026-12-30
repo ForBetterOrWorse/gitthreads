@@ -420,6 +420,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             }
             label {
               name
+              color
             }
           }
           ... on UnlabeledEvent {
@@ -432,6 +433,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             }
             label {
               name
+              color
             }
           }
           ... on MilestonedEvent {

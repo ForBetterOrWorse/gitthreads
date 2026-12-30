@@ -283,8 +283,8 @@ describe('ConversationTimeline', () => {
     ['hubot changed Estimate from none to 5', { event: 'issueFieldChanged', field: 'Estimate', previousValue: null, value: '5' }],
     ['hubot removed High from Priority', { event: 'issueFieldRemoved', field: 'Priority', value: 'High' }],
     ['hubot cleared Priority', { event: 'issueFieldRemoved', field: 'Priority', value: null }],
-    ['hubot added the bug label', { event: 'labeled', label: 'bug' }],
-    ['hubot removed the bug label', { event: 'unlabeled', label: 'bug' }],
+    ['hubot added the bug label', { event: 'labeled', label: { name: 'bug', color: 'd73a4a' } }],
+    ['hubot removed the bug label', { event: 'unlabeled', label: { name: 'bug', color: 'd73a4a' } }],
     ['hubot added this to the v2 milestone', { event: 'milestoned', title: 'v2' }],
     ['hubot removed this from the v2 milestone', { event: 'demilestoned', title: 'v2' }],
     ['hubot changed the title', { event: 'renamedTitle', previousTitle: 'Old', currentTitle: 'New' }],
@@ -616,8 +616,8 @@ describe('ConversationTimeline', () => {
   });
 
   describe('label lines', () => {
-    const labeled = (label: string, id: string, overrides: Partial<Pick<ConversationEvent, 'actor' | 'createdAt'>> = {}) => event({ event: 'labeled', label }, { id, ...overrides });
-    const unlabeled = (label: string, id: string, overrides: Partial<Pick<ConversationEvent, 'actor' | 'createdAt'>> = {}) => event({ event: 'unlabeled', label }, { id, ...overrides });
+    const labeled = (label: string, id: string, overrides: Partial<Pick<ConversationEvent, 'actor' | 'createdAt'>> = {}) => event({ event: 'labeled', label: { name: label, color: 'd73a4a' } }, { id, ...overrides });
+    const unlabeled = (label: string, id: string, overrides: Partial<Pick<ConversationEvent, 'actor' | 'createdAt'>> = {}) => event({ event: 'unlabeled', label: { name: label, color: 'd73a4a' } }, { id, ...overrides });
     const lineStarting = (start: string) => screen.getByText((_content, element) => element?.tagName === 'SPAN' && (element.textContent ?? '').startsWith(start));
 
     it.each([

@@ -73,6 +73,7 @@ import { CommitCheckMark } from './commit-check-mark';
 import { groupTimeline, type LabelSegment, type TimelineUnit } from './group-timeline';
 import { markMentions } from './mark-mentions';
 import { MinimizedComment } from './minimized-comment';
+import { RepositoryLabel } from './repository-label';
 import { SubjectStateLabel } from './subject-state-label';
 import { Link } from '../link';
 import { sizedAvatarUrl } from '../sized-avatar-url';
@@ -624,13 +625,13 @@ function eventVerb(event: ConversationEvent, kind: ConversationKind): ReactNode 
     case 'labeled':
       return (
         <>
-          added the <Label>{event.label}</Label> label
+          added the <RepositoryLabel label={event.label} /> label
         </>
       );
     case 'unlabeled':
       return (
         <>
-          removed the <Label>{event.label}</Label> label
+          removed the <RepositoryLabel label={event.label} /> label
         </>
       );
     case 'milestoned':
@@ -1150,7 +1151,7 @@ function LabelsLine({ changes }: { changes: LabelSegment[] }) {
     group.map(({ item }) => (
       <Fragment key={item.id}>
         {' '}
-        <Label>{item.label}</Label>
+        <RepositoryLabel label={item.label} />
       </Fragment>
     ));
   return (

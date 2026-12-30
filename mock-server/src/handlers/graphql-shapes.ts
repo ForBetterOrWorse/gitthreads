@@ -259,7 +259,7 @@ function conversationOnlyNode(item: MockConversationOnlyItem, own: OwnConversati
       return { __typename: 'ConvertToDraftEvent', id: item.id, createdAt: item.createdAt, actor };
     case 'labeled':
     case 'unlabeled':
-      return { __typename: item.type === 'labeled' ? 'LabeledEvent' : 'UnlabeledEvent', id: item.id, createdAt: item.createdAt, actor, label: { name: item.label } };
+      return { __typename: item.type === 'labeled' ? 'LabeledEvent' : 'UnlabeledEvent', id: item.id, createdAt: item.createdAt, actor, label: labelNode(item.label) };
     case 'milestoned':
     case 'demilestoned':
       return { __typename: item.type === 'milestoned' ? 'MilestonedEvent' : 'DemilestonedEvent', id: item.id, createdAt: item.createdAt, actor, milestoneTitle: item.title };

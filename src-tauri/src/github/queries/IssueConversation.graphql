@@ -278,6 +278,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             }
             label {
               name
+              color
             }
           }
           ... on UnlabeledEvent {
@@ -290,6 +291,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             }
             label {
               name
+              color
             }
           }
           ... on MilestonedEvent {

@@ -26,7 +26,7 @@ pub const REVIEW_COMMENT_LIMIT: i64 = 50;
 /// The output format of the normalizers. A cached conversation written in another format is fetched
 /// again, so bump this whenever an old cached payload would show less than a fresh fetch, or
 /// something wrong.
-pub const CONVERSATION_FORMAT: i64 = 23;
+pub const CONVERSATION_FORMAT: i64 = 24;
 /// The reply count the discussion query fetches per comment. A comment with more shows "More on
 /// GitHub".
 pub const DISCUSSION_REPLY_LIMIT: i64 = 50;
@@ -299,7 +299,7 @@ pub struct RawNode {
     pub new_value: Option<String>,
     pub previous_options: Option<Vec<RawIssueFieldOption>>,
     pub new_options: Option<Vec<RawIssueFieldOption>>,
-    pub label: Option<RawLabel>,
+    pub label: Option<ConversationLabel>,
     pub milestone_title: Option<String>,
     pub previous_title: Option<String>,
     pub current_title: Option<String>,
@@ -351,11 +351,6 @@ pub struct RawIssueFieldOption {
 pub struct RawProject {
     pub title: String,
     pub url: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct RawLabel {
-    pub name: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -791,10 +786,10 @@ fn event_kind(timeline: &TimelineOf, node: &mut RawNode) -> Option<EventKind> {
             subject: subject_name(node.requested_reviewer.take()),
         },
         "LabeledEvent" => EventKind::Labeled {
-            label: node.label.take()?.name,
+            label: node.label.take()?,
         },
         "UnlabeledEvent" => EventKind::Unlabeled {
-            label: node.label.take()?.name,
+            label: node.label.take()?,
         },
         "MilestonedEvent" => EventKind::Milestoned {
             title: node.milestone_title.take()?,
@@ -2138,16 +2133,22 @@ mod tests {
         let cases = [
             (
                 "LabeledEvent",
-                json!({"label": {"name": "bug"}}),
+                json!({"label": {"name": "bug", "color": "d73a4a"}}),
                 EventKind::Labeled {
-                    label: "bug".into(),
+                    label: ConversationLabel {
+                        name: "bug".into(),
+                        color: "d73a4a".into(),
+                    },
                 },
             ),
             (
                 "UnlabeledEvent",
-                json!({"label": {"name": "bug"}}),
+                json!({"label": {"name": "bug", "color": "d73a4a"}}),
                 EventKind::Unlabeled {
-                    label: "bug".into(),
+                    label: ConversationLabel {
+                        name: "bug".into(),
+                        color: "d73a4a".into(),
+                    },
                 },
             ),
             (
@@ -3198,7 +3199,7 @@ mod tests {
     fn should_flag_an_event_caused_by_a_bot() {
         for (typename, is_bot) in [("Bot", true), ("User", false)] {
             let mut labeled = event_node("LabeledEvent", "EV_1");
-            labeled["label"] = json!({"name": "dependencies"});
+            labeled["label"] = json!({"name": "dependencies", "color": "0366d6"});
             labeled["actor"] = json!({"__typename": typename, "login": "dependabot"});
             let conversation =
                 normalize_pull_request(&meta(), pull_request(json!({}), vec![labeled]));

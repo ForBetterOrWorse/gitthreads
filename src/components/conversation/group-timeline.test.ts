@@ -11,7 +11,7 @@ function commit(id: string, login: string | null = 'octocat', authorName: string
 }
 
 function label(id: string, kind: 'labeled' | 'unlabeled' = 'labeled', actor: string | null = 'hubot', createdAt = '2026-06-01T13:00:00Z'): Segment {
-  const item: ConversationEvent = { type: 'event', id, actor, actorAvatarUrl: null, actorIsBot: false, createdAt, event: kind, label: `label-${id}` };
+  const item: ConversationEvent = { type: 'event', id, actor, actorAvatarUrl: null, actorIsBot: false, createdAt, event: kind, label: { name: `label-${id}`, color: 'd73a4a' } };
   return { kind: 'shown', item, children: [] };
 }
 

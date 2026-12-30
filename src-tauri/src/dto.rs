@@ -1975,10 +1975,10 @@ pub enum EventKind {
         other: LinkedSubject,
     },
     Labeled {
-        label: String,
+        label: ConversationLabel,
     },
     Unlabeled {
-        label: String,
+        label: ConversationLabel,
     },
     Milestoned {
         title: String,
