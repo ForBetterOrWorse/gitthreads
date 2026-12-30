@@ -39,6 +39,35 @@ describe('openSearchResult', () => {
     expect(currentItems().map((item) => item.key)).toContain('found');
   });
 
+  it.each<{ name: string; listed: Partial<Thread>; nav: NavKey; key: string }>([
+    { name: 'a repository', listed: {}, nav: { kind: 'repo', repo: 'acme/frontend' }, key: 'found' },
+    { name: 'Bookmarked', listed: { bookmarked: true }, nav: { kind: 'bookmarked' }, key: 'found' },
+    {
+      name: 'Need attention',
+      listed: { attention: [{ category: 'mention', events: [], latestEventAt: '2026-06-01T12:00:00Z', unread: false, teams: [] }] },
+      nav: { kind: 'attention' },
+      key: 'found:mention',
+    },
+  ])('should stay in $name when it holds the thread, showing the row a search hid', ({ listed, nav, key }) => {
+    useInboxStore.setState({ threads: [other, thread(listed)] });
+    useViewStore.setState({ nav, query: 'nothing' });
+
+    openSearchResult(thread(listed), 'key');
+
+    expect(useViewStore.getState()).toMatchObject({ nav, query: '', openId: key, focusedId: key });
+    expect(currentItems().map((item) => item.key)).toContain(key);
+  });
+
+  it('should keep the search and filters of a list that already shows the thread', () => {
+    const view = { nav: { kind: 'repo', repo: 'acme/frontend' } as const, query: 'fou', filters: { ...NO_FILTERS, types: ['pull-request' as const] } };
+    useInboxStore.setState({ threads: [other, thread()] });
+    useViewStore.setState(view);
+
+    openSearchResult(thread(), 'key');
+
+    expect(useViewStore.getState()).toMatchObject({ ...view, openId: 'found', focusedId: 'found' });
+  });
+
   it('should show a Done thread no list shows in the pane alone, with the list left as it is', () => {
     const nav: NavKey = { kind: 'bookmarked' };
     const listed = { ...other, bookmarked: true };

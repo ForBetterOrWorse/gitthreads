@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { openItem } from '../../inbox/open-item';
 import type { Thread } from '../../ipc/bindings/Thread';
 import { useInboxStore } from '../../store/inbox-store';
 import { usePreferencesStore } from '../../store/preferences-store';
@@ -300,6 +301,20 @@ describe('ThreadList', () => {
 
     // A "Today" header (32) and row (64) now sit above the "Older" header, so row 8 moved down 96px.
     expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ top: 696 }));
+  });
+
+  it('should scroll to a thread opened from outside the list', () => {
+    useInboxStore.setState({ threads: makeThreads(30) });
+    render(<ThreadList />);
+    const scroller = screen.getByTestId('thread-list-scroller');
+    Object.defineProperty(scroller, 'scrollHeight', { configurable: true, value: 5000 });
+    const scrollTo = vi.fn();
+    scroller.scrollTo = scrollTo;
+
+    act(() => openItem('id-20', 'key'));
+
+    // Row 20 ends at 32 + 64 * 21 = 1376, so its end meets the bottom of the 600px view at 776.
+    expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ top: 776 }));
   });
 
   it.each<[string, NavKey, string]>([

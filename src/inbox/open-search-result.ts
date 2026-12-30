@@ -6,9 +6,9 @@ import { NO_FILTERS, useViewStore, type NavKey } from '../store/view-store';
 import { openItem } from './open-item';
 import { ruleId } from './rule-id';
 import { currentItems } from './run-triage-action';
-import { selectItems } from './select-items';
+import { selectItems, type ListItem } from './select-items';
 
-/** The list that shows a thread of the snapshot: Inbox until it is Done, then the list its reminder or bookmark keeps it in. */
+/** The list a thread of the snapshot opens in when the open list doesn't hold it: Inbox until it is Done, then the list its reminder or bookmark keeps it in. */
 function listOf(thread: Thread): NavKey {
   if (!thread.isDone) {
     return { kind: 'inbox' };
@@ -17,13 +17,20 @@ function listOf(thread: Thread): NavKey {
 }
 
 /**
- * The user opens a thread a search returned: in the list that shows it, or, for one no list shows, in the conversation pane alone,
- * with the list left as it is. A Done thread with neither a reminder nor a bookmark is in the Done list while its sidebar row is On.
+ * The user opens a thread a search returned: in the open list when that holds it, else in another list that does, or, for one no list
+ * shows, in the conversation pane alone, with the list left as it is. A Done thread with neither a reminder nor a bookmark is in the
+ * Done list while its sidebar row is On.
  */
 export function openSearchResult(result: Thread, input: OpenInput) {
   useViewStore.setState({ screen: 'inbox' });
   useInboxStore.getState().showHeld();
   const view = useViewStore.getState();
+  const isResult = (item: ListItem) => item.thread.rowKey === result.rowKey;
+  const shown = currentItems().find(isResult);
+  if (shown !== undefined) {
+    openItem(shown.key, input);
+    return;
+  }
   const threads = useInboxStore.getState().visibleThreads();
   const thread = threads.find((candidate) => candidate.rowKey === result.rowKey);
   if (thread === undefined) {
@@ -42,13 +49,14 @@ export function openSearchResult(result: Thread, input: OpenInput) {
     focusOpenedContent(input);
     return;
   }
-  const nav = listOf(thread);
+  const inOpenList = selectItems(threads, { nav: view.nav, filters: NO_FILTERS, query: '', scope: 'view' }).find(isResult);
+  const nav = inOpenList === undefined ? listOf(thread) : view.nav;
   view.setQuery('');
   view.setNav(nav);
-  // The read state filter carries over to the new list, where it can hide the row.
+  // The read state filter survives `setNav`, and can hide the row.
   const { filters } = useViewStore.getState();
-  if (!selectItems(threads, { nav, filters, query: '', scope: 'view' }).some((item) => item.key === thread.rowKey)) {
+  if (!selectItems(threads, { nav, filters, query: '', scope: 'view' }).some(isResult)) {
     view.setFilters(NO_FILTERS);
   }
-  openItem(thread.rowKey, input);
+  openItem(inOpenList?.key ?? thread.rowKey, input);
 }
