@@ -65,15 +65,15 @@ describe('generateInbox', () => {
       expect(withCases.workflowJobs).toEqual(without.workflowJobs);
     });
 
-    it('should put every case in one public repository, read and older than every generated thread', () => {
-      const oldestGenerated = withCases.threads.slice(0, THREAD_COUNT).reduce((oldest, { notification }) => Math.min(oldest, Date.parse(notification.updated_at)), Infinity);
+    it('should put every case in one public repository, read and newer than every generated thread', () => {
+      const newestGenerated = Math.max(...withCases.threads.slice(0, THREAD_COUNT).map(({ notification }) => Date.parse(notification.updated_at)));
 
       expect(errorThreads).toHaveLength(35);
       expect(new Set(withCases.threads.map(({ notification }) => notification.id)).size).toBe(withCases.threads.length);
       for (const { notification } of errorThreads) {
         expect(notification.repository).toMatchObject({ full_name: MOCK_CASES_REPO, private: false });
         expect(notification.unread).toBe(false);
-        expect(Date.parse(notification.updated_at)).toBeLessThan(oldestGenerated);
+        expect(Date.parse(notification.updated_at)).toBeGreaterThan(newestGenerated);
       }
     });
 

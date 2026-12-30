@@ -93,7 +93,8 @@ Set one with `pnpm mock:tick scenario <name>`. `none` clears it. A scenario appl
 `mainuser`'s inbox also holds a public repository, `mock-org/mock-cases`, for checking cases that the generated threads don't show reliably. Most threads in it fail one request in one way, to show each error the app can have for one thread. The rest load without trouble and show certain content, such as many labels or code blocks. Each title names its case, such as "PR checks: access denied". Open the thread to see the case. There is nothing to switch on. `mockCases` in `mock-server/src/data/generate-inbox.ts` lists them all.
 
 - **One thread, not every request.** When a case fails a request, only the thread's own request fails, so the app shows no sync banner. The `server-error`, `rate-limited`, and `auth-revoked` scenarios fail every request instead, the sync included, and win over a mock case while set.
-- **Where to find them.** The threads are read and older than every generated thread, so they sit at the bottom of the inbox. Find them in the sidebar under `mock-org` > `mock-cases`, except the Delete branch cases and the two merged "Stack:" cases: `mainuser` opened those pull requests, so they are in Your PRs (status Merged or Closed). Ticks never add a thread to this repository.
+- **Where to find them.** They sit at the top of the inbox, the latest group first, and are already read. The sidebar also lists them under `mock-org` > `mock-cases`, except the Delete branch cases and the two merged "Stack:" cases: `mainuser` opened those pull requests, so they are in Your PRs (status Merged or Closed). Ticks never add a thread to this repository.
+- **Adding one.** Put a new group at the start of `mockCases`, and a new case beside its group, so whoever checks a feature finds its threads first.
 
 Some cases need a note:
 

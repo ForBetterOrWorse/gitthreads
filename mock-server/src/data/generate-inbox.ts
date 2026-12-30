@@ -3258,8 +3258,24 @@ const PROTECTED_AT_DELETE_CASE_COUNT = 5;
 /** More labels than the conversation header fits, some with long names. */
 const manyLabels = ['bug', ...repositoryLabels];
 
-/** In the order of their place in the inbox, newest first, so each group sits together. Each title names the request it is about and the case. */
+/**
+ * In the order of their place in the inbox, from the top. Add a new group at the start, and a new case beside its group, so the
+ * latest work is the first thing in the inbox. Each title names the request it is about and the case.
+ */
 const mockCases: readonly MockCase[] = [
+  { ...REVIEWERS_CASE, type: 'PullRequest', details: 'reviewers' },
+  { ...LINKED_CASE, type: 'Issue', details: 'linked' },
+  { number: 57, title: 'Details: nothing to show', type: 'Issue', details: 'empty' },
+  { number: 58, title: 'Details: server error', type: 'Issue', failure: { operation: 'details', kind: 'serverError' } },
+  { number: 51, title: 'Stack: middle of an open stack', type: 'PullRequest', stack: 'open' },
+  { number: 52, title: 'Stack: fully merged, branch already deleted', type: 'PullRequest', stack: 'merged' },
+  { number: 53, title: 'Stack: your merged pull request with a branch to delete', type: 'PullRequest', stack: 'mergedByUser' },
+  { number: 54, title: 'Stack: auto-merge on', type: 'PullRequest', stack: 'autoMerge' },
+  { number: 50, title: 'Delete branch: closed without merging', type: 'PullRequest', closedUnmerged: true },
+  { number: 49, title: 'PR checks: required checks not started', type: 'PullRequest', unreportedChecks: ['build', 'lint', 'type-check', 'unit-tests'] },
+  { number: 46, title: 'Conversation: more labels than the header fits', type: 'Issue', labels: manyLabels },
+  { number: 47, title: 'Conversation: discussion with labels', type: 'Discussion', labels: ['documentation', 'needs triage'] },
+  { number: 48, title: 'Conversation: code blocks in several languages', type: 'Issue', codeBlocks: true },
   { number: 1, title: 'Conversation: server error', type: 'Issue', failure: { operation: 'conversation', kind: 'serverError' } },
   { number: 2, title: 'Conversation: rate limit', type: 'Issue', failure: { operation: 'conversation', kind: 'rateLimited' } },
   { number: 3, title: 'Conversation: access denied', type: 'Issue', failure: { operation: 'conversation', kind: 'forbidden' } },
@@ -3300,27 +3316,14 @@ const mockCases: readonly MockCase[] = [
     type: 'PullRequest',
     failure: { operation: 'deleteRef', kind: 'branchProtected' },
   })),
-  { number: 46, title: 'Conversation: more labels than the header fits', type: 'Issue', labels: manyLabels },
-  { number: 47, title: 'Conversation: discussion with labels', type: 'Discussion', labels: ['documentation', 'needs triage'] },
-  { number: 48, title: 'Conversation: code blocks in several languages', type: 'Issue', codeBlocks: true },
-  { number: 49, title: 'PR checks: required checks not started', type: 'PullRequest', unreportedChecks: ['build', 'lint', 'type-check', 'unit-tests'] },
-  { number: 50, title: 'Delete branch: closed without merging', type: 'PullRequest', closedUnmerged: true },
-  { number: 51, title: 'Stack: middle of an open stack', type: 'PullRequest', stack: 'open' },
-  { number: 52, title: 'Stack: fully merged, branch already deleted', type: 'PullRequest', stack: 'merged' },
-  { number: 53, title: 'Stack: your merged pull request with a branch to delete', type: 'PullRequest', stack: 'mergedByUser' },
-  { number: 54, title: 'Stack: auto-merge on', type: 'PullRequest', stack: 'autoMerge' },
-  { ...REVIEWERS_CASE, type: 'PullRequest', details: 'reviewers' },
-  { ...LINKED_CASE, type: 'Issue', details: 'linked' },
-  { number: 57, title: 'Details: nothing to show', type: 'Issue', details: 'empty' },
-  { number: 58, title: 'Details: server error', type: 'Issue', failure: { operation: 'details', kind: 'serverError' } },
 ];
 
 /** Outside the range of drawn repository ids, so it never matches a generated one. */
 const MOCK_CASES_REPO_ID = 1_000_000_001;
 /** Below the generated thread ids (from 2,000,000,000) and the mock tick ids (from 3,000,000,000). */
 const MOCK_CASE_THREAD_ID_BASE = 1_900_000_000;
-/** Older than every generated thread, which is at most 30 days before `BASE_TIME_MS`, so the mock cases sit at the bottom of the inbox. */
-const MOCK_CASES_NEWEST_MS = BASE_TIME_MS - 40 * DAY_MINUTES * MINUTE_MS;
+/** Newer than every generated thread, all of which come before `BASE_TIME_MS`, so the mock cases sit at the top of the inbox, where they are easy to find. */
+const MOCK_CASES_NEWEST_MS = BASE_TIME_MS + mockCases.length * MINUTE_MS;
 
 const branchChangeDescriptions: Record<MockBranchChange, string> = {
   newCommits: 'After this pull request first loads, its branch gets a new commit, so Delete branch refuses.',

@@ -33,8 +33,14 @@ function post(url: string, path: string, body?: unknown) {
 }
 
 async function listAll(url: string): Promise<ListedThread[]> {
-  const response = await fetch(`${url}/notifications?all=true&per_page=50`, { headers: auth });
-  return (await response.json()) as ListedThread[];
+  const listed: ListedThread[] = [];
+  for (let page = 1; ; page += 1) {
+    const response = await fetch(`${url}/notifications?all=true&per_page=50&page=${page}`, { headers: auth });
+    listed.push(...((await response.json()) as ListedThread[]));
+    if (!response.headers.get('link')?.includes('rel="next"')) {
+      return listed;
+    }
+  }
 }
 
 function findThread({ state }: RunningMockServer, id: string): MockThread {
