@@ -129,6 +129,12 @@
   border-radius: var(--borderRadius-medium);
 }
 
+.state {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--base-size-4);
+}
+
 .services {
   display: grid;
   grid-template-columns: 1fr;
@@ -155,21 +161,16 @@
   font-weight: var(--base-text-weight-semibold);
 }
 
-/* No hover style, because pressing it does nothing. */
 .serviceState {
-  display: grid;
-  place-items: center;
-  flex: none;
-  inline-size: var(--base-size-24);
-  block-size: var(--base-size-24);
-  padding: 0;
-  border: 0;
-  border-radius: var(--borderRadius-full);
-  background: none;
+  block-size: auto;
+  padding: var(--base-size-4) var(--base-size-8);
+  border-color: var(--borderColor-muted);
+  font: var(--text-body-shorthand-small);
+  white-space: normal;
 }
 
-.serviceState:focus-visible {
-  outline: 2px solid var(--focus-outlineColor);
+.serviceState .state {
+  color: var(--fgColor-default);
 }
 
 .serviceDescription {
