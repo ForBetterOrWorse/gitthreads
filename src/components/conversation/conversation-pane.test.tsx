@@ -1372,14 +1372,13 @@ describe('ConversationPane', () => {
   describe('the details drawer', () => {
     const pullRequest = makeThread({ id: 'pr', title: 'A pull request' });
     const issue = makeThread({ id: 'issue', title: 'An issue', subjectType: 'Issue' });
-    const release = makeThread({ id: 'release', title: 'A release', subjectType: 'Release', number: null });
     const detailsButton = () => screen.getByRole('button', { name: 'Details' });
     const show = (thread: Thread) => act(async () => useViewStore.getState().setOpenId(thread.rowKey));
 
     beforeEach(() => {
       useViewStore.setState({ detailsOpen: false });
       installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => makeConversation() });
-      open([pullRequest, issue, release]);
+      open([pullRequest, issue]);
     });
 
     async function openDrawer() {
@@ -1387,25 +1386,15 @@ describe('ConversationPane', () => {
       await userEvent.click(detailsButton());
     }
 
-    it('should stay open when another issue or pull request opens', async () => {
+    it('should close when another thread opens, and stay closed when the first one opens again', async () => {
       await openDrawer();
+      expect(screen.getByRole('dialog', { name: 'Details' })).toBeInTheDocument();
 
       await show(issue);
+      expect(screen.queryByRole('dialog', { name: 'Details' })).not.toBeInTheDocument();
 
-      expect(screen.getByRole('complementary', { name: 'Details' })).toBeInTheDocument();
-      expect(detailsButton()).toHaveAttribute('aria-expanded', 'true');
-    });
-
-    it('should close for a thread with no details, and stay closed when an issue opens after it', async () => {
-      await openDrawer();
-
-      await show(release);
-
-      expect(screen.queryByRole('complementary', { name: 'Details' })).not.toBeInTheDocument();
-
-      await show(issue);
-
-      expect(detailsButton()).toHaveAttribute('aria-expanded', 'false');
+      await show(pullRequest);
+      expect(screen.queryByRole('dialog', { name: 'Details' })).not.toBeInTheDocument();
     });
   });
 

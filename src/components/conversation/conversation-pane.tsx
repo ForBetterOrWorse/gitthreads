@@ -91,13 +91,12 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   }, []);
   const titleId = useId();
   const bodyRef = useRef<HTMLDivElement>(null);
-  const detailsButtonRef = useRef<HTMLButtonElement>(null);
   const detailsOpen = useViewStore((state) => state.detailsOpen);
   const showsDetails = thread !== null && hasDetails(thread);
-  // Closing the thread, or opening one without details, closes the drawer for good, so it doesn't come back with a later thread.
+  // A sync can take the open thread away. The drawer closes with it, so it doesn't come back with a later thread.
   useEffect(() => {
     if (detailsOpen && !showsDetails) {
-      useViewStore.getState().setDetailsOpen(false);
+      useViewStore.getState().closeDetails();
     }
   }, [detailsOpen, showsDetails]);
   const missingRef = useRef<HTMLDivElement>(null);
@@ -249,6 +248,8 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   }
 
   const openKey = itemKey(thread, attention?.category);
+  // The kind of item whose project changes the conversation left out because Read project changes is off.
+  const hiddenChangesKind = (conversation?.kind === 'issue' || conversation?.kind === 'pullRequest') && conversation.projectEvents?.kind === 'hidden' && conversation.projectEvents.count > 0 ? conversation.kind : null;
 
   function messageFor(shown: ErrorEntry): Message {
     const { action, ...rest } = shown;
@@ -354,7 +355,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   return (
     <div className={styles.pane}>
       <NewUpdatesBanner rowKey={thread.rowKey} shown={hasNewUpdates} />
-      <ConversationHeader thread={thread} attention={item?.attention} conversation={conversation} unavailableReason={unavailableReason} titleId={titleId} detailsButtonRef={detailsButtonRef} />
+      <ConversationHeader thread={thread} attention={item?.attention} conversation={conversation} unavailableReason={unavailableReason} titleId={titleId} />
       <div className={styles.bodyFrame}>
         {/* eslint-disable-next-line jsx-a11y-x/no-noninteractive-tabindex -- a scrollable region must be focusable (WCAG 2.1.1). */}
         <div ref={bodyRef} role="region" aria-labelledby={titleId} tabIndex={0} data-pane-body className={styles.body} onErrorCapture={handleImageError}>
@@ -363,11 +364,11 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
             {eventCategory !== null && <AttentionPrompt thread={thread} category={eventCategory} expansion={expansion} unavailableReason={unavailableReason} />}
             <DeleteBranchBanner threadId={thread.id} conversation={conversation} unavailableReason={unavailableReason} />
             {body}
-            {showsWholeThread && (conversation?.kind === 'issue' || conversation?.kind === 'pullRequest') && conversation.projectEvents?.kind === 'hidden' && conversation.projectEvents.count > 0 && <ProjectChangesFooter kind={conversation.kind} />}
+            {showsWholeThread && hiddenChangesKind !== null && <ProjectChangesFooter kind={hiddenChangesKind} />}
           </ScrollContent>
         </div>
-        {showsDetails && <DetailsDrawer returnFocusRef={detailsButtonRef} contentKey={thread.rowKey} />}
       </div>
+      {showsDetails && <DetailsDrawer thread={thread} openKey={openKey} hasHiddenProjectChanges={hiddenChangesKind !== null} statedAbove={statedByApp} />}
     </div>
   );
 }

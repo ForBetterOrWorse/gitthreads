@@ -11,8 +11,6 @@
   overflow-y: auto;
   /* Contains absolutely positioned descendants, such as hidden screen reader text, so they cannot stretch the page. */
   position: relative;
-  /* Keeps every z-index inside, so nothing in the conversation draws over the details drawer. */
-  isolation: isolate;
   padding: var(--base-size-16);
 }
 
@@ -26,8 +24,6 @@
   display: flex;
   flex-direction: column;
   position: relative;
-  /* Cuts off the closed details drawer. Unlike hidden, it can't be scrolled into view. */
-  overflow: clip;
 }
 
 .body:focus-visible {

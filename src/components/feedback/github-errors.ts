@@ -23,7 +23,7 @@ export type ErrorEntry = Omit<Message, 'action'> & {
 
 export type ErrorSubject = {
   /** What the failed request was about. It fills the title and phrases like "this conversation". */
-  target: 'conversation' | 'pullRequest' | 'prChecks';
+  target: 'conversation' | 'pullRequest' | 'prChecks' | 'details';
   /** The thread's subject type. It names the item in "This pull request may have been deleted". */
   itemType: SubjectType;
 };
@@ -51,12 +51,14 @@ const TARGET_PHRASES: Record<ErrorSubject['target'], string> = {
   conversation: 'this conversation',
   pullRequest: 'this pull request',
   prChecks: 'PR checks',
+  details: 'these details',
 };
 
 const NOT_LOADED_TITLES: Record<ErrorSubject['target'], string> = {
   conversation: "This conversation isn't loaded yet.",
   pullRequest: "This pull request isn't loaded yet.",
   prChecks: "PR checks aren't loaded yet.",
+  details: "These details aren't loaded yet.",
 };
 
 function itemNoun(itemType: SubjectType): string {

@@ -12,7 +12,7 @@ Two questions decide how a failure is handled.
 
 - **The app**, on its own: the inbox sync and its checks, the update, news, and GitHub status checks, and the Done requests Auto-done sends.
 - **The user**, by pressing something: a triage action, Delete branch, sign-in, a settings change, a backup.
-- **A read the user is waiting on**: the conversation and the PR checks section, which load because the user opened a thread.
+- **A read the user is waiting on**: the conversation and the PR checks section, which load because the user opened a thread, and the details, which load while the details drawer is open.
 
 **Can the failure pass on its own?**
 
@@ -122,6 +122,7 @@ Mark as read, Mark as done, Unsubscribe, and Subscribe change the screen at once
 | Bot lookup in Auto-done            | User       | Nobody. More typing asks again                          | Nothing about the failure. The author picker offers to add the name as a bot or a person                                      |
 | Save or delete an Auto-done rule   | User       | The user                                                | Beside the form's buttons, or under the rule or suggestion                                                                    |
 | Conversation and PR checks         | Open       | The app for passing failures, the user for fixable ones | Error in place of the content, or a warning above the saved copy                                                              |
+| Details                            | Open       | The app for passing failures, the user for fixable ones | Banner in the details drawer, above any details already shown. The conversation is unaffected                                 |
 | Comment image that doesn't load    | App        | The app asks once for a fresh link to an upload         | A placeholder in the image's place. No warning when asking fails                                                              |
 | Triage actions, read on open       | User       | The app. For a local save failure, the user             | App banner. The pane banner when new updates on the open thread block the press                                               |
 | Set, remove, or open a reminder    | User       | The user. Only a local save can fail                    | App banner                                                                                                                    |

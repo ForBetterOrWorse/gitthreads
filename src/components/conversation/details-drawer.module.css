@@ -1,56 +1,6 @@
-.drawer {
-  position: absolute;
-  inset-block: 0;
-  inset-inline-end: 0;
-  /* Over the conversation, and under the frame's focus ring, which comes later at the same level. */
-  z-index: 1;
-  box-sizing: border-box;
-  inline-size: var(--overlay-width-small);
-  max-inline-size: 100%;
-  background-color: var(--overlay-bgColor);
-  border-inline-start: var(--borderWidth-thin) solid var(--borderColor-muted);
-  box-shadow: var(--shadow-floating-small);
-  transition: transform var(--motion-duration-short) var(--motion-easing-enter);
-}
-
-/* Hidden only once it has slid out. Opening takes the transition above, which shows it at once, so it can take focus. */
-.closed {
-  visibility: hidden;
-  transform: translateX(100%);
-  transition:
-    transform var(--motion-duration-short) var(--motion-easing-enter),
-    visibility 0s var(--motion-duration-short);
-}
-
-.closed:dir(rtl) {
-  transform: translateX(-100%);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .drawer,
-  .closed {
-    transition: none;
-  }
-}
-
-.header {
-  border-block-end: var(--borderWidth-thin) solid var(--borderColor-muted);
-}
-
-.title {
-  padding-inline-start: var(--base-size-8);
-}
-
-.scroller {
-  flex: 1;
-  min-block-size: 0;
-  overflow-y: auto;
-  /* Contains absolutely positioned descendants, such as hidden screen reader text, so they cannot stretch the page. */
-  position: relative;
-}
-
-/* Inset, because the frame around the drawer clips anything outside it. */
-.scroller:focus-visible {
-  outline: var(--focus-outline-width) solid var(--focus-outlineColor);
-  outline-offset: var(--focus-outline-offset);
+/* Primer outlines a dialog with a shadow, which the top of the window cuts off here. A border inside the box shows on every side. */
+.drawer.drawer {
+  border: var(--borderWidth-thin) solid var(--borderColor-default);
+  border-inline-end: 0;
+  box-shadow: none;
 }

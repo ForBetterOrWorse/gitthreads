@@ -1,11 +1,11 @@
-import { InfoIcon } from '@primer/octicons-react';
+import { NoteIcon } from '@primer/octicons-react';
 import { ActionBar, Stack } from '@primer/react';
-import type { Ref } from 'react';
 import type { Conversation } from '../../ipc/bindings/Conversation';
 import type { Thread } from '../../ipc/bindings/Thread';
 import type { ThreadAttention } from '../../ipc/bindings/ThreadAttention';
 import { runTriageAction } from '../../inbox/run-triage-action';
 import { useViewStore } from '../../store/view-store';
+import { ShortcutIconButton } from '../shortcut-icon-button';
 import { ThreadActionButtons } from '../thread-list/row-actions';
 import { Title } from '../title';
 import { CiRunTitle } from './ci-run-view';
@@ -25,8 +25,6 @@ type ConversationHeaderProps = {
   unavailableReason: string | null;
   /** The `id` of the title, so the pane's body can take its name from it. */
   titleId?: string;
-  /** The Details button, which gets focus back when the details drawer closes. */
-  detailsButtonRef?: Ref<HTMLButtonElement>;
 };
 
 /**
@@ -41,8 +39,7 @@ function currentState(thread: Thread, { state }: Conversation): Conversation['st
   return state;
 }
 
-export function ConversationHeader({ thread, attention = null, conversation, unavailableReason, titleId, detailsButtonRef }: ConversationHeaderProps) {
-  const detailsOpen = useViewStore((state) => state.detailsOpen);
+export function ConversationHeader({ thread, attention = null, conversation, unavailableReason, titleId }: ConversationHeaderProps) {
   const showsDetails = hasDetails(thread);
   const number = thread.number ?? conversation?.number ?? null;
   const state = conversation ? currentState(thread, conversation) : null;
@@ -92,7 +89,7 @@ export function ConversationHeader({ thread, attention = null, conversation, una
             <ActionBar aria-label="Thread actions" size="small" flush>
               {showsDetails && (
                 <>
-                  <ActionBar.IconButton ref={detailsButtonRef} icon={InfoIcon} aria-label="Details" aria-expanded={detailsOpen} onClick={() => useViewStore.getState().setDetailsOpen(!detailsOpen)} />
+                  <ShortcutIconButton inActionBar icon={NoteIcon} aria-label="Details" shortcut="d" onClick={(event) => useViewStore.getState().openDetails(event.currentTarget)} />
                   {/* Sets the button that shows information apart from those that act on the thread. */}
                   <ActionBar.Divider />
                 </>

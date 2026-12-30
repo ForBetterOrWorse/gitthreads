@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Conversation } from '../../ipc/bindings/Conversation';
 import { type FetchError, useGithubFetch } from '../../hooks/use-github-fetch';
+import { useProjectSettingChanges } from '../../hooks/use-project-setting-changes';
 import { useRevisionWhileVisible } from '../../hooks/use-revision-while-visible';
 import { fetchConversation, getCachedConversation } from '../../ipc/commands';
-import { onReadProjectChangesChanged } from '../../ipc/events';
 
 export type UseConversationResult = {
   conversation: Conversation | null;
@@ -46,13 +46,7 @@ export function useConversation(threadId: string | null, updatedAt: string | nul
   const [savedReadFor, setSavedReadFor] = useState<string | null>(null);
   const visibleUpdatedAt = useRevisionWhileVisible(threadId, updatedAt);
   // Turning Read project changes on or off changes what a conversation holds, so each change counts as a new revision.
-  const [projectSettingChanges, setProjectSettingChanges] = useState(0);
-  useEffect(() => {
-    const unlisten = onReadProjectChangesChanged(() => setProjectSettingChanges((count) => count + 1)).catch(() => null);
-    return () => {
-      void unlisten.then((stop) => stop?.());
-    };
-  }, []);
+  const projectSettingChanges = useProjectSettingChanges();
   const held = useRef<Conversation | null>(null);
   const fetched = useGithubFetch(
     threadId,

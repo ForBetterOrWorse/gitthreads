@@ -1,6 +1,7 @@
 import { LinkExternalIcon } from '@primer/octicons-react';
 import { Button } from '@primer/react';
 import type { ComponentProps, ReactNode } from 'react';
+import styles from './external-button.module.css';
 import { Link } from './link';
 import { pageLinkHandlers, type PageLink } from './page-link';
 import { ShortcutIconButton } from './shortcut-icon-button';
@@ -30,6 +31,17 @@ export function ExternalLinkButton({ link, children }: { link: PageLink; childre
   return (
     <Link underline as="button" type="button" {...pageLinkHandlers(link)}>
       {children}
+    </Link>
+  );
+}
+
+/** The title of an issue, project, or other page that stands on its own, not in a sentence. It keeps to one line and opens the page in the browser. */
+export function ExternalTitleButton({ link, title, number }: { link: PageLink; title: string; number?: number }) {
+  return (
+    <Link as="button" type="button" className={styles.title} title={title} {...pageLinkHandlers(link)}>
+      <span className={styles.titleText}>{title}</span>
+      {number !== undefined && <span className={styles.number}> #{number}</span>}
+      <OPENS_BROWSER_ICON size={12} className={styles.icon} />
     </Link>
   );
 }

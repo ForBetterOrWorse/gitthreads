@@ -1,0 +1,30 @@
+/* The text color and weight mark it as a title. Hover shows that it is a link, as GitHub's sidebar does. */
+.title {
+  display: flex;
+  align-items: center;
+  gap: var(--base-size-4);
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  color: var(--fgColor-default);
+  font-weight: var(--base-text-weight-semibold);
+}
+
+.title:hover {
+  color: var(--fgColor-accent);
+}
+
+.titleText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.number {
+  flex: none;
+  color: var(--fgColor-muted);
+  font-weight: var(--base-text-weight-normal);
+}
+
+.icon {
+  flex: none;
+  color: var(--fgColor-muted);
+}
