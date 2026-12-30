@@ -71,6 +71,8 @@ pub const COMMIT_CONVERSATION: &str = include_str!("queries/CommitConversation.g
 const PULL_REQUEST_CHECKS: &str = include_str!("queries/PullRequestChecks.graphql");
 pub const PULL_REQUEST_HEAD: &str = include_str!("queries/PullRequestHead.graphql");
 pub const DELETE_REF: &str = include_str!("queries/DeleteRef.graphql");
+const ISSUE_DETAILS: &str = include_str!("queries/IssueDetails.graphql");
+const PULL_REQUEST_DETAILS: &str = include_str!("queries/PullRequestDetails.graphql");
 
 /// Project timeline types, which `PROJECT_EVENT_FIELDS` reads. Every field on them needs the
 /// `read:project` scope, so the conversation queries include them only for the Read project
@@ -105,12 +107,35 @@ pub(crate) fn pull_request_checks_query(include_stack: bool) -> String {
     if include_stack {
         return PULL_REQUEST_CHECKS.to_owned();
     }
-    let (before, rest) = PULL_REQUEST_CHECKS
-        .split_once("# STACK_START")
-        .expect("the checks query marks where the stack starts");
+    without_part(PULL_REQUEST_CHECKS, "# STACK_START", "# STACK_END")
+}
+
+/// The query for an issue's details. `include_projects` adds the project fields, which need the
+/// `read:project` scope.
+pub(crate) fn issue_details_query(include_projects: bool) -> String {
+    details_query(ISSUE_DETAILS, include_projects)
+}
+
+/// Like `issue_details_query`, for a pull request.
+pub(crate) fn pull_request_details_query(include_projects: bool) -> String {
+    details_query(PULL_REQUEST_DETAILS, include_projects)
+}
+
+fn details_query(query: &str, include_projects: bool) -> String {
+    if include_projects {
+        return query.to_owned();
+    }
+    without_part(query, "# PROJECTS_START", "# PROJECTS_END")
+}
+
+/// The query with everything from the `start` marker through the `end` marker taken out.
+fn without_part(query: &str, start: &str, end: &str) -> String {
+    let (before, rest) = query
+        .split_once(start)
+        .expect("the query marks where the optional part starts");
     let (_, after) = rest
-        .split_once("# STACK_END")
-        .expect("the checks query marks where the stack ends");
+        .split_once(end)
+        .expect("the query marks where the optional part ends");
     format!("{before}{after}")
 }
 
@@ -1382,7 +1407,7 @@ impl<T> Nodes<T> {
     }
 }
 
-fn items<T>(nodes: Option<Nodes<T>>) -> Vec<T> {
+pub(crate) fn items<T>(nodes: Option<Nodes<T>>) -> Vec<T> {
     nodes.map(Nodes::into_items).unwrap_or_default()
 }
 
@@ -2165,7 +2190,7 @@ mod tests {
         "ConvertedFromDraftEvent",
     ];
 
-    /// Writes each conversation query as the app sends it, with and without the project part, to
+    /// Writes each conversation and details query as the app sends it, with and without the project part, to
     /// the folder named by `GITTHREADS_QUERY_DIR`, for the release scope check in
     /// `docs/releasing.md`. A tool, not a check, so it runs only with `--ignored`.
     #[test]
@@ -2191,6 +2216,16 @@ mod tests {
             (
                 "PullRequestReviewThreads.graphql",
                 PULL_REQUEST_REVIEW_THREADS.to_owned(),
+            ),
+            ("IssueDetails.graphql", issue_details_query(false)),
+            ("IssueDetails-projects.graphql", issue_details_query(true)),
+            (
+                "PullRequestDetails.graphql",
+                pull_request_details_query(false),
+            ),
+            (
+                "PullRequestDetails-projects.graphql",
+                pull_request_details_query(true),
             ),
         ] {
             std::fs::write(dir.join(name), query).unwrap();

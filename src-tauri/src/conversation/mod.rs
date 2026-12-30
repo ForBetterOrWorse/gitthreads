@@ -5,6 +5,7 @@
 pub mod checks;
 pub mod ci_run;
 pub mod delete_branch;
+pub mod details;
 pub mod fetch;
 pub mod normalize;
 pub mod sanitize;

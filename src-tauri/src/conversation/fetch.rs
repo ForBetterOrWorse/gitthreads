@@ -552,7 +552,7 @@ pub(super) fn insufficient_scope(error: &RequestError) -> bool {
     )
 }
 
-fn disable_lost_project_scope(env: &FetchEnv<'_>) -> Result<(), ConversationError> {
+pub(super) fn disable_lost_project_scope(env: &FetchEnv<'_>) -> Result<(), ConversationError> {
     let db = lock_db(env.db);
     let conn = db.as_ref().ok_or(ConversationError::Gone)?;
     permissions::set_scope_status(conn, ProjectScopeStatus::Missing)
@@ -1171,7 +1171,7 @@ async fn fetch_and_store(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::sync::Mutex;
 
     use rusqlite::params;
@@ -1214,7 +1214,7 @@ mod tests {
         }
     }
 
-    struct FixedToken;
+    pub(in crate::conversation) struct FixedToken;
 
     impl CredentialStore for FixedToken {
         fn get(&self, _: i64) -> Result<Option<Credential>, CredentialError> {
@@ -1241,7 +1241,10 @@ mod tests {
 
     const UPDATED: &str = "2026-11-16T06:00:00Z";
 
-    fn db_with_thread(subject_type: &str, updated_at: &str) -> (tempfile::TempDir, ClosableDb) {
+    pub(in crate::conversation) fn db_with_thread(
+        subject_type: &str,
+        updated_at: &str,
+    ) -> (tempfile::TempDir, ClosableDb) {
         db_with_subject(subject_type, "Title", None, Some(7), updated_at)
     }
 

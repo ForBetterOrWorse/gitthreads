@@ -1,16 +1,19 @@
+use std::future::Future;
+
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::alerts;
 use crate::conversation::delete_branch::DELETE_BRANCHES_PROGRESS_EVENT;
 use crate::conversation::fetch::{self, ConversationFetches, FetchEnv};
-use crate::conversation::{checks, delete_branch};
+use crate::conversation::{checks, delete_branch, details};
 use crate::db::permissions;
 use crate::dto::{
     Conversation, ConversationAnswer, ConversationError, DeleteBranchError, DeleteBranchFailure,
     DeleteBranchesSummary, InboxChanged, PullRequestChecks, ReadProjectChangesSettings,
+    ThreadDetails,
 };
 use crate::error::AppError;
-use crate::state::AppState;
+use crate::state::{AppState, ClosableDb, lock_db};
 use crate::sync::poller::{INBOX_CHANGED_EVENT, TokioSleeper};
 
 /// Puts the sync into its sign-in-unreadable state when a request failed to read the saved sign-in.
@@ -46,34 +49,47 @@ pub async fn fetch_conversation(
     image_expired: bool,
 ) -> Result<ConversationAnswer, ConversationError> {
     let state = app.state::<AppState>();
-    let before = read_project_settings(&state.db);
     let env = FetchEnv {
         github: &state.github,
         auth: &state.auth,
         db: &state.db,
         sleeper: &TokioSleeper,
     };
-    let result = fetch::fetch_conversation(
-        &env,
-        &app.state::<ConversationFetches>(),
-        &thread_id,
-        held_updated_at.as_deref(),
-        image_expired,
+    let fetches = app.state::<ConversationFetches>();
+    let result = announcing_project_setting_change(
+        &app,
+        &state.db,
+        fetch::fetch_conversation(
+            &env,
+            &fetches,
+            &thread_id,
+            held_updated_at.as_deref(),
+            image_expired,
+        ),
     )
     .await;
-    if before
-        .is_some_and(|before| read_project_settings(&state.db).is_some_and(|after| before != after))
-    {
+    report_unreadable(&state, result)
+}
+
+/// Runs a fetch that can turn Read project changes off, and tells the UI when it did.
+async fn announcing_project_setting_change<T>(
+    app: &AppHandle,
+    db: &ClosableDb,
+    fetch: impl Future<Output = T>,
+) -> T {
+    let before = read_project_settings(db);
+    let result = fetch.await;
+    if before.is_some_and(|before| read_project_settings(db).is_some_and(|after| before != after)) {
         let _ = app.emit(
             crate::commands::settings::READ_PROJECT_CHANGES_CHANGED_EVENT,
             (),
         );
     }
-    report_unreadable(&state, result)
+    result
 }
 
-fn read_project_settings(db: &crate::state::ClosableDb) -> Option<ReadProjectChangesSettings> {
-    let db = crate::state::lock_db(db);
+fn read_project_settings(db: &ClosableDb) -> Option<ReadProjectChangesSettings> {
+    let db = lock_db(db);
     permissions::read(db.as_ref()?).ok()
 }
 
@@ -91,6 +107,28 @@ pub async fn fetch_pr_checks(
         sleeper: &TokioSleeper,
     };
     let result = checks::fetch_pr_checks(&env, &thread_id).await;
+    report_unreadable(&state, result)
+}
+
+/// An issue's or pull request's details, always from GitHub and never stored.
+#[tauri::command]
+pub async fn fetch_thread_details(
+    app: AppHandle,
+    thread_id: String,
+) -> Result<ThreadDetails, ConversationError> {
+    let state = app.state::<AppState>();
+    let env = FetchEnv {
+        github: &state.github,
+        auth: &state.auth,
+        db: &state.db,
+        sleeper: &TokioSleeper,
+    };
+    let result = announcing_project_setting_change(
+        &app,
+        &state.db,
+        details::fetch_thread_details(&env, &thread_id),
+    )
+    .await;
     report_unreadable(&state, result)
 }
 
