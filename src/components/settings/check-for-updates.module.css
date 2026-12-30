@@ -1,0 +1,4 @@
+/* Takes a whole line of the wrapping row, so a long message always starts under the version and the button. */
+.ownLine {
+  flex-basis: 100%;
+}

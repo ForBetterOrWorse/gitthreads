@@ -383,6 +383,7 @@
     get_news_post_body: () => '<p>A sample post body.</p>',
     get_github_status: () => null,
     get_app_update: () => ({ currentVersion: '0.7.0', ready: null }),
+    download_app_update: () => Promise.reject({ kind: 'noNewerVersion' }),
     get_alert_rules: () => structuredClone(state.alertRules),
     get_cached_conversation: () => null,
     fetch_conversation: ({ threadId }) => ({ kind: 'full', conversation: conversation(threadId) }),

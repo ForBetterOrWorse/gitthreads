@@ -51,6 +51,15 @@ describe('App', () => {
     expect(getSession).not.toHaveBeenCalled();
   });
 
+  it('should report the window as visible on the sign-in screen, so a check held while it was hidden can run', async () => {
+    const setHidden = vi.fn();
+    installTauriMocks({ get_launch_state: ready, get_session: () => signedOut, set_window_hidden: setHidden });
+
+    render(<App />);
+
+    await waitFor(() => expect(setHidden).toHaveBeenCalledWith({ hidden: false }));
+  });
+
   it('should show the GitHub sign-in when signed out', async () => {
     installTauriMocks({ get_launch_state: ready, get_session: () => signedOut });
 

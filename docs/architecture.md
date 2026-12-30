@@ -268,7 +268,7 @@ A backup is a JSON file of the signed-in account's user-owned data. It holds no 
 
 Rust checks for a new version, downloads it, and installs it, and the webview has no `updater:*` permission. The decisions are in `docs/adr/2026-12-02-app-updates.md`.
 
-- **One check at a time.** The loop and the out-of-date screen's button share a lock, so the same package is never downloaded twice.
+- **One check at a time.** The loop, the About page's button, and the out-of-date screen's button share a lock, so the same package is never downloaded twice.
 - **Running version.** It is `app.package_info().version`, not `CARGO_PKG_VERSION`, because a build with a `--config` version override changes only the first, and the updater compares against it.
 - **Package.** The download waits in the cache folder, which is cleared at launch, and its signature is verified again before installing. A package that is gone when the user restarts to update is downloaded again.
 - **Debug builds use their own folder and wait file.** They share the bundle identifier with an installed release, and a debug launch would otherwise delete that build's package and reset its wait.
@@ -301,7 +301,7 @@ The app reads one summary file from githubstatus.com, an Atlassian Statuspage si
 
 - **Trust boundary.** The summary is untrusted input. An unknown enum value fails the parse, so a format change shows as an unknown state instead of a wrong one. The app never links to the response's own URLs, because they go through a third-party shortener (observed 2026-12-17).
 - **State lives in memory.** The last good check stays through failed ones until it is stale. Rust decides when it is stale and emits an event, so the webview keeps no clock of its own.
-- **Visibility.** The webview reports whether the window can be seen, and Rust and the open thread's refetch share that one definition of hidden (`docs/adr/2026-12-17-status-check-while-hidden.md`).
+- **Visibility.** The webview reports whether the window can be seen, and Rust and the open thread's refetch share that one definition of hidden (`docs/adr/2026-12-17-status-check-while-hidden.md`). It reports on every screen, signed in or not, because the app update check waits on it too.
 
 ## Content security policy
 

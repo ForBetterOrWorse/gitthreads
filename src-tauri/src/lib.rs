@@ -247,6 +247,7 @@ pub fn run() {
             app_update::start(
                 app.handle(),
                 state.config.update_endpoint.clone(),
+                state.window_visible.subscribe(),
                 state.screen_locked.subscribe(),
             )?;
             app.notification().on_action({

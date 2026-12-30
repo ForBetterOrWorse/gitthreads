@@ -28,6 +28,7 @@ import { isRestoring, useRestoreStore } from './store/restore-store';
 import { restoreView } from './store/saved-view';
 import { useSessionStore } from './store/session-store';
 import { useViewStore } from './store/view-store';
+import { useWindowVisibilityStore } from './store/window-visibility-store';
 
 const PRIMER_COLOR_MODE = { auto: 'auto', light: 'day', dark: 'night', dark_dimmed: 'night' } as const satisfies Record<ColorModePreference, string>;
 
@@ -180,6 +181,14 @@ export function App() {
       void unlisten.then((stop) => stop());
     };
   }, [launch]);
+
+  // Independent of the session: the check for a new version waits for a visible window on every screen.
+  useEffect(() => {
+    const unlisten = useWindowVisibilityStore.getState().subscribe();
+    return () => {
+      void unlisten.then((stop) => stop());
+    };
+  }, []);
 
   // Independent of the session: a version that becomes ready while signed out shows after sign-in.
   useEffect(() => {

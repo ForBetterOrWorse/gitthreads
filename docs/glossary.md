@@ -13,7 +13,7 @@ One name per concept. Each entry gives the UI label (the exact text the app rend
 - **Item and thread in copy.** UI copy says "item" in Inbox and in a Need attention view, and "thread" in every other view, including a search of all repositories started from Inbox or Need attention. `listNoun` in `src/inbox/select-items.ts` picks the noun for list copy, and `Noun` in `src/store/inbox-store.ts` does it for announcements and failure messages.
 
 - **Checking for new notifications and sync.** On screen, a sync is "checking for new notifications". Code, docs, and this glossary say sync, poll, reconcile, and activity check.
-- **New version and updates.** Copy about the app itself says "new version", and "new updates" means thread activity. The account menu action is "Restart to update GitThreads"; the out-of-date screen button is "Restart to update".
+- **New version and updates.** Copy about the app itself says "new version", and "new updates" means thread activity. The account menu action is "Restart to update GitThreads"; the buttons on the About page and the out-of-date screen say "Restart to update". "Check for updates" on the About page is the exception, because it is the name people know from other apps.
 - **Can't and Couldn't.** "Can't" means the app does not allow an action right now, such as a blocked action. "Couldn't" means the app tried and something outside it failed, such as GitHub, the network, or the computer. Both lead with the status.
 
 ## GitHub side

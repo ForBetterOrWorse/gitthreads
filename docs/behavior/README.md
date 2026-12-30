@@ -134,7 +134,7 @@ One account is signed in at a time, and each account's data lives in its own fol
 
 ## Closing the window
 
-Closing the window hides it. The app continues syncing notifications and sending alerts while the screen is unlocked; news and GitHub status checks wait for the window to show. On Windows and Linux the account menu has a Quit item, because a Linux desktop may have no tray. Platform details are in `docs/platform-notes.md`.
+Closing the window hides it. The app continues syncing notifications and sending alerts while the screen is unlocked; news, GitHub status, and app update checks wait for the window to show. On Windows and Linux the account menu has a Quit item, because a Linux desktop may have no tray. Platform details are in `docs/platform-notes.md`.
 
 ## Opening Settings
 
@@ -142,8 +142,9 @@ Closing the window hides it. The app continues syncing notifications and sending
 
 ## New versions
 
-GitThreads updates itself on every supported system, with no setting to turn it off. It looks for and downloads a new version in the background, and installs only a version signed with the GitThreads release key. It never restarts on its own: a ready version installs when the user asks for it in the account menu, or when the user quits, unless that install would ask for a password (`docs/adr/2026-12-02-app-updates.md`).
+GitThreads updates itself on every supported system, with no setting to turn it off. It looks for and downloads a new version in the background, and installs only a version signed with the GitThreads release key. It never restarts on its own: a ready version installs when the user asks for it in the account menu or on the About page, or when the user quits, unless that install would ask for a password (`docs/adr/2026-12-02-app-updates.md`).
 
+- **About has a Check for updates button.** The user can look for a new version without waiting for the next background check. The result shows beside the button, or under it when the message is long, and a ready version turns the button into Restart to update.
 - **The notice grows more prominent the longer a ready version waits, and never turns red.** Red means an error or a destructive action, and a red Restart item would read as destructive.
 - **The wait counts from the first ready version, across newer releases and relaunches.** The app clears its downloaded packages at every launch, and a user whose install needs a password quits without installing. A clock kept only in memory would start them over at every launch.
 

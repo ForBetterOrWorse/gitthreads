@@ -23,8 +23,8 @@ type InstallFailedBannerProps = {
 };
 
 /**
- * Says why Restart to update didn't install the new version. The press came from the account menu, which closes, so no control
- * stays on screen to hold the result.
+ * Says why Restart to update didn't install the new version. A press in the account menu closes the menu, so no control stays
+ * on screen to hold the result. A press on the About page shows the same banner.
  */
 export function InstallFailedBanner({ onDismissed }: InstallFailedBannerProps) {
   const installFailures = useAppUpdateStore((state) => state.installFailures);

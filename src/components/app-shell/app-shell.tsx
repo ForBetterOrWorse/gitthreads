@@ -12,7 +12,6 @@ import { useQueueFailingStore } from '../../store/queue-failing-store';
 import { useSyncStore } from '../../store/sync-store';
 import { useWindowFocusStore } from '../../store/window-focus-store';
 import { useViewStore } from '../../store/view-store';
-import { useWindowVisibilityStore } from '../../store/window-visibility-store';
 import { NewsList } from '../news/news-list';
 import { NewsNav } from '../news/news-nav';
 import { NewsPostPane } from '../news/news-post-pane';
@@ -130,13 +129,6 @@ export function AppShell({ navFooter, onReplaceToken }: AppShellProps) {
 
   useEffect(() => {
     const unlisten = useWindowFocusStore.getState().subscribe();
-    return () => {
-      void unlisten.then((stop) => stop());
-    };
-  }, []);
-
-  useEffect(() => {
-    const unlisten = useWindowVisibilityStore.getState().subscribe();
     return () => {
       void unlisten.then((stop) => stop());
     };
