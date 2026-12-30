@@ -220,8 +220,8 @@ export function AutoDoneSettings({ headingRef }: AutoDoneSettingsProps) {
   const [deleteFailed, setDeleteFailed] = useState<ReadonlySet<number>>(new Set());
   const [confirming, setConfirming] = useState<AutoDoneFilter | null>(null);
   const [form, setForm] = useState<OpenForm | null>(null);
-  /** Set when the page opens with no rules, and cleared by the first save, so deleting that rule doesn't offer them again. */
-  const [suggesting, setSuggesting] = useState(false);
+  /** Filled when the page opens with no rules. Adding a rule manually clears the list; adding a suggestion removes only that suggestion. */
+  const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
   const [suggestionFailed, setSuggestionFailed] = useState<string | null>(null);
   const addingRef = useRef(false);
   const returnFocusRef = useRef<HTMLElement | null>(null);
@@ -242,7 +242,7 @@ export function AutoDoneSettings({ headingRef }: AutoDoneSettingsProps) {
   }
 
   function saved(rule: AutoDoneFilter) {
-    setSuggesting(false);
+    setSuggestions([]);
     setRules((current) => (current.some((other) => other.id === rule.id) ? current.map((other) => (other.id === rule.id ? rule : other)) : [...current, rule]));
     closeForm(ruleButton(rule.id));
   }
@@ -252,7 +252,7 @@ export function AutoDoneSettings({ headingRef }: AutoDoneSettingsProps) {
     void Promise.all([getAutoDoneRules(), getAutoDoneChoices()]).then(([loadedRules, loadedChoices]) => {
       if (active) {
         setRules(loadedRules);
-        setSuggesting(loadedRules.length === 0);
+        setSuggestions(loadedRules.length === 0 ? SUGGESTIONS : []);
         setChoices(loadedChoices);
       }
     });
@@ -277,9 +277,9 @@ export function AutoDoneSettings({ headingRef }: AutoDoneSettingsProps) {
       addingRef.current = false;
     }
     if (result.kind !== 'saved') {
-      throw new Error('Suggestions show only while there are no rules');
+      throw new Error('Suggested rules cover disjoint authors');
     }
-    setSuggesting(false);
+    setSuggestions((current) => current.filter((suggestion) => suggestion.name !== name));
     const { rule } = result;
     focusNextRef.current = ruleButton(rule.id);
     setRules((current) => [...current, rule]);
@@ -324,6 +324,20 @@ export function AutoDoneSettings({ headingRef }: AutoDoneSettingsProps) {
       </li>
     ) : null;
 
+  const suggestionItem =
+    suggestions.length > 0 ? (
+      <Stack gap="cozy" padding="normal" className={styles.suggestions}>
+        <Title level="box" as="h4" id={suggestionsTitleId}>
+          Suggested rules
+        </Title>
+        <ul aria-labelledby={suggestionsTitleId} className={styles.suggestionList}>
+          {suggestions.map((suggestion) => (
+            <SuggestionRow key={suggestion.name} name={suggestion.name} description={suggestion.description} addFailed={suggestionFailed === suggestion.name} onAdd={() => void addSuggestion(suggestion)} />
+          ))}
+        </ul>
+      </Stack>
+    ) : null;
+
   return (
     <Stack gap="spacious">
       <SectionIntro paragraphs={INTRO} />
@@ -339,6 +353,7 @@ export function AutoDoneSettings({ headingRef }: AutoDoneSettingsProps) {
               data-auto-done-add
               onClick={() => {
                 if (!form) {
+                  setSuggestions([]);
                   setForm({ ruleId: null, rows: newDraft(), openedBy: ADD_BUTTON });
                 }
               }}
@@ -348,45 +363,41 @@ export function AutoDoneSettings({ headingRef }: AutoDoneSettingsProps) {
           }
         >
           {rules.length > 0 || formItem ? (
-            <ul aria-labelledby={rulesTitleId} className={styles.rules}>
-              {rules.map((rule) =>
-                rule.id === form?.ruleId ? (
-                  formItem
-                ) : (
-                  <RuleRow
-                    key={rule.id}
-                    id={rule.id}
-                    sentence={describeAutoDoneRule(rule.conditions, choices)}
-                    enabled={rule.enabled}
-                    saveFailed={saveFailed.has(rule.id)}
-                    deleteFailed={deleteFailed.has(rule.id)}
-                    formOpen={form !== null}
-                    onChange={(enabled) => void change(rule.id, enabled)}
-                    onEdit={() => setForm({ ruleId: rule.id, rows: draftFromConditions(rule.conditions), openedBy: ruleButton(rule.id) })}
-                    onDuplicate={() => setForm({ ruleId: null, rows: draftFromConditions(rule.conditions), openedBy: ruleButton(rule.id) })}
-                    onDelete={() => askToDelete(rule)}
-                  />
-                )
-              )}
-              {form?.ruleId === null ? formItem : null}
-            </ul>
+            <>
+              <ul aria-labelledby={rulesTitleId} className={styles.rules}>
+                {rules.map((rule) =>
+                  rule.id === form?.ruleId ? (
+                    formItem
+                  ) : (
+                    <RuleRow
+                      key={rule.id}
+                      id={rule.id}
+                      sentence={describeAutoDoneRule(rule.conditions, choices)}
+                      enabled={rule.enabled}
+                      saveFailed={saveFailed.has(rule.id)}
+                      deleteFailed={deleteFailed.has(rule.id)}
+                      formOpen={form !== null}
+                      onChange={(enabled) => void change(rule.id, enabled)}
+                      onEdit={() => setForm({ ruleId: rule.id, rows: draftFromConditions(rule.conditions), openedBy: ruleButton(rule.id) })}
+                      onDuplicate={() => setForm({ ruleId: null, rows: draftFromConditions(rule.conditions), openedBy: ruleButton(rule.id) })}
+                      onDelete={() => askToDelete(rule)}
+                    />
+                  )
+                )}
+                {form?.ruleId === null ? formItem : null}
+              </ul>
+              {suggestionItem ? (
+                <Stack gap="none" padding="normal">
+                  {suggestionItem}
+                </Stack>
+              ) : null}
+            </>
           ) : (
             <Stack gap="normal" padding="normal">
               <Text as="p" size="medium" className={styles.empty}>
                 No rules yet.
               </Text>
-              {suggesting ? (
-                <Stack gap="cozy" padding="normal" className={styles.suggestions}>
-                  <Title level="box" as="h4" id={suggestionsTitleId}>
-                    Suggested rules
-                  </Title>
-                  <ul aria-labelledby={suggestionsTitleId} className={styles.suggestionList}>
-                    {SUGGESTIONS.map((suggestion) => (
-                      <SuggestionRow key={suggestion.name} name={suggestion.name} description={suggestion.description} addFailed={suggestionFailed === suggestion.name} onAdd={() => void addSuggestion(suggestion)} />
-                    ))}
-                  </ul>
-                </Stack>
-              ) : null}
+              {suggestionItem}
             </Stack>
           )}
         </TitledBox>
