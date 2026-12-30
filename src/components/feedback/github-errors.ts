@@ -603,6 +603,29 @@ export const AUTO_DONE_RULE_SAVE_FAILED = "Couldn't save this rule. Free up disk
 
 export const AUTO_DONE_RULE_EXISTS = 'Another rule already has these conditions. Change at least one condition to save this rule.';
 
+/** A banner in the rule form about existing rules, which are listed between its title and what to do next. */
+export type ExistingRulesText = { title: string; next: string };
+
+/** Saving was refused because an existing rule already does everything the draft does. */
+export function describeAutoDoneCovered(editing: boolean): ExistingRulesText {
+  const draft = editing ? 'your edited rule' : 'your new rule';
+  return { title: `${capitalize(draft)} is already covered by an existing rule`, next: `To save ${draft}, change its conditions.` };
+}
+
+/** The draft overlaps `count` existing rules and can still be saved. `subject` is what it matches, such as "pull requests". */
+export function describeAutoDoneOverlap(editing: boolean, count: number, subject: string): ExistingRulesText {
+  const draft = editing ? 'your edited rule' : 'your new rule';
+  const one = count === 1;
+  return {
+    title: `${capitalize(draft)} overlaps with ${one ? 'an existing rule' : 'existing rules'}`,
+    next: `You can still save ${draft}. ${capitalize(subject)} that match ${one ? 'either rule' : 'any of these rules'} will be marked as done.`,
+  };
+}
+
+function capitalize(text: string): string {
+  return `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
+}
+
 export const AUTO_DONE_RULE_TOO_BROAD = 'This rule would match almost every thread. Add a label or repository, or choose only some of the types or statuses.';
 
 /** Shown on a condition of the rule form that has no value. */

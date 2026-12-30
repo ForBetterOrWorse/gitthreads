@@ -8,40 +8,52 @@ import type { AutoDoneFilter } from '../../ipc/bindings/AutoDoneFilter';
 import type { AutoDoneFilterChoices } from '../../ipc/bindings/AutoDoneFilterChoices';
 import type { AutoDoneFilterConditions } from '../../ipc/bindings/AutoDoneFilterConditions';
 import type { AutoDoneFilterSave } from '../../ipc/bindings/AutoDoneFilterSave';
-import { countAutoDoneMatches, saveAutoDoneRule } from '../../ipc/commands';
-import { AUTO_DONE_RULE_EXISTS, AUTO_DONE_RULE_SAVE_FAILED } from '../feedback/github-errors';
+import { checkAutoDoneOverlaps, countAutoDoneMatches, saveAutoDoneRule } from '../../ipc/commands';
+import { AUTO_DONE_RULE_EXISTS, AUTO_DONE_RULE_SAVE_FAILED, describeAutoDoneCovered, describeAutoDoneOverlap, type ExistingRulesText } from '../feedback/github-errors';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
-import { conditionsFromDraft, describeDraft, describeMatches, draftProblems, emptyRow, isComplete, replaceRow, type DraftRow, type StillShown } from './auto-done-draft';
+import { Title } from '../title';
+import { conditionsFromDraft, describeDraft, describeMatches, draftProblems, draftSubject, emptyRow, isComplete, replaceRow, type DraftRow, type StillShown } from './auto-done-draft';
 import styles from './auto-done-form.module.css';
+import { describeAutoDoneRule, sentenceText } from './auto-done-sentence';
 import { ConditionRow } from './condition-row';
-import { TitledBox } from './titled-box';
+import { ExistingRulesBanner } from './existing-rules-banner';
 
-/** How many threads the conditions match, or `null` while unknown. An answer for earlier conditions is dropped. */
-function useMatchCount(conditions: AutoDoneFilterConditions | null): number | null {
-  const key = conditions === null ? null : JSON.stringify(conditions);
-  const [answer, setAnswer] = useState<{ key: string; count: number } | null>(null);
+/** What the core answers about a complete draft, or `null` while unknown. An answer for an earlier question is dropped. */
+function useDraftAnswer<Question, Answer>(question: Question | null, ask: (question: Question) => Promise<Answer>): Answer | null {
+  const key = question === null ? null : JSON.stringify(question);
+  const [answered, setAnswered] = useState<{ key: string; answer: Answer } | null>(null);
 
   useEffect(() => {
     if (key === null) {
       return;
     }
     let current = true;
-    countAutoDoneMatches(JSON.parse(key) as AutoDoneFilterConditions).then(
-      (count) => {
+    ask(JSON.parse(key) as Question).then(
+      (answer) => {
         if (current) {
-          setAnswer({ key, count });
+          setAnswered({ key, answer });
         }
       },
-      // The rule can be saved without the count, so a failed count only leaves its line out.
+      // The rule can be saved without the answer, so a failure only leaves out what it would show.
       () => undefined
     );
     return () => {
       current = false;
     };
-  }, [key]);
+  }, [key, ask]);
 
-  return answer !== null && answer.key === key ? answer.count : null;
+  return answered !== null && answered.key === key ? answered.answer : null;
 }
+
+/** `rulesOn` holds the ids of the rules that are on, so switching one asks again. */
+type OverlapQuestion = { id: number | null; conditions: AutoDoneFilterConditions; rulesOn: number[] };
+
+function askOverlaps({ id, conditions }: OverlapQuestion): Promise<number[]> {
+  return checkAutoDoneOverlaps(id, conditions);
+}
+
+/** Why saving failed: a message, or the id of the rule that already covers the draft. */
+type SaveError = { text: string } | { coveredBy: number };
 
 /** The matches that stay in the inbox: a list when both open and ended ones can, else one sentence. */
 function StillShownText({ open, ended }: StillShown) {
@@ -73,42 +85,55 @@ function StillShownText({ open, ended }: StillShown) {
 type AutoDoneFormProps = {
   /** The rule being edited, or `null` for a new one. */
   ruleId: number | null;
+  /** Every saved rule. */
+  rules: AutoDoneFilter[];
   initialRows: DraftRow[];
   choices: AutoDoneFilterChoices;
   onSaved: (rule: AutoDoneFilter) => void;
   onCancel: () => void;
 };
 
-export function AutoDoneForm({ ruleId, initialRows, choices, onSaved, onCancel }: AutoDoneFormProps) {
+export function AutoDoneForm({ ruleId, rules, initialRows, choices, onSaved, onCancel }: AutoDoneFormProps) {
   const [rows, setRows] = useState(initialRows);
   const [submitted, setSubmitted] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<SaveError | null>(null);
   const [addedKey, setAddedKey] = useState<number | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const rowsRef = useRef<HTMLUListElement>(null);
   const savingRef = useRef(false);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const headingId = useId();
   const titleId = useId();
   const tooBroadId = useId();
 
   const problems = draftProblems(rows);
   const complete = isComplete(problems);
-  const count = useMatchCount(complete ? conditionsFromDraft(rows) : null);
+  const conditions = complete ? conditionsFromDraft(rows) : null;
+  const rulesOn = rules.filter((rule) => rule.enabled).map((rule) => rule.id);
+  const count = useDraftAnswer(conditions, countAutoDoneMatches);
+  const overlaps = useDraftAnswer(conditions && { id: ruleId, conditions, rulesOn }, askOverlaps);
+  const editing = ruleId !== null;
+  const overlapping = rules.filter((rule) => overlaps?.includes(rule.id));
+  const overlapText = overlapping.length > 0 ? describeAutoDoneOverlap(editing, overlapping.length, draftSubject(rows)) : null;
+  // Turning off the rule that covers this one lets it be saved.
+  const covering = rules.filter((rule) => rule.enabled && saveError !== null && 'coveredBy' in saveError && rule.id === saveError.coveredBy);
+  const coveredText = covering.length > 0 ? describeAutoDoneCovered(editing) : null;
+  const errorText = saveError !== null && 'text' in saveError ? saveError.text : null;
   const description = complete ? describeDraft(rows) : null;
   const tooBroad = submitted ? problems.tooBroad : null;
-  useAnnounceOnShow(saveError);
+  const spoken = ({ title, next }: ExistingRulesText, named: AutoDoneFilter[]) => [`${title}.`, ...named.map((rule) => `${sentenceText(describeAutoDoneRule(rule.conditions, choices))}.`), next].join(' ');
+  useAnnounceOnShow(coveredText ? spoken(coveredText, covering) : errorText);
+  useAnnounceOnShow(overlaps === null ? undefined : overlapText && spoken(overlapText, overlapping));
 
   function rowElement(index: number): HTMLElement | undefined {
     return rowsRef.current?.querySelectorAll<HTMLElement>('li')[index];
   }
 
-  // A frame later, so the Enter that opened the form from a menu can't also press the button that takes focus.
+  // The heading takes focus, so a screen reader says which form opened and reads on through the conditions already filled in.
   useEffect(() => {
-    const frame = requestAnimationFrame(() => {
-      const empty = initialRows.findIndex((row) => row.values.length === 0);
-      focusAfterLastInput(rowElement(Math.max(empty, 0))?.querySelector<HTMLElement>('[data-choose]'));
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [initialRows]);
+    formRef.current?.scrollIntoView({ block: 'nearest' });
+    focusAfterLastInput(headingRef.current, { preventScroll: true });
+  }, []);
 
   useEffect(() => {
     if (addedKey !== null) {
@@ -155,36 +180,41 @@ export function AutoDoneForm({ ruleId, initialRows, choices, onSaved, onCancel }
     try {
       result = await saveAutoDoneRule(ruleId, conditionsFromDraft(rows));
     } catch {
-      setSaveError(AUTO_DONE_RULE_SAVE_FAILED);
+      setSaveError({ text: AUTO_DONE_RULE_SAVE_FAILED });
       return;
     } finally {
       savingRef.current = false;
     }
     if (result.kind === 'alreadyExists') {
-      setSaveError(AUTO_DONE_RULE_EXISTS);
+      setSaveError({ text: AUTO_DONE_RULE_EXISTS });
+    } else if (result.kind === 'coveredBy') {
+      setSaveError({ coveredBy: result.ruleId });
     } else {
       onSaved(result.rule);
     }
   }
 
   return (
-    <form ref={formRef} aria-label={ruleId === null ? 'Add rule' : 'Edit rule'} onSubmit={(event) => void save(event)}>
+    <form ref={formRef} aria-labelledby={headingId} className={styles.form} onSubmit={(event) => void save(event)}>
       <Stack gap="normal">
-        <TitledBox
-          title="Mark as done when all of these match"
-          titleId={titleId}
-          action={
-            <Button type="button" leadingVisual={PlusIcon} aria-describedby={tooBroad ? tooBroadId : undefined} data-add-condition onClick={addRow}>
-              Add condition
-            </Button>
-          }
-        >
+        <Title level="section" as="h3" id={headingId} ref={headingRef} tabIndex={-1} className={editing ? styles.heading : styles.dividedHeading}>
+          {editing ? 'Edit rule' : 'Add rule'}
+        </Title>
+        <Stack gap="none">
+          <Title level="box" as="h4" id={titleId}>
+            Mark as done when all of these match
+          </Title>
           <ul ref={rowsRef} aria-labelledby={titleId} className={styles.rows}>
             {rows.map((row, index) => (
               <ConditionRow key={row.key} row={row} rows={rows} choices={choices} error={submitted ? problems.rows.get(row.key) : undefined} onChange={(next) => change(replaceRow(rows, next))} onRemove={() => removeRow(index)} />
             ))}
           </ul>
-        </TitledBox>
+          <Stack direction="horizontal" justify="end" gap="none">
+            <Button type="button" leadingVisual={PlusIcon} aria-describedby={tooBroad ? tooBroadId : undefined} data-add-condition onClick={addRow}>
+              Add condition
+            </Button>
+          </Stack>
+        </Stack>
         {tooBroad ? (
           <InlineMessage id={tooBroadId} variant="critical">
             {tooBroad}
@@ -199,6 +229,7 @@ export function AutoDoneForm({ ruleId, initialRows, choices, onSaved, onCancel }
             <StillShownText {...description.stillShown} />
           </Stack>
         ) : null}
+        {coveredText ? <ExistingRulesBanner variant="critical" text={coveredText} rules={covering} choices={choices} /> : overlapText ? <ExistingRulesBanner variant="warning" text={overlapText} rules={overlapping} choices={choices} /> : null}
         <Stack direction="horizontal" align="center" gap="condensed" wrap="wrap">
           <Button type="submit" variant="primary">
             Save rule
@@ -206,7 +237,7 @@ export function AutoDoneForm({ ruleId, initialRows, choices, onSaved, onCancel }
           <Button type="button" onClick={onCancel}>
             Cancel
           </Button>
-          {saveError ? <InlineMessage variant="critical">{saveError}</InlineMessage> : null}
+          {errorText ? <InlineMessage variant="critical">{errorText}</InlineMessage> : null}
         </Stack>
       </Stack>
     </form>

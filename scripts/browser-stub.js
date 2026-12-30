@@ -406,6 +406,7 @@
     get_auto_done_choices: () => ({ labels: [], repositories: [], authors: [] }),
     queued_action_count: () => 0,
     count_auto_done_matches: () => 2,
+    check_auto_done_overlaps: () => [],
   };
   const callbacks = new Map();
   const listeners = new Map();

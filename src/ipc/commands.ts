@@ -98,6 +98,7 @@ export type CommandTable = {
   delete_auto_done_rule: { args: { id: number }; result: void };
   get_auto_done_choices: { args: undefined; result: AutoDoneFilterChoices };
   count_auto_done_matches: { args: { conditions: AutoDoneFilterConditions }; result: number };
+  check_auto_done_overlaps: { args: { id: number | null; conditions: AutoDoneFilterConditions }; result: number[] };
   get_read_project_changes: { args: undefined; result: ReadProjectChangesSettings };
   set_read_project_changes: { args: { enabled: boolean }; result: DeviceCode | null };
   look_up_bot: { args: { login: string }; result: BotLookup };
@@ -496,6 +497,11 @@ export function getAutoDoneChoices(): Promise<AutoDoneFilterChoices> {
 /** How many inbox rows the conditions match now. Rejects with the error message string. */
 export function countAutoDoneMatches(conditions: AutoDoneFilterConditions): Promise<number> {
   return call('count_auto_done_matches', { conditions });
+}
+
+/** The ids of the other rules that are on and to warn about beside a draft of the rule `id`, or of a new rule when it is `null`. Rejects with the error message string. */
+export function checkAutoDoneOverlaps(id: number | null, conditions: AutoDoneFilterConditions): Promise<number[]> {
+  return call('check_auto_done_overlaps', { id, conditions });
 }
 
 /** The Read project changes setting and the project scope of the current credential. Rejects with the error message string. */

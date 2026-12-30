@@ -20,7 +20,7 @@ use crate::dto::{
 use crate::error::AppError;
 use crate::github::bots;
 use crate::state::{AppState, ClosableDb};
-use crate::sync::auto_done;
+use crate::sync::{auto_done, auto_done_overlap};
 use tauri::Emitter;
 
 pub const READ_PROJECT_CHANGES_CHANGED_EVENT: &str = "read-project-changes-changed";
@@ -64,7 +64,8 @@ pub fn read_auto_done_rules(db: &ClosableDb) -> Result<Vec<AutoDoneFilter>, AppE
     Ok(rows.into_iter().map(AutoDoneFilter::from).collect())
 }
 
-/// Adds a rule when `id` is `None`, and otherwise replaces that rule's conditions.
+/// Adds a rule when `id` is `None`, and otherwise replaces that rule's conditions. Refuses new
+/// conditions that an On rule already covers, because the saved rule would do nothing.
 pub fn write_auto_done_rule(
     db: &ClosableDb,
     id: Option<i64>,
@@ -73,21 +74,58 @@ pub fn write_auto_done_rule(
 ) -> Result<AutoDoneFilterSave, AppError> {
     let filter = CanonicalAutoDoneFilter::new(conditions)?;
     in_account(db, DbOp::Write, |conn| {
+        let tx = conn.unchecked_transaction()?;
+        let rules = auto_done_filters::list(&tx)?;
+        // Equal conditions are an unchanged edit, or another rule that `add` and `update` refuse.
+        let is_stored = rules
+            .iter()
+            .any(|rule| rule.conditions == *filter.conditions());
+        if !is_stored {
+            let covering = rules.iter().find(|rule| {
+                rule.enabled
+                    && Some(rule.id) != id
+                    && auto_done_overlap::covers(&rule.conditions, filter.conditions())
+            });
+            if let Some(rule) = covering {
+                return Ok(AutoDoneFilterSave::CoveredBy { rule_id: rule.id });
+            }
+        }
         let outcome = match id {
-            Some(id) => auto_done_filters::update(conn, id, &filter, now)?,
-            None => auto_done_filters::add(conn, &filter, now)?,
+            Some(id) => auto_done_filters::update(&tx, id, &filter, now)?,
+            None => auto_done_filters::add(&tx, &filter, now)?,
         };
-        Ok(match outcome {
+        let saved = match outcome {
             SaveOutcome::Saved { id } => {
-                let row = auto_done_filters::list(conn)?
+                let row = auto_done_filters::list(&tx)?
                     .into_iter()
                     .find(|row| row.id == id)
                     .expect("a saved rule is stored");
                 AutoDoneFilterSave::Saved { rule: row.into() }
             }
             SaveOutcome::AlreadyExists => AutoDoneFilterSave::AlreadyExists,
-        })
+        };
+        tx.commit()?;
+        Ok(saved)
     })
+}
+
+/// The ids of the On rules to warn about beside a draft of the rule `id`, or of a new one. Leaves out a
+/// rule that covers the draft, because saving refuses that draft and names the rule.
+pub fn read_auto_done_overlaps(
+    db: &ClosableDb,
+    id: Option<i64>,
+    conditions: AutoDoneFilterConditions,
+) -> Result<Vec<i64>, AppError> {
+    let filter = CanonicalAutoDoneFilter::new(conditions)?;
+    let draft = filter.conditions();
+    let rules = in_account(db, DbOp::Read, auto_done_filters::list)?;
+    Ok(rules
+        .iter()
+        .filter(|rule| rule.enabled && Some(rule.id) != id)
+        .filter(|rule| !auto_done_overlap::covers(&rule.conditions, draft))
+        .filter(|rule| auto_done_overlap::needs_warning(draft, &rule.conditions))
+        .map(|rule| rule.id)
+        .collect())
 }
 
 pub fn count_auto_done_rule_matches(
@@ -157,6 +195,16 @@ pub async fn count_auto_done_matches(
     conditions: AutoDoneFilterConditions,
 ) -> Result<u32, AppError> {
     count_auto_done_rule_matches(&app.state::<AppState>().db, conditions)
+}
+
+/// The On rules to warn about while the user edits the rule `id`, or a new one when it is `None`.
+#[tauri::command]
+pub async fn check_auto_done_overlaps(
+    app: AppHandle,
+    id: Option<i64>,
+    conditions: AutoDoneFilterConditions,
+) -> Result<Vec<i64>, AppError> {
+    read_auto_done_overlaps(&app.state::<AppState>().db, id, conditions)
 }
 
 #[tauri::command]
@@ -585,5 +633,91 @@ mod tests {
 
         // The pull request with its runs, and the mentioned thread.
         assert_eq!(count_auto_done_rule_matches(&db, conditions).unwrap(), 2);
+    }
+
+    /// Closed threads of other people, with `more` conditions.
+    fn closed_rule(more: &[serde_json::Value]) -> AutoDoneFilterConditions {
+        let mut conditions = vec![
+            serde_json::json!({"field": "author", "op": "any", "values": [{"group": "people"}]}),
+            serde_json::json!({"field": "type", "op": "any", "values": ["issue", "pull-request"]}),
+            serde_json::json!({"field": "status", "op": "any", "values": ["closed"]}),
+        ];
+        conditions.extend_from_slice(more);
+        serde_json::from_value(serde_json::json!({"match": "all", "conditions": conditions}))
+            .unwrap()
+    }
+
+    fn except_label(label: &str) -> serde_json::Value {
+        serde_json::json!({"field": "label", "op": "none", "values": [label]})
+    }
+
+    fn save_rule(
+        db: &ClosableDb,
+        id: Option<i64>,
+        conditions: AutoDoneFilterConditions,
+    ) -> AutoDoneFilterSave {
+        write_auto_done_rule(db, id, conditions, Timestamp::now()).unwrap()
+    }
+
+    fn saved_id(outcome: AutoDoneFilterSave) -> i64 {
+        match outcome {
+            AutoDoneFilterSave::Saved { rule } => rule.id,
+            other => panic!("not saved: {other:?}"),
+        }
+    }
+
+    fn turn_off(db: &ClosableDb, id: i64) {
+        in_account(db, DbOp::Write, |conn| {
+            auto_done_filters::set_enabled(conn, id, false, Timestamp::now())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn should_refuse_a_new_or_changed_rule_that_an_on_rule_covers() {
+        let (_dir, db) = signed_in_db();
+        let narrow = saved_id(save_rule(&db, None, closed_rule(&[except_label("bug")])));
+        let wide = saved_id(save_rule(&db, None, closed_rule(&[])));
+        let before = read_auto_done_rules(&db).unwrap();
+        let covered = AutoDoneFilterSave::CoveredBy { rule_id: wide };
+        let draft = || closed_rule(&[except_label("wip")]);
+
+        assert_eq!(save_rule(&db, None, draft()), covered);
+        assert_eq!(save_rule(&db, Some(narrow), draft()), covered);
+        assert_eq!(read_auto_done_rules(&db).unwrap(), before);
+
+        // Saving the covered rule unchanged, and narrowing the covering rule itself.
+        saved_id(save_rule(
+            &db,
+            Some(narrow),
+            closed_rule(&[except_label("bug")]),
+        ));
+        saved_id(save_rule(&db, Some(wide), draft()));
+    }
+
+    #[test]
+    fn should_refuse_only_an_equal_rule_when_the_other_rule_is_off() {
+        let (_dir, db) = signed_in_db();
+        let wide = saved_id(save_rule(&db, None, closed_rule(&[])));
+        turn_off(&db, wide);
+
+        assert_eq!(
+            save_rule(&db, None, closed_rule(&[])),
+            AutoDoneFilterSave::AlreadyExists
+        );
+        saved_id(save_rule(&db, None, closed_rule(&[except_label("bug")])));
+    }
+
+    #[test]
+    fn should_report_overlaps_with_the_other_on_rules_that_do_not_cover_the_draft() {
+        let (_dir, db) = signed_in_db();
+        let narrow = saved_id(save_rule(&db, None, closed_rule(&[except_label("bug")])));
+        let off = saved_id(save_rule(&db, None, closed_rule(&[except_label("wip")])));
+        turn_off(&db, off);
+        let of = |id, conditions| read_auto_done_overlaps(&db, id, conditions).unwrap();
+        assert_eq!(of(None, closed_rule(&[])), [narrow]);
+        assert!(of(Some(narrow), closed_rule(&[])).is_empty());
+        let covered = closed_rule(&[except_label("bug"), except_label("wip")]);
+        assert!(of(None, covered).is_empty());
     }
 }

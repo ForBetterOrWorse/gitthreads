@@ -7,7 +7,7 @@ import type { BotLookup } from '../../ipc/bindings/BotLookup';
 import { useSessionStore } from '../../store/session-store';
 import { useViewStore } from '../../store/view-store';
 import { installTauriMocks } from '../../test/tauri-mocks';
-import { AUTO_DONE_RULE_EXISTS, AUTO_DONE_RULE_SAVE_FAILED, AUTO_DONE_RULE_TOO_BROAD } from '../feedback/github-errors';
+import { AUTO_DONE_RULE_EXISTS, AUTO_DONE_RULE_SAVE_FAILED, AUTO_DONE_RULE_TOO_BROAD, describeAutoDoneCovered, describeAutoDoneOverlap } from '../feedback/github-errors';
 import { setAnnouncer } from '../live-region/announce';
 import { SettingsPage } from './settings-page';
 
@@ -24,7 +24,8 @@ const STORED: AutoDoneFilter = {
   },
 };
 
-const moreName = 'More actions for Type is issue or pull request, label is Deps or stale, and author is Any bot';
+const storedSentence = 'Type is issue or pull request, label is Deps or stale, and author is Any bot';
+const moreName = `More actions for ${storedSentence}`;
 
 // Under Node, Primer's list announcer finds no `live-region` element class, so this stands in for the browser's.
 customElements.define(
@@ -40,7 +41,8 @@ customElements.define(
 describe('the Auto-done rule form', () => {
   let stored: AutoDoneFilter[];
   let saves: { id: number | null; conditions: AutoDoneFilterConditions }[];
-  let answer: 'saved' | 'alreadyExists' | 'failed';
+  let answer: 'saved' | 'alreadyExists' | 'coveredBy' | 'failed';
+  let overlaps: number[];
   let lookups: string[];
   let lookUp: (login: string) => BotLookup | Promise<BotLookup>;
 
@@ -50,6 +52,7 @@ describe('the Auto-done rule form', () => {
     stored = [STORED];
     saves = [];
     answer = 'saved';
+    overlaps = [];
     lookups = [];
     lookUp = () => ({ kind: 'notFound' });
     useViewStore.setState({ screen: 'settings', settingsSection: 'auto-done' });
@@ -65,11 +68,16 @@ describe('the Auto-done rule form', () => {
         ],
       }),
       count_auto_done_matches: () => 2,
+      check_auto_done_overlaps: () => overlaps,
+      set_auto_done_rule_enabled: () => undefined,
       save_auto_done_rule: (args) => {
         if (answer === 'failed') {
           throw new Error('disk full');
         }
         saves.push(args);
+        if (answer === 'coveredBy') {
+          return { kind: 'coveredBy', ruleId: STORED.id };
+        }
         return answer === 'alreadyExists' ? { kind: 'alreadyExists' } : { kind: 'saved', rule: { id: args.id ?? 8, enabled: args.id !== null, conditions: args.conditions } };
       },
       look_up_bot: ({ login }) => {
@@ -95,7 +103,7 @@ describe('the Auto-done rule form', () => {
   async function addRule() {
     const user = await openPage();
     await user.click(screen.getByRole('button', { name: 'Add rule' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Label: Choose labels' })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Add rule' })).toHaveFocus());
     return user;
   }
 
@@ -103,7 +111,7 @@ describe('the Auto-done rule form', () => {
     await user.click(screen.getByRole('button', { name: moreName }));
     await user.click(await screen.findByRole('menuitem', { name: item }));
     // The form moves focus a frame after it opens, so wait for that before pressing anything in it.
-    await waitFor(() => expect(screen.getByRole('button', { name: /^Type \(required\): / })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole('heading', { name: item === 'Edit' ? 'Edit rule' : 'Add rule' })).toHaveFocus());
   }
 
   const picker = (field: string) => screen.getByRole('button', { name: new RegExp(`^${field}( \\(required\\))?: `) });
@@ -377,6 +385,37 @@ describe('the Auto-done rule form', () => {
     expect(screen.queryByText(AUTO_DONE_RULE_EXISTS)).not.toBeInTheDocument();
   });
 
+  /** The rule named under the banner with this title. */
+  const bannerNaming = async (title: string) => within(await screen.findByRole('list', { name: title })).getByRole('listitem');
+
+  it('should keep the form open for a covered rule, name the rule that covers it, and drop the message once that rule is off', async () => {
+    answer = 'coveredBy';
+    const user = await addRule();
+    await toggle(user, 'Label', ['Deps']);
+    const spoken: string[] = [];
+    setAnnouncer((message) => spoken.push(message));
+    await save(user);
+
+    const { title, next } = describeAutoDoneCovered(false);
+    expect(await bannerNaming(title)).toHaveTextContent(storedSentence);
+    expect(spoken).toEqual([`${title}. ${storedSentence}. ${next}`]);
+    expect(screen.getByRole('button', { name: 'Label: Deps' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: storedSentence }));
+    await waitFor(() => expect(screen.queryByText(title)).not.toBeInTheDocument());
+  });
+
+  it('should warn about an overlapping rule before Save, and still save', async () => {
+    overlaps = [STORED.id];
+    const user = await addRule();
+    await toggle(user, 'Label', ['Deps']);
+
+    expect(await bannerNaming(describeAutoDoneOverlap(false, 1, 'issues and pull requests').title)).toHaveTextContent(storedSentence);
+    await save(user);
+    await waitFor(() => expect(screen.queryByRole('form')).not.toBeInTheDocument());
+    expect(saves).toHaveLength(1);
+  });
+
   it('should keep the draft when saving fails', async () => {
     answer = 'failed';
     const user = await openPage();
@@ -394,7 +433,7 @@ describe('the Auto-done rule form', () => {
     await user.keyboard('{Enter}');
     (await screen.findByRole('menuitem', { name: 'Edit' })).focus();
     await user.keyboard('{Enter}');
-    await waitFor(() => expect(screen.getByRole('button', { name: /^Type \(required\): / })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Edit rule' })).toHaveFocus());
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 
     await toggle(user, 'Label', ['stale']);

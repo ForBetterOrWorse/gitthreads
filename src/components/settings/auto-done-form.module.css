@@ -1,3 +1,20 @@
+/* Space around the form when it is scrolled into view. */
+.form {
+  scroll-margin-block: var(--stack-padding-spacious);
+}
+
+.heading:focus-visible {
+  outline: 2px solid var(--focus-outlineColor);
+  outline-offset: var(--base-size-4);
+}
+
+/* A new rule's form is a section of the page, so a line under its title sets it off as the page's own title does. */
+.dividedHeading {
+  composes: heading;
+  padding-block-end: var(--base-size-8);
+  border-block-end: var(--borderWidth-thin) solid var(--borderColor-muted);
+}
+
 .rows {
   margin: 0;
   padding: 0;
@@ -5,7 +22,7 @@
 }
 
 .line {
-  /* As wide as the conditions box above it. */
+  /* As wide as the conditions above it. */
   max-inline-size: none;
   margin: 0;
   overflow-wrap: anywhere;

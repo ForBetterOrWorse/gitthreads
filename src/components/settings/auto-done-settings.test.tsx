@@ -54,13 +54,16 @@ describe('AutoDoneSettings', () => {
         if (failing) {
           throw new Error('disk full');
         }
-        return { kind: 'saved', rule: { id: 9, enabled: true, conditions: { ...conditions, conditions: [...conditions.conditions].reverse() } } };
+        const savedRule = { id: Math.max(0, ...stored.map((rule) => rule.id)) + 1, enabled: true, conditions: { ...conditions, conditions: [...conditions.conditions].reverse() } };
+        stored = [...stored, savedRule];
+        return { kind: 'saved', rule: savedRule };
       },
       delete_auto_done_rule: ({ id }) => {
         if (failing) {
           throw new Error('disk full');
         }
         deleted.push(id);
+        stored = stored.filter((rule) => rule.id !== id);
       },
     });
   });
@@ -84,6 +87,12 @@ describe('AutoDoneSettings', () => {
   }
 
   const suggestion = (name: string) => screen.getByRole('button', { name: `Add suggested rule: ${name}` });
+
+  async function edit(user: ReturnType<typeof userEvent.setup>, label: string) {
+    await user.click(screen.getByRole('button', { name: moreName(label) }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Edit' }));
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Edit rule' })).toHaveFocus());
+  }
 
   async function chooseDelete(user: ReturnType<typeof userEvent.setup>, label: string) {
     await user.click(screen.getByRole('button', { name: moreName(label) }));
@@ -193,19 +202,38 @@ describe('AutoDoneSettings', () => {
     await waitFor(() => expect(screen.getByRole('heading', { level: 2, name: 'Auto-done' })).toHaveFocus());
   });
 
-  it('should add a suggestion in one press, focus its rule, and stop offering suggestions', async () => {
+  it('should open no second form while one is open', async () => {
+    const user = await openPage();
+    await edit(user, 'two');
+    await user.click(screen.getByRole('button', { name: 'Remove label condition' }));
+
+    expect(screen.queryByRole('button', { name: 'Add rule' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: moreName('one') }));
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+
+    // The one form still holds the change made to it.
+    expect(screen.getByRole('form', { name: 'Edit rule' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Label: two' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: moreName('one') })).toBeInTheDocument();
+  });
+
+  it('should add a suggestion in one press, focus its rule, and keep the other suggestions', async () => {
     stored = [];
     const user = await openEmptyPage();
-    await user.click(suggestion('Merged or closed pull requests authored by bots'));
+    const added = 'Merged or closed pull requests authored by bots';
+    await user.click(suggestion(added));
 
     await waitFor(() => expect(screen.getByRole('button', { name: 'More actions for Pull request is merged or closed, and author is Any bot' })).toHaveFocus());
-    expect(screen.queryByRole('button', { name: /^Add suggested rule/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: `Add suggested rule: ${added}` })).not.toBeInTheDocument();
+    expect(suggestion('Merged or closed pull requests authored by other people')).toBeInTheDocument();
+    expect(suggestion('Merged pull requests authored by you')).toBeInTheDocument();
   });
 
   it('should stop offering suggestions once a rule is saved from the form, even after it is deleted', async () => {
     stored = [];
     const user = await openEmptyPage();
     await user.click(screen.getByRole('button', { name: 'Add rule' }));
+    expect(screen.queryByRole('button', { name: /^Add suggested rule/ })).not.toBeInTheDocument();
     // A new rule saves once its empty Label condition is gone and it covers only one type.
     await user.click(await screen.findByRole('button', { name: 'Remove label condition' }));
     await user.click(await screen.findByRole('button', { name: /^Type \(required\): / }));
@@ -221,15 +249,60 @@ describe('AutoDoneSettings', () => {
     expect(screen.queryByRole('button', { name: /^Add suggested rule/ })).not.toBeInTheDocument();
   });
 
-  it('should not offer suggestions again after the added rule is deleted', async () => {
+  it('should keep the remaining suggestions but not offer an added one again after its rule is deleted', async () => {
     stored = [];
     const user = await openEmptyPage();
-    await user.click(suggestion('Merged pull requests authored by you'));
+    const added = 'Merged pull requests authored by you';
+    await user.click(suggestion(added));
     await user.click(await screen.findByRole('button', { name: 'More actions for Pull request is merged, and author is You' }));
     await user.click(await screen.findByRole('menuitem', { name: 'Delete' }));
     await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Delete' }));
 
     await screen.findByText('No rules yet.');
+    expect(screen.queryByRole('button', { name: `Add suggested rule: ${added}` })).not.toBeInTheDocument();
+    expect(suggestion('Merged or closed pull requests authored by bots')).toBeInTheDocument();
+    expect(suggestion('Merged or closed pull requests authored by other people')).toBeInTheDocument();
+  });
+
+  it('should dismiss the remaining suggestions when Add rule opens the manual form', async () => {
+    stored = [];
+    const user = await openEmptyPage();
+    await user.click(suggestion('Merged or closed pull requests authored by bots'));
+    await screen.findByRole('button', { name: 'More actions for Pull request is merged or closed, and author is Any bot' });
+
+    await user.click(screen.getByRole('button', { name: 'Add rule' }));
+
+    expect(screen.queryByRole('button', { name: /^Add suggested rule/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('button', { name: /^Add suggested rule/ })).not.toBeInTheDocument();
+  });
+
+  it.each(['Edit', 'Duplicate'])('should hide the remaining suggestions while %s has the form open, and offer them again after Cancel', async (action) => {
+    stored = [];
+    const user = await openEmptyPage();
+    await user.click(suggestion('Merged or closed pull requests authored by bots'));
+    await user.click(await screen.findByRole('button', { name: 'More actions for Pull request is merged or closed, and author is Any bot' }));
+    await user.click(await screen.findByRole('menuitem', { name: action }));
+
+    await screen.findByRole('button', { name: 'Save rule' });
+    expect(screen.queryByRole('button', { name: /^Add suggested rule/ })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(suggestion('Merged or closed pull requests authored by other people')).toBeInTheDocument();
+    expect(suggestion('Merged pull requests authored by you')).toBeInTheDocument();
+  });
+
+  it('should not offer suggestions again after leaving and returning to the page', async () => {
+    stored = [];
+    const user = await openEmptyPage();
+    await user.click(suggestion('Merged or closed pull requests authored by bots'));
+    await screen.findByRole('button', { name: 'More actions for Pull request is merged or closed, and author is Any bot' });
+
+    await user.click(screen.getByRole('treeitem', { name: 'General' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Add rule', hidden: true })).not.toBeInTheDocument());
+    await user.click(screen.getByRole('treeitem', { name: 'Auto-done' }));
+
+    await screen.findByRole('button', { name: 'More actions for Pull request is merged or closed, and author is Any bot' });
     expect(screen.queryByRole('button', { name: /^Add suggested rule/ })).not.toBeInTheDocument();
   });
 

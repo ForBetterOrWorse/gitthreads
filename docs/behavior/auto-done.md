@@ -10,7 +10,20 @@ A rule is a set of conditions on the author, label, repository, type, and status
 - **It marks Done and doesn't unsubscribe,** so a thread that is reopened comes back unless a rule covers it again (`docs/adr/2026-12-10-auto-done-by-redone.md`).
 - **Only new activity counts, and turning a rule On sweeps nothing.** A sweep would spend a burst of requests and take threads out of the list the user didn't expect to lose. The user can clear older threads with the Filter menu and a bulk Done. Changing a rule's conditions starts it afresh for the same reason, and so does an import that adds a rule or turns one On.
 - **The user's own Delete branch counts as new activity** on a merged or closed pull request. GitHub doesn't update a pull request when its branch is deleted, and pressing the button shows the user is finished with it. For a branch deleted elsewhere, the app asks GitHub on a timer. It doesn't use `git ls-remote`, because it keeps no clones, a private repository would need the token handed to a git process, and it costs a call per repository.
-- **With no rules, the page suggests a few that one press adds.** They are for a user new to the feature, so each is simple enough to add without opening the form: finished pull requests from one kind of author. Closed issues aren't suggested, because a user may follow an issue to learn how it ended.
+- **A visit that starts with no rules offers a few that one press adds.** Adding a suggestion removes only that one, so the user can add several in one visit. Pressing Add rule, or saving an edited or duplicated rule, dismisses the rest, because the user has chosen to build rules directly and theirs may already cover a suggestion. While Edit or Duplicate has the form open, the suggestions are hidden, and Cancel brings them back. Leaving the page ends the suggestions. They are for a user new to the feature, so each is simple enough to add without opening the form: finished pull requests from one kind of author. Closed issues aren't suggested, because a user may follow an issue to learn how it ended.
+- **The form looks apart from the saved rules.** Add rule and Duplicate open it in its own section under the list. Edit opens it in the rule's place, on a different background, because showing the rule in the list and in the form at once is confusing. Only one form is open at a time, and Add rule is hidden until it closes.
+- **Opening the form moves focus to its heading,** so a screen reader says which form opened and reads on through the conditions already filled in. Cancel returns focus to the button that opened it, and Save moves focus to the saved rule's menu button.
+
+## Rules beside each other
+
+Every rule does the same thing, so rules never conflict, and no rule takes priority over another. What a second rule can do is make the first one pointless, or hide threads that the first one was meant to keep.
+
+- **A rule that would do nothing can't be saved.** When a rule that is On already matches everything the new one would, saving names that rule. An Off rule never blocks another one, except an equal one, because it hides nothing.
+- **Turning a rule On and importing a backup are never refused,** even when the rule does nothing. Refusing would lose a rule the user already has. Saving a rule without changing its conditions always works for the same reason.
+- **The form warns and still saves** when the rule makes another one unnecessary, when the two together keep threads hidden after someone responds, or when one excludes threads that the other can match. One banner lists the existing rules and says the same thing in every case, because the user only needs to know which rules to compare. An exclusion belongs to its own rule, and a user may expect it to protect a thread from every rule.
+- **Sharing threads is not a problem in itself,** so rules that overlap get no warning unless one ignores what the other excludes. Most rules with a label overlap most others.
+- **Rules for two different labels don't count as overlapping,** although a thread can carry both labels. The warning would show on nearly every rule with a label.
+- **Two rules that together cover a third aren't noticed.** The third still saves and does nothing.
 
 ## Conditions
 

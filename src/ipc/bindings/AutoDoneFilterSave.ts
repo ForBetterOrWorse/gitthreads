@@ -4,4 +4,4 @@ import type { AutoDoneFilter } from "./AutoDoneFilter";
 /**
  * The outcome of saving an Auto-done rule.
  */
-export type AutoDoneFilterSave = { "kind": "saved", rule: AutoDoneFilter, } | { "kind": "alreadyExists" };
+export type AutoDoneFilterSave = { "kind": "saved", rule: AutoDoneFilter, } | { "kind": "alreadyExists" } | { "kind": "coveredBy", ruleId: number, };

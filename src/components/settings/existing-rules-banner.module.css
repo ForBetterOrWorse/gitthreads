@@ -1,0 +1,15 @@
+.next {
+  max-inline-size: none;
+  margin: 0;
+}
+
+.rules {
+  margin: 0;
+  padding-inline-start: var(--base-size-24);
+  overflow-wrap: anywhere;
+}
+
+/* As tall as a rule's sentence in the list, so its values have room between wrapped lines. */
+.rules > li {
+  line-height: var(--base-size-24);
+}

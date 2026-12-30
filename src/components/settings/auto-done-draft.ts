@@ -196,6 +196,11 @@ function subjectNoun(draft: DraftRow[]): Noun {
   return types.length === 1 ? (types[0] as Noun) : 'both';
 }
 
+/** What a draft matches, such as "pull requests". */
+export function draftSubject(draft: DraftRow[]): string {
+  return PLURALS[subjectNoun(draft)];
+}
+
 /** "a", "a or b", or "a, b, or c". */
 function orList(items: string[]): string {
   if (items.length < 3) {
