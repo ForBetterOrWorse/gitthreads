@@ -1,5 +1,4 @@
-import { AlertFillIcon, CheckCircleFillIcon, CircleSlashIcon, ToolsIcon, XCircleFillIcon } from '@primer/octicons-react';
-import type { ComponentType } from 'react';
+import { AlertFillIcon, CheckCircleFillIcon, CircleSlashIcon, ToolsIcon, XCircleFillIcon, type Icon } from '@primer/octicons-react';
 import type { ServiceState } from '../../ipc/bindings/ServiceState';
 import styles from './state-display.module.css';
 
@@ -7,10 +6,10 @@ import styles from './state-display.module.css';
 export type StatusState = ServiceState | 'unknown';
 
 type StateDisplay = {
-  icon: ComponentType;
+  icon: Icon;
   /** Colors the icon. */
   className: string;
-  /** The state's name, shown beside its icon. */
+  /** The state's name. */
   label: string;
   /** Says the state in the footer button's tooltip. */
   summary: string;

@@ -1,5 +1,5 @@
 import { ArrowLeftIcon, CheckIcon } from '@primer/octicons-react';
-import { Banner, IconButton, Label, Stack } from '@primer/react';
+import { Banner, IconButton, Stack, Tooltip } from '@primer/react';
 import { useEffect, useRef } from 'react';
 import { backShortcut } from '../../hooks/use-back-shortcut';
 import type { Incident } from '../../ipc/bindings/Incident';
@@ -14,7 +14,7 @@ import { ExternalButton } from '../external-button';
 import { MissingContent } from '../feedback/missing-content';
 import { ScrollContent } from '../scroll-content/scroll-content';
 import { Title } from '../title';
-import { describeStatusState, type StatusState } from './state-display';
+import { describeStatusState } from './state-display';
 import styles from './github-status-page.module.css';
 
 const STATUS_PAGE_URL = 'https://www.githubstatus.com';
@@ -30,18 +30,23 @@ const IMPACT_CLASSES: Record<ServiceState, string> = {
   partialOutage: styles.impactPartialOutage,
   majorOutage: styles.impactMajorOutage,
 };
-/** The state's icon with its name beside it, so color is never the only signal. */
-function StateLabel({ state, pill = false }: { state: StatusState; pill?: boolean }) {
+
+type ServiceStateIconProps = {
+  serviceName: string;
+  state: ServiceState;
+};
+
+/** The state's icon, with its name in a tooltip. It is a button, although pressing it does nothing, so the keyboard can reach the tooltip. */
+function ServiceStateIcon({ serviceName, state }: ServiceStateIconProps) {
   const { icon: Icon, className, label } = describeStatusState(state);
-  const content = (
-    <span className={styles.state}>
-      <span className={className} aria-hidden="true">
-        <Icon />
-      </span>
-      {label}
-    </span>
+
+  return (
+    <Tooltip text={label} direction="n">
+      <button type="button" aria-label={serviceName} className={`${styles.serviceState} ${className}`}>
+        <Icon size={20} />
+      </button>
+    </Tooltip>
   );
-  return pill ? <Label className={`${styles.serviceState} ${className}`}>{content}</Label> : content;
 }
 
 function IncidentItem({ incident }: { incident: Incident }) {
@@ -153,7 +158,7 @@ export function GithubStatusPage({ onBack }: GithubStatusPageProps) {
                     {status.services.map((service) => (
                       <li key={service.id} className={styles.service}>
                         <span className={styles.serviceName}>{service.name}</span>
-                        <StateLabel state={service.state} pill />
+                        <ServiceStateIcon serviceName={service.name} state={service.state} />
                         {service.description !== null && <p className={styles.serviceDescription}>{service.description}</p>}
                       </li>
                     ))}
