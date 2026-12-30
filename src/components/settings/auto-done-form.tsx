@@ -14,11 +14,11 @@ import { checkAutoDoneOverlaps, countAutoDoneMatches, saveAutoDoneRule } from '.
 import { AUTO_DONE_RULE_COVERED, AUTO_DONE_RULE_EXISTS, AUTO_DONE_RULE_SAVE_FAILED, describeAutoDoneOverlap } from '../feedback/github-errors';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
 import { Title } from '../title';
-import { conditionsFromDraft, describeDraft, describeMatches, draftProblems, emptyRow, isComplete, replaceRow, type DraftRow, type StillShown } from './auto-done-draft';
+import { conditionsFromDraft, describeDraft, describeMatches, draftProblems, draftSubject, emptyRow, isComplete, replaceRow, type DraftRow, type StillShown } from './auto-done-draft';
 import styles from './auto-done-form.module.css';
 import { describeAutoDoneRule, sentenceText } from './auto-done-sentence';
 import { ConditionRow } from './condition-row';
-import { NamedRulesMessage } from './named-rules-message';
+import { NamedRulesBanner, type NamedRulesMessage } from './named-rules-banner';
 
 /** What the core answers about a complete draft, or `null` while unknown. An answer for an earlier question is dropped. */
 function useDraftAnswer<Question, Answer>(question: Question | null, ask: (question: Question) => Promise<Answer>): Answer | null {
@@ -54,8 +54,8 @@ function askOverlaps({ id, conditions }: OverlapQuestion): Promise<AutoDoneOverl
   return checkAutoDoneOverlaps(id, conditions);
 }
 
-/** In order of how much each one matters. */
-const OVERLAP_KINDS: AutoDoneOverlapKind[] = ['covers', 'hidesResponses', 'overlaps'];
+/** In order of how much each one matters to the user. */
+const OVERLAP_KINDS: AutoDoneOverlapKind[] = ['draftExclusionIgnored', 'otherExclusionIgnored', 'hidesResponses', 'covers'];
 
 type SaveError = {
   text: string;
@@ -118,9 +118,9 @@ export function AutoDoneForm({ ruleId, rules, initialRows, choices, onSaved, onC
   const rulesOn = rules.filter((rule) => rule.enabled).map((rule) => rule.id);
   const count = useDraftAnswer(conditions, countAutoDoneMatches);
   const overlaps = useDraftAnswer(conditions && { id: ruleId, conditions, rulesOn }, askOverlaps);
-  const warnings = OVERLAP_KINDS.map((kind) => {
+  const warnings = OVERLAP_KINDS.map((kind): NamedRulesMessage => {
     const named = rules.filter((rule) => overlaps?.some((overlap) => overlap.kind === kind && overlap.ruleId === rule.id));
-    return { text: describeAutoDoneOverlap(kind, named.length), rules: named };
+    return { text: describeAutoDoneOverlap(kind, named.length, draftSubject(rows)), rules: named };
   }).filter((warning) => warning.rules.length > 0);
   // Turning off the rule that covers this one lets it be saved.
   const coveringRules = rules.filter((rule) => rule.enabled && rule.id === saveError?.coveredBy);
@@ -236,9 +236,11 @@ export function AutoDoneForm({ ruleId, rules, initialRows, choices, onSaved, onC
             <StillShownText {...description.stillShown} />
           </Stack>
         ) : null}
-        {warnings.map((warning) => (
-          <NamedRulesMessage key={warning.text} variant="warning" text={warning.text} rules={warning.rules} choices={choices} />
-        ))}
+        {shownError && coveringRules.length > 0 ? (
+          <NamedRulesBanner variant="critical" title="Rule not needed" messages={[{ text: shownError.text, rules: coveringRules }]} choices={choices} />
+        ) : warnings.length > 0 ? (
+          <NamedRulesBanner variant="warning" title="Effect on other rules" messages={warnings} choices={choices} />
+        ) : null}
         <Stack direction="horizontal" align="center" gap="condensed" wrap="wrap">
           <Button type="submit" variant="primary">
             Save rule
@@ -246,7 +248,6 @@ export function AutoDoneForm({ ruleId, rules, initialRows, choices, onSaved, onC
           <Button type="button" onClick={onCancel}>
             Cancel
           </Button>
-          {shownError && coveringRules.length > 0 ? <NamedRulesMessage variant="critical" text={shownError.text} rules={coveringRules} choices={choices} /> : null}
           {shownError && coveringRules.length === 0 ? <InlineMessage variant="critical">{shownError.text}</InlineMessage> : null}
         </Stack>
       </Stack>

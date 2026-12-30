@@ -406,11 +406,11 @@ describe('the Auto-done rule form', () => {
   });
 
   it('should warn about an overlapping rule before Save, and still save', async () => {
-    overlaps = [{ ruleId: STORED.id, kind: 'overlaps' }];
+    overlaps = [{ ruleId: STORED.id, kind: 'draftExclusionIgnored' }];
     const user = await addRule();
     await toggle(user, 'Label', ['Deps']);
 
-    expect(await messageNaming(describeAutoDoneOverlap('overlaps', 1))).toHaveTextContent(storedSentence);
+    expect(await messageNaming(describeAutoDoneOverlap('draftExclusionIgnored', 1, 'issues and pull requests'))).toHaveTextContent(storedSentence);
     await save(user);
     await waitFor(() => expect(screen.queryByRole('form')).not.toBeInTheDocument());
     expect(saves).toHaveLength(1);

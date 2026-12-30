@@ -337,8 +337,10 @@ pub enum AutoDoneOverlapKind {
     /// One hides threads until a person responds and the other hides them from then on, so together
     /// they keep threads hidden after a response.
     HidesResponses,
-    /// Some threads can match both, and at least one of the rules excludes something.
-    Overlaps,
+    /// The other rule can match threads that the draft excludes.
+    DraftExclusionIgnored,
+    /// The draft can match threads that the other rule excludes.
+    OtherExclusionIgnored,
 }
 
 /// What the stored threads offer to pick from when building an Auto-done rule. Each list is sorted

@@ -18,8 +18,8 @@ Every rule does the same thing, so rules never conflict, and no rule takes prior
 
 - **A rule that would do nothing can't be saved.** When a rule that is On already matches everything the new one would, saving names that rule. An Off rule never blocks another one, except an equal one, because it hides nothing.
 - **Turning a rule On and importing a backup are never refused,** even when the rule does nothing. Refusing would lose a rule the user already has. Saving a rule without changing its conditions always works for the same reason.
-- **The form warns about three things and still saves:** the rule makes another one unnecessary, the two together keep threads hidden after someone responds, or one excludes threads that the other can match. An exclusion belongs to its own rule, and a user may expect it to protect a thread from every rule.
-- **Sharing threads is not a problem in itself,** so rules that overlap with no exclusion in either get no warning. Most rules with a label overlap most others.
+- **The form warns and still saves** when the rule makes another one unnecessary, when the two together keep threads hidden after someone responds, or when one excludes threads that the other can match. All warnings share one banner. An exclusion belongs to its own rule, and a user may expect it to protect a thread from every rule.
+- **Sharing threads is not a problem in itself,** so rules that overlap get no warning unless one ignores what the other excludes. Most rules with a label overlap most others.
 - **Rules for two different labels don't count as overlapping,** although a thread can carry both labels. The warning would show on nearly every rule with a label.
 - **Two rules that together cover a third aren't noticed.** The third still saves and does nothing.
 
