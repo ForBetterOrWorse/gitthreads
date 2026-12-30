@@ -2,7 +2,6 @@ use crate::dto::{
     AutoDoneFilterAuthor, AutoDoneFilterAuthorName, AutoDoneFilterAuthorValue,
     AutoDoneFilterCondition, AutoDoneFilterConditions, AutoDoneFilterGroup, AutoDoneFilterMatch,
     AutoDoneFilterOp, AutoDoneFilterRepository, AutoDoneFilterStatus, AutoDoneFilterType,
-    AutoDoneOverlapKind,
 };
 
 /// Whether every thread that `b` matches also matches `a`, so `b` does nothing beside `a`. Both
@@ -16,31 +15,19 @@ pub fn covers(a: &AutoDoneFilterConditions, b: &AutoDoneFilterConditions) -> boo
         && covers_repositories(&a, &b)
 }
 
-/// What to warn about when `draft` would sit beside `other`, a rule that doesn't cover it.
-pub fn warning(
-    draft: &AutoDoneFilterConditions,
-    other: &AutoDoneFilterConditions,
-) -> Option<AutoDoneOverlapKind> {
+/// Whether to warn that `draft` overlaps `other`, a rule that doesn't cover it.
+pub fn needs_warning(draft: &AutoDoneFilterConditions, other: &AutoDoneFilterConditions) -> bool {
     if covers(draft, other) {
-        return Some(AutoDoneOverlapKind::Covers);
+        return true;
     }
     let (a, b) = (Scope::new(draft), Scope::new(other));
     if !overlaps_apart_from_status(&a, &b) {
-        return None;
-    }
-    if a.splits_responses_with(&b) || b.splits_responses_with(&a) {
-        return Some(AutoDoneOverlapKind::HidesResponses);
+        return false;
     }
     // Shared threads surprise the user only when one rule excludes threads that the other can match.
-    if !overlaps_statuses(&a, &b) {
-        None
-    } else if b.matches_excluded_by(&a) {
-        Some(AutoDoneOverlapKind::DraftExclusionIgnored)
-    } else if a.matches_excluded_by(&b) {
-        Some(AutoDoneOverlapKind::OtherExclusionIgnored)
-    } else {
-        None
-    }
+    a.splits_responses_with(&b)
+        || b.splits_responses_with(&a)
+        || (overlaps_statuses(&a, &b) && (a.matches_excluded_by(&b) || b.matches_excluded_by(&a)))
 }
 
 /// A rule's conditions by field.
@@ -596,149 +583,146 @@ mod tests {
 
     #[test]
     fn should_warn_by_how_a_draft_and_another_rule_share_threads() {
-        use AutoDoneOverlapKind::{Covers, HidesResponses, OtherExclusionIgnored};
         let status = |values: Value| any("status", values);
         let label = |name: &str| any("label", json!([name]));
         let author = |values: Value| any("author", values);
         let repository = |values: Value| any("repository", values);
-        // (case, draft, other, warning)
+        // (case, draft, other, whether to warn)
         let cases = [
             (
                 "the draft matches more",
                 json!([]),
                 json!([label("bug")]),
-                Some(Covers),
+                true,
             ),
             (
                 "some statuses are shared",
                 json!([status(json!(["draft", "closed"]))]),
                 json!([status(json!(["merged", "closed"]))]),
-                Some(OtherExclusionIgnored),
+                true,
             ),
             (
                 "no status is shared",
                 json!([status(json!(["draft"]))]),
                 json!([status(json!(["closed"]))]),
-                None,
+                false,
             ),
             (
                 "one has no status",
                 json!([label("bug")]),
                 json!([status(json!(["closed"]))]),
-                Some(OtherExclusionIgnored),
+                true,
             ),
             (
                 "no type is shared",
                 json!([any("type", json!(["issue"])), label("bug")]),
                 json!([any("type", json!(["pull-request"]))]),
-                None,
+                false,
             ),
             (
                 "merged pull requests against issues",
                 json!([any("type", json!(["issue"])), label("bug")]),
                 json!([status(json!(["merged"]))]),
-                None,
+                false,
             ),
             // Authors.
             (
                 "a person against bots",
                 json!([author(json!([{"person": "mona"}]))]),
                 json!([author(json!([{"group": "bots"}])), label("bug")]),
-                None,
+                false,
             ),
             (
                 "a named person against their group",
                 json!([author(json!([{"person": "mona"}]))]),
                 json!([label("bug")]),
-                Some(OtherExclusionIgnored),
+                true,
             ),
             (
                 "the only shared person is excluded",
                 json!([author(json!([{"person": "mona"}]))]),
                 json!([none("author", json!([{"person": "mona"}]))]),
-                None,
+                false,
             ),
             // Repositories.
             (
                 "an owner against its repository",
                 json!([repository(json!([{"repo": "acme/web"}]))]),
                 json!([repository(json!([{"owner": "acme"}])), label("bug")]),
-                Some(OtherExclusionIgnored),
+                true,
             ),
             (
                 "different repositories",
                 json!([repository(json!([{"repo": "acme/web"}]))]),
                 json!([repository(json!([{"repo": "acme/api"}]))]),
-                None,
+                false,
             ),
             (
                 "the only repository is excluded",
                 json!([repository(json!([{"repo": "acme/web"}]))]),
                 json!([none("repository", json!([{"owner": "acme"}]))]),
-                None,
+                false,
             ),
             (
                 "one of an owner's repositories is excluded",
                 json!([repository(json!([{"owner": "acme"}]))]),
                 json!([none("repository", json!([{"repo": "acme/web"}]))]),
-                Some(OtherExclusionIgnored),
+                true,
             ),
             // Labels.
             (
                 "different labels",
                 json!([label("stale")]),
                 json!([label("wontfix")]),
-                None,
+                false,
             ),
             (
                 "a shared label",
                 json!([any("label", json!(["bug", "stale"]))]),
                 json!([any("label", json!(["bug", "wontfix"]))]),
-                Some(OtherExclusionIgnored),
+                true,
             ),
             (
                 "every label is excluded",
                 json!([label("bug")]),
                 json!([none("label", json!(["bug"]))]),
-                None,
+                false,
             ),
             (
                 "one label is excluded",
                 json!([any("label", json!(["bug", "stale"]))]),
                 json!([none("label", json!(["bug"]))]),
-                Some(OtherExclusionIgnored),
+                true,
             ),
             // Responses.
             (
                 "newly opened beside opened with responses",
                 json!([status(json!(["new"]))]),
                 json!([status(json!(["open"]))]),
-                Some(HidesResponses),
+                true,
             ),
             (
-                "opened with responses beside newly opened, with a shared status",
-                json!([status(json!(["open", "closed"]))]),
-                json!([status(json!(["new", "closed"]))]),
-                Some(HidesResponses),
+                "opened with responses beside newly opened",
+                json!([status(json!(["open"]))]),
+                json!([status(json!(["new"]))]),
+                true,
             ),
             (
                 "responses to different authors' threads",
                 json!([status(json!(["new"]))]),
                 json!([author(json!([{"group": "bots"}])), status(json!(["open"]))]),
-                None,
-            ),
-            (
-                "one rule already hides responses",
-                json!([status(json!(["new", "open"])), label("bug")]),
-                json!([status(json!(["open"]))]),
-                Some(OtherExclusionIgnored),
+                false,
             ),
         ];
         for (case, draft, mut other, expected) in cases {
             // An exclusion that the draft ignores, because shared threads need no warning without one.
             let ignored = none("label", json!(["unrelated"]));
             other.as_array_mut().unwrap().push(ignored);
-            assert_eq!(warning(&rule(draft), &rule(other)), expected, "{case}");
+            assert_eq!(
+                needs_warning(&rule(draft), &rule(other)),
+                expected,
+                "{case}"
+            );
         }
     }
 
@@ -777,35 +761,58 @@ mod tests {
                 vec![not_web()],
                 false,
             ),
+            (
+                "an owner, of which the other excludes one repository",
+                vec![not_acme()],
+                vec![not_web()],
+                true,
+            ),
         ];
         for (case, mut excluding, mut other, is_ignored) in cases {
             // Neither rule covers the other.
             excluding.push(any("status", json!(["closed"])));
             other.push(any("label", json!(["stale"])));
             let (excluding, other) = (rule(json!(excluding)), rule(json!(other)));
-            let expected = |kind| is_ignored.then_some(kind);
+            assert_eq!(needs_warning(&excluding, &other), is_ignored, "{case}");
             assert_eq!(
-                warning(&excluding, &other),
-                expected(AutoDoneOverlapKind::DraftExclusionIgnored),
-                "{case}, in the draft"
-            );
-            assert_eq!(
-                warning(&other, &excluding),
-                expected(AutoDoneOverlapKind::OtherExclusionIgnored),
+                needs_warning(&other, &excluding),
+                is_ignored,
                 "{case}, in the other rule"
             );
         }
+    }
 
-        // Excluding one repository ignores the exclusion of its owner's others, but not the reverse.
-        let wider = rule(json!([any("status", json!(["closed"])), not_acme()]));
-        let narrower = rule(json!([any("label", json!(["stale"])), not_web()]));
-        assert_eq!(
-            warning(&wider, &narrower),
-            Some(AutoDoneOverlapKind::DraftExclusionIgnored)
-        );
-        assert_eq!(
-            warning(&narrower, &wider),
-            Some(AutoDoneOverlapKind::OtherExclusionIgnored)
-        );
+    #[test]
+    fn should_warn_about_rules_with_no_exclusions_only_when_they_cover_or_hide_responses() {
+        let status = |values: Value| any("status", values);
+        let stale = || any("label", json!(["stale"]));
+        // (case, draft, other, whether to warn)
+        let cases = [
+            (
+                "the draft covers the other",
+                json!([status(json!(["closed"]))]),
+                json!([status(json!(["closed"])), stale()]),
+                true,
+            ),
+            (
+                "together they hide responses",
+                json!([status(json!(["new"]))]),
+                json!([status(json!(["open"]))]),
+                true,
+            ),
+            (
+                "the draft alone already hides responses",
+                json!([status(json!(["new", "open"])), stale()]),
+                json!([status(json!(["open"]))]),
+                false,
+            ),
+        ];
+        for (case, draft, other, expected) in cases {
+            assert_eq!(
+                needs_warning(&rule(draft), &rule(other)),
+                expected,
+                "{case}"
+            );
+        }
     }
 }

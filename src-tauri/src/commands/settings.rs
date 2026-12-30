@@ -14,9 +14,8 @@ use crate::diagnostics::event::DbOp;
 use crate::dto::{
     AlertRule, AlertScope, AuthMethod, AutoDoneFilter, AutoDoneFilterAuthorChoice,
     AutoDoneFilterAuthorKind, AutoDoneFilterChoices, AutoDoneFilterConditions, AutoDoneFilterSave,
-    AutoDoneOverlap, BotLookup, CanonicalAutoDoneFilter, DeviceCode, DeviceSignInFailure,
-    ProjectScopeStatus, ReadProjectChangesSettings, SessionStatus, SignInError, StorageCause,
-    validate_bot_login,
+    BotLookup, CanonicalAutoDoneFilter, DeviceCode, DeviceSignInFailure, ProjectScopeStatus,
+    ReadProjectChangesSettings, SessionStatus, SignInError, StorageCause, validate_bot_login,
 };
 use crate::error::AppError;
 use crate::github::bots;
@@ -110,13 +109,13 @@ pub fn write_auto_done_rule(
     })
 }
 
-/// The On rules that share threads with a draft of the rule `id`, or of a new one. Leaves out a
+/// The ids of the On rules to warn about beside a draft of the rule `id`, or of a new one. Leaves out a
 /// rule that covers the draft, because saving refuses that draft and names the rule.
 pub fn read_auto_done_overlaps(
     db: &ClosableDb,
     id: Option<i64>,
     conditions: AutoDoneFilterConditions,
-) -> Result<Vec<AutoDoneOverlap>, AppError> {
+) -> Result<Vec<i64>, AppError> {
     let filter = CanonicalAutoDoneFilter::new(conditions)?;
     let draft = filter.conditions();
     let rules = in_account(db, DbOp::Read, auto_done_filters::list)?;
@@ -124,12 +123,8 @@ pub fn read_auto_done_overlaps(
         .iter()
         .filter(|rule| rule.enabled && Some(rule.id) != id)
         .filter(|rule| !auto_done_overlap::covers(&rule.conditions, draft))
-        .filter_map(|rule| {
-            auto_done_overlap::warning(draft, &rule.conditions).map(|kind| AutoDoneOverlap {
-                rule_id: rule.id,
-                kind,
-            })
-        })
+        .filter(|rule| auto_done_overlap::needs_warning(draft, &rule.conditions))
+        .map(|rule| rule.id)
         .collect())
 }
 
@@ -208,7 +203,7 @@ pub async fn check_auto_done_overlaps(
     app: AppHandle,
     id: Option<i64>,
     conditions: AutoDoneFilterConditions,
-) -> Result<Vec<AutoDoneOverlap>, AppError> {
+) -> Result<Vec<i64>, AppError> {
     read_auto_done_overlaps(&app.state::<AppState>().db, id, conditions)
 }
 
@@ -413,7 +408,7 @@ mod tests {
     use crate::db::account;
     use crate::db::action_queue::{self, Origin, Wanted};
     use crate::db::test_support::temp_db;
-    use crate::dto::{Account, AttentionCategory, AutoDoneOverlapKind};
+    use crate::dto::{Account, AttentionCategory};
 
     fn signed_in_db() -> (tempfile::TempDir, ClosableDb) {
         let (dir, conn) = temp_db();
@@ -719,15 +714,10 @@ mod tests {
         let narrow = saved_id(save_rule(&db, None, closed_rule(&[except_label("bug")])));
         let off = saved_id(save_rule(&db, None, closed_rule(&[except_label("wip")])));
         turn_off(&db, off);
-        let covers = |rule_id| AutoDoneOverlap {
-            rule_id,
-            kind: AutoDoneOverlapKind::Covers,
-        };
-
         let of = |id, conditions| read_auto_done_overlaps(&db, id, conditions).unwrap();
-        assert_eq!(of(None, closed_rule(&[])), [covers(narrow)]);
-        assert_eq!(of(Some(narrow), closed_rule(&[])), []);
+        assert_eq!(of(None, closed_rule(&[])), [narrow]);
+        assert!(of(Some(narrow), closed_rule(&[])).is_empty());
         let covered = closed_rule(&[except_label("bug"), except_label("wip")]);
-        assert_eq!(of(None, covered), []);
+        assert!(of(None, covered).is_empty());
     }
 }

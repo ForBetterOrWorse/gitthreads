@@ -1,6 +1,5 @@
 import { AlertIcon, CheckCircleIcon, InfoIcon } from '@primer/octicons-react';
 import { platform } from '@tauri-apps/plugin-os';
-import type { AutoDoneOverlapKind } from '../../ipc/bindings/AutoDoneOverlapKind';
 import type { AuthMethod } from '../../ipc/bindings/AuthMethod';
 import type { ConversationError } from '../../ipc/bindings/ConversationError';
 import type { BranchRefusal } from '../../ipc/bindings/BranchRefusal';
@@ -604,22 +603,27 @@ export const AUTO_DONE_RULE_SAVE_FAILED = "Couldn't save this rule. Free up disk
 
 export const AUTO_DONE_RULE_EXISTS = 'Another rule already has these conditions. Change at least one condition to save this rule.';
 
-/** Shown when saving a rule that would do nothing. The rule that covers it is listed under this. */
-export const AUTO_DONE_RULE_COVERED = "You don't need this rule, because another rule already covers everything it matches. To save it, change at least one condition.";
+/** A banner in the rule form about existing rules, which are listed between its title and what to do next. */
+export type ExistingRulesText = { title: string; next: string };
 
-/** A warning in the rule form about `count` other rules, which are listed under it. `subject` is what the draft matches, such as "pull requests". */
-export function describeAutoDoneOverlap(kind: AutoDoneOverlapKind, count: number, subject: string): string {
+/** Saving was refused because an existing rule already does everything the draft does. */
+export function describeAutoDoneCovered(editing: boolean): ExistingRulesText {
+  const draft = editing ? 'your edited rule' : 'your new rule';
+  return { title: `${capitalize(draft)} is already covered by an existing rule`, next: `To save ${draft}, change its conditions.` };
+}
+
+/** The draft overlaps `count` existing rules and can still be saved. `subject` is what it matches, such as "pull requests". */
+export function describeAutoDoneOverlap(editing: boolean, count: number, subject: string): ExistingRulesText {
+  const draft = editing ? 'your edited rule' : 'your new rule';
   const one = count === 1;
-  switch (kind) {
-    case 'covers':
-      return `After you save this rule, you won't need ${one ? 'this other rule' : 'these other rules'}:`;
-    case 'hidesResponses':
-      return `Together with ${one ? 'another rule' : 'other rules'}, this rule keeps ${subject} hidden even after someone responds:`;
-    case 'draftExclusionIgnored':
-      return `${subject.charAt(0).toUpperCase()}${subject.slice(1)} that this rule excludes can still be marked as done by ${one ? 'another rule' : 'other rules'}:`;
-    case 'otherExclusionIgnored':
-      return `This rule can still mark ${subject} as done when ${one ? 'another rule excludes' : 'other rules exclude'} them:`;
-  }
+  return {
+    title: `${capitalize(draft)} overlaps with ${one ? 'an existing rule' : 'existing rules'}`,
+    next: `You can still save ${draft}. ${capitalize(subject)} that match ${one ? 'either rule' : 'any of these rules'} will be marked as done.`,
+  };
+}
+
+function capitalize(text: string): string {
+  return `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 }
 
 export const AUTO_DONE_RULE_TOO_BROAD = 'This rule would match almost every thread. Add a label or repository, or choose only some of the types or statuses.';

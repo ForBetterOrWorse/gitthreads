@@ -318,31 +318,6 @@ pub enum AutoDoneFilterSave {
     },
 }
 
-/// Another On rule that a draft shares threads with.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../src/ipc/bindings/")]
-pub struct AutoDoneOverlap {
-    #[ts(type = "number")]
-    pub rule_id: i64,
-    pub kind: AutoDoneOverlapKind,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../src/ipc/bindings/")]
-pub enum AutoDoneOverlapKind {
-    /// The draft matches everything the other rule matches.
-    Covers,
-    /// One hides threads until a person responds and the other hides them from then on, so together
-    /// they keep threads hidden after a response.
-    HidesResponses,
-    /// The other rule can match threads that the draft excludes.
-    DraftExclusionIgnored,
-    /// The draft can match threads that the other rule excludes.
-    OtherExclusionIgnored,
-}
-
 /// What the stored threads offer to pick from when building an Auto-done rule. Each list is sorted
 /// ignoring case.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]

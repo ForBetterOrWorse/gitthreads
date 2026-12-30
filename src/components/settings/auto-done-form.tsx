@@ -8,17 +8,15 @@ import type { AutoDoneFilter } from '../../ipc/bindings/AutoDoneFilter';
 import type { AutoDoneFilterChoices } from '../../ipc/bindings/AutoDoneFilterChoices';
 import type { AutoDoneFilterConditions } from '../../ipc/bindings/AutoDoneFilterConditions';
 import type { AutoDoneFilterSave } from '../../ipc/bindings/AutoDoneFilterSave';
-import type { AutoDoneOverlap } from '../../ipc/bindings/AutoDoneOverlap';
-import type { AutoDoneOverlapKind } from '../../ipc/bindings/AutoDoneOverlapKind';
 import { checkAutoDoneOverlaps, countAutoDoneMatches, saveAutoDoneRule } from '../../ipc/commands';
-import { AUTO_DONE_RULE_COVERED, AUTO_DONE_RULE_EXISTS, AUTO_DONE_RULE_SAVE_FAILED, describeAutoDoneOverlap } from '../feedback/github-errors';
+import { AUTO_DONE_RULE_EXISTS, AUTO_DONE_RULE_SAVE_FAILED, describeAutoDoneCovered, describeAutoDoneOverlap, type ExistingRulesText } from '../feedback/github-errors';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
 import { Title } from '../title';
 import { conditionsFromDraft, describeDraft, describeMatches, draftProblems, draftSubject, emptyRow, isComplete, replaceRow, type DraftRow, type StillShown } from './auto-done-draft';
 import styles from './auto-done-form.module.css';
 import { describeAutoDoneRule, sentenceText } from './auto-done-sentence';
 import { ConditionRow } from './condition-row';
-import { NamedRulesBanner, type NamedRulesMessage } from './named-rules-banner';
+import { ExistingRulesBanner } from './existing-rules-banner';
 
 /** What the core answers about a complete draft, or `null` while unknown. An answer for an earlier question is dropped. */
 function useDraftAnswer<Question, Answer>(question: Question | null, ask: (question: Question) => Promise<Answer>): Answer | null {
@@ -50,18 +48,12 @@ function useDraftAnswer<Question, Answer>(question: Question | null, ask: (quest
 /** `rulesOn` holds the ids of the rules that are on, so switching one asks again. */
 type OverlapQuestion = { id: number | null; conditions: AutoDoneFilterConditions; rulesOn: number[] };
 
-function askOverlaps({ id, conditions }: OverlapQuestion): Promise<AutoDoneOverlap[]> {
+function askOverlaps({ id, conditions }: OverlapQuestion): Promise<number[]> {
   return checkAutoDoneOverlaps(id, conditions);
 }
 
-/** In order of how much each one matters to the user. */
-const OVERLAP_KINDS: AutoDoneOverlapKind[] = ['draftExclusionIgnored', 'otherExclusionIgnored', 'hidesResponses', 'covers'];
-
-type SaveError = {
-  text: string;
-  /** The rule that keeps this one from being saved, when the error is about one. */
-  coveredBy: number | null;
-};
+/** Why saving failed: a message, or the id of the rule that already covers the draft. */
+type SaveError = { text: string } | { coveredBy: number };
 
 /** The matches that stay in the inbox: a list when both open and ended ones can, else one sentence. */
 function StillShownText({ open, ended }: StillShown) {
@@ -118,18 +110,18 @@ export function AutoDoneForm({ ruleId, rules, initialRows, choices, onSaved, onC
   const rulesOn = rules.filter((rule) => rule.enabled).map((rule) => rule.id);
   const count = useDraftAnswer(conditions, countAutoDoneMatches);
   const overlaps = useDraftAnswer(conditions && { id: ruleId, conditions, rulesOn }, askOverlaps);
-  const warnings = OVERLAP_KINDS.map((kind): NamedRulesMessage => {
-    const named = rules.filter((rule) => overlaps?.some((overlap) => overlap.kind === kind && overlap.ruleId === rule.id));
-    return { text: describeAutoDoneOverlap(kind, named.length, draftSubject(rows)), rules: named };
-  }).filter((warning) => warning.rules.length > 0);
+  const editing = ruleId !== null;
+  const overlapping = rules.filter((rule) => overlaps?.includes(rule.id));
+  const overlapText = overlapping.length > 0 ? describeAutoDoneOverlap(editing, overlapping.length, draftSubject(rows)) : null;
   // Turning off the rule that covers this one lets it be saved.
-  const coveringRules = rules.filter((rule) => rule.enabled && rule.id === saveError?.coveredBy);
-  const shownError = saveError?.coveredBy != null && coveringRules.length === 0 ? null : saveError;
+  const covering = rules.filter((rule) => rule.enabled && saveError !== null && 'coveredBy' in saveError && rule.id === saveError.coveredBy);
+  const coveredText = covering.length > 0 ? describeAutoDoneCovered(editing) : null;
+  const errorText = saveError !== null && 'text' in saveError ? saveError.text : null;
   const description = complete ? describeDraft(rows) : null;
   const tooBroad = submitted ? problems.tooBroad : null;
-  const spoken = (text: string, named: AutoDoneFilter[]) => [text, ...named.map((rule) => sentenceText(describeAutoDoneRule(rule.conditions, choices)))].join(' ');
-  useAnnounceOnShow(shownError && spoken(shownError.text, coveringRules));
-  useAnnounceOnShow(overlaps === null ? undefined : warnings.map((warning) => spoken(warning.text, warning.rules)).join(' ') || null);
+  const spoken = ({ title, next }: ExistingRulesText, named: AutoDoneFilter[]) => [`${title}.`, ...named.map((rule) => `${sentenceText(describeAutoDoneRule(rule.conditions, choices))}.`), next].join(' ');
+  useAnnounceOnShow(coveredText ? spoken(coveredText, covering) : errorText);
+  useAnnounceOnShow(overlaps === null ? undefined : overlapText && spoken(overlapText, overlapping));
 
   function rowElement(index: number): HTMLElement | undefined {
     return rowsRef.current?.querySelectorAll<HTMLElement>('li')[index];
@@ -190,15 +182,15 @@ export function AutoDoneForm({ ruleId, rules, initialRows, choices, onSaved, onC
     try {
       result = await saveAutoDoneRule(ruleId, conditionsFromDraft(rows));
     } catch {
-      setSaveError({ text: AUTO_DONE_RULE_SAVE_FAILED, coveredBy: null });
+      setSaveError({ text: AUTO_DONE_RULE_SAVE_FAILED });
       return;
     } finally {
       savingRef.current = false;
     }
     if (result.kind === 'alreadyExists') {
-      setSaveError({ text: AUTO_DONE_RULE_EXISTS, coveredBy: null });
+      setSaveError({ text: AUTO_DONE_RULE_EXISTS });
     } else if (result.kind === 'coveredBy') {
-      setSaveError({ text: AUTO_DONE_RULE_COVERED, coveredBy: result.ruleId });
+      setSaveError({ coveredBy: result.ruleId });
     } else {
       onSaved(result.rule);
     }
@@ -236,11 +228,7 @@ export function AutoDoneForm({ ruleId, rules, initialRows, choices, onSaved, onC
             <StillShownText {...description.stillShown} />
           </Stack>
         ) : null}
-        {shownError && coveringRules.length > 0 ? (
-          <NamedRulesBanner variant="critical" title="Rule not needed" messages={[{ text: shownError.text, rules: coveringRules }]} choices={choices} />
-        ) : warnings.length > 0 ? (
-          <NamedRulesBanner variant="warning" title="Effect on other rules" messages={warnings} choices={choices} />
-        ) : null}
+        {coveredText ? <ExistingRulesBanner variant="critical" text={coveredText} rules={covering} choices={choices} /> : overlapText ? <ExistingRulesBanner variant="warning" text={overlapText} rules={overlapping} choices={choices} /> : null}
         <Stack direction="horizontal" align="center" gap="condensed" wrap="wrap">
           <Button type="submit" variant="primary">
             Save rule
@@ -248,7 +236,7 @@ export function AutoDoneForm({ ruleId, rules, initialRows, choices, onSaved, onC
           <Button type="button" onClick={onCancel}>
             Cancel
           </Button>
-          {shownError && coveringRules.length === 0 ? <InlineMessage variant="critical">{shownError.text}</InlineMessage> : null}
+          {errorText ? <InlineMessage variant="critical">{errorText}</InlineMessage> : null}
         </Stack>
       </Stack>
     </form>

@@ -3,12 +3,11 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AutoDoneFilter } from '../../ipc/bindings/AutoDoneFilter';
 import type { AutoDoneFilterConditions } from '../../ipc/bindings/AutoDoneFilterConditions';
-import type { AutoDoneOverlap } from '../../ipc/bindings/AutoDoneOverlap';
 import type { BotLookup } from '../../ipc/bindings/BotLookup';
 import { useSessionStore } from '../../store/session-store';
 import { useViewStore } from '../../store/view-store';
 import { installTauriMocks } from '../../test/tauri-mocks';
-import { AUTO_DONE_RULE_COVERED, AUTO_DONE_RULE_EXISTS, AUTO_DONE_RULE_SAVE_FAILED, AUTO_DONE_RULE_TOO_BROAD, describeAutoDoneOverlap } from '../feedback/github-errors';
+import { AUTO_DONE_RULE_EXISTS, AUTO_DONE_RULE_SAVE_FAILED, AUTO_DONE_RULE_TOO_BROAD, describeAutoDoneCovered, describeAutoDoneOverlap } from '../feedback/github-errors';
 import { setAnnouncer } from '../live-region/announce';
 import { SettingsPage } from './settings-page';
 
@@ -43,7 +42,7 @@ describe('the Auto-done rule form', () => {
   let stored: AutoDoneFilter[];
   let saves: { id: number | null; conditions: AutoDoneFilterConditions }[];
   let answer: 'saved' | 'alreadyExists' | 'coveredBy' | 'failed';
-  let overlaps: AutoDoneOverlap[];
+  let overlaps: number[];
   let lookups: string[];
   let lookUp: (login: string) => BotLookup | Promise<BotLookup>;
 
@@ -386,8 +385,8 @@ describe('the Auto-done rule form', () => {
     expect(screen.queryByText(AUTO_DONE_RULE_EXISTS)).not.toBeInTheDocument();
   });
 
-  /** The rule named under the message with this text. */
-  const messageNaming = async (text: string) => within(await screen.findByRole('list', { name: text })).getByRole('listitem');
+  /** The rule named under the banner with this title. */
+  const bannerNaming = async (title: string) => within(await screen.findByRole('list', { name: title })).getByRole('listitem');
 
   it('should keep the form open for a covered rule, name the rule that covers it, and drop the message once that rule is off', async () => {
     answer = 'coveredBy';
@@ -397,20 +396,21 @@ describe('the Auto-done rule form', () => {
     setAnnouncer((message) => spoken.push(message));
     await save(user);
 
-    expect(await messageNaming(AUTO_DONE_RULE_COVERED)).toHaveTextContent(storedSentence);
-    expect(spoken).toEqual([`${AUTO_DONE_RULE_COVERED} ${storedSentence}`]);
+    const { title, next } = describeAutoDoneCovered(false);
+    expect(await bannerNaming(title)).toHaveTextContent(storedSentence);
+    expect(spoken).toEqual([`${title}. ${storedSentence}. ${next}`]);
     expect(screen.getByRole('button', { name: 'Label: Deps' })).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: storedSentence }));
-    await waitFor(() => expect(screen.queryByText(AUTO_DONE_RULE_COVERED)).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText(title)).not.toBeInTheDocument());
   });
 
   it('should warn about an overlapping rule before Save, and still save', async () => {
-    overlaps = [{ ruleId: STORED.id, kind: 'draftExclusionIgnored' }];
+    overlaps = [STORED.id];
     const user = await addRule();
     await toggle(user, 'Label', ['Deps']);
 
-    expect(await messageNaming(describeAutoDoneOverlap('draftExclusionIgnored', 1, 'issues and pull requests'))).toHaveTextContent(storedSentence);
+    expect(await bannerNaming(describeAutoDoneOverlap(false, 1, 'issues and pull requests').title)).toHaveTextContent(storedSentence);
     await save(user);
     await waitFor(() => expect(screen.queryByRole('form')).not.toBeInTheDocument());
     expect(saves).toHaveLength(1);
