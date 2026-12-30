@@ -6,8 +6,10 @@ import { announce } from '../components/live-region/announce';
 import { unavailableReasonNow } from '../inbox/github-availability';
 import { loadHeldItems } from '../inbox/load-held-items';
 import { areAllDone, keysOffering, runTriageAction } from '../inbox/run-triage-action';
+import { resolveItem } from '../inbox/select-items';
 import { copyLink, openLink } from '../ipc/commands';
 import { loadHeldPosts } from '../news/load-held-posts';
+import { hasDetails } from '../components/conversation/details-drawer';
 import { copyItemLink, openItemsOnGithub } from '../components/conversation/open-on-github';
 import { reportLinkCopy } from '../components/copy-notice/copy-notice';
 import { FILTER_BUTTON_ID } from '../components/thread-list/filter-menu';
@@ -144,6 +146,27 @@ function clickOrFocus(selector: string, action: 'click' | 'focus'): boolean {
   const element = document.querySelector<HTMLElement>(selector);
   element?.[action]();
   return element !== null;
+}
+
+/** Shows the details of the open thread. Returns false when it has none. */
+function openDetails(id: string): boolean {
+  const thread = resolveItem(useInboxStore.getState().lookupThreads(), id)?.thread;
+  if (thread === undefined || !hasDetails(thread)) {
+    return false;
+  }
+  useViewStore.getState().openDetails(document.activeElement instanceof HTMLElement ? document.activeElement : null);
+  return true;
+}
+
+/** `d` closes the details drawer too. The drawer is a dialog, and dialogs keep the app's other shortcuts out. */
+function closeDetailsOnKey(event: KeyboardEvent): boolean {
+  const { detailsOpen, closeDetails } = useViewStore.getState();
+  const plain = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
+  if (!detailsOpen || !plain || event.key.toLowerCase() !== 'd' || !usePreferencesStore.getState().singleKeyShortcuts) {
+    return false;
+  }
+  closeDetails();
+  return true;
 }
 
 const TRIAGE_KEYS: ReadonlySet<string> = new Set(['e', 'r', 'b', 'm']);
@@ -304,6 +327,10 @@ export function useKeyboardShortcuts({ onShowShortcuts, onOpenSettings }: UseKey
     }
 
     function handleKeyDown(event: KeyboardEvent) {
+      if (!event.defaultPrevented && closeDetailsOnKey(event)) {
+        event.preventDefault();
+        return;
+      }
       if (event.defaultPrevented || !hasListShortcuts() || !isShortcutEvent(event)) {
         return;
       }
@@ -362,6 +389,12 @@ export function useKeyboardShortcuts({ onShowShortcuts, onOpenSettings }: UseKey
           break;
         case 'h':
           useViewStore.getState().openReminderDialog(id, document.activeElement instanceof HTMLElement ? document.activeElement : null);
+          break;
+        case 'd':
+          // A list row has no Details button, so the key works only where the button is.
+          if (event.shiftKey || !inConversation || !openDetails(id)) {
+            return;
+          }
           break;
         default:
           return;

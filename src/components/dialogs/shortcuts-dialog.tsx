@@ -42,6 +42,7 @@ const THREAD_ACTIONS: Shortcut[] = [
   { keys: ['e'], action: 'Mark as done' },
   { keys: ['r'], action: 'Mark as read' },
   { keys: ['Shift+R'], action: 'Mark as unread' },
+  { keys: ['d'], action: either('Show', "hide the open thread's details") },
   { keys: ['o'], action: 'Open on GitHub' },
   { keys: ['h'], action: 'Set or change reminder' },
   { keys: ['b'], action: 'Bookmark' },

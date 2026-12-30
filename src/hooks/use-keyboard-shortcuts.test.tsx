@@ -992,6 +992,50 @@ describe('useKeyboardShortcuts', () => {
     });
   });
 
+  describe('the details drawer', () => {
+    beforeEach(() => {
+      useInboxStore.setState({ threads: [thread({ id: 'open', title: 'Open thread' }), thread({ id: 'other', title: 'Other thread' }), thread({ id: 'release', title: 'A release', subjectType: 'Release' })] });
+      useViewStore.setState({ openId: 'open', detailsOpen: false });
+    });
+
+    const press = (key: string) => userEvent.keyboard(key);
+
+    const focusConversation = () => act(() => screen.getByRole('region', { name: 'Conversation' }).focus());
+
+    it('should show and hide the details of the open thread on d in the conversation pane, wherever the cursor is', async () => {
+      useViewStore.setState({ focusedId: 'other' });
+      render(<Harness />);
+      focusConversation();
+
+      await press('d');
+
+      expect(useViewStore.getState()).toMatchObject({ openId: 'open', detailsOpen: true });
+
+      await press('d');
+
+      expect(useViewStore.getState().detailsOpen).toBe(false);
+    });
+
+    it.each(['Open thread', 'Other thread'])('should ignore d in the list, on the row "%s"', async (title) => {
+      render(<Harness />);
+      focusRow(title);
+
+      await press('d');
+
+      expect(useViewStore.getState()).toMatchObject({ openId: 'open', detailsOpen: false });
+    });
+
+    it('should ignore d while the open thread has no details', async () => {
+      useViewStore.setState({ openId: 'release' });
+      render(<Harness />);
+      focusConversation();
+
+      await press('d');
+
+      expect(useViewStore.getState().detailsOpen).toBe(false);
+    });
+  });
+
   it('should keep the thread open on Escape in the list', async () => {
     const user = userEvent.setup();
     useViewStore.setState({ openId: 'b' });
