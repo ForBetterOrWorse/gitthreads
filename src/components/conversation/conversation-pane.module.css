@@ -14,18 +14,6 @@
   padding: var(--base-size-16);
 }
 
-/* From this width the timeline puts avatars outside the comment boxes. The box that ends a pull request starts where those boxes do. */
-@container (min-width: 768px) {
-  .endBox {
-    margin-inline-start: calc(var(--base-size-40) + var(--base-size-16) - 3 * var(--borderWidth-thin));
-  }
-
-  /* The merged box's icon tile already pads its start. */
-  .mergedPrompt {
-    margin-inline-start: calc(-3 * var(--borderWidth-thin));
-  }
-}
-
 /*
  * The frame draws the body's focus ring. On the body itself, positioned comments and events would paint over the ring,
  * and a ring drawn inside the scroller would scroll away. The ring is inset because the pane clips anything outside it.
@@ -69,4 +57,17 @@
   border-block-start: var(--borderWidth-thin) solid var(--borderColor-muted);
   color: var(--fgColor-muted);
   font-size: var(--text-body-size-small);
+}
+
+/* From this width the timeline puts avatars outside the comment boxes. The box that ends a pull request starts where those boxes do. */
+@container (min-width: 768px) {
+  .endBox,
+  .footer {
+    margin-inline-start: calc(var(--base-size-40) + var(--base-size-16) - 3 * var(--borderWidth-thin));
+  }
+
+  /* The merged box's icon tile already pads its start. */
+  .mergedPrompt {
+    margin-inline-start: calc(-3 * var(--borderWidth-thin));
+  }
 }
