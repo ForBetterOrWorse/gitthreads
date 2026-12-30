@@ -220,7 +220,10 @@ export function AutoDoneSettings({ headingRef }: AutoDoneSettingsProps) {
   const [deleteFailed, setDeleteFailed] = useState<ReadonlySet<number>>(new Set());
   const [confirming, setConfirming] = useState<AutoDoneFilter | null>(null);
   const [form, setForm] = useState<OpenForm | null>(null);
-  /** Filled when the page opens with no rules. Adding a rule manually clears the list; adding a suggestion removes only that suggestion. */
+  /**
+   * Filled when the page opens with no rules. Adding a suggestion removes only that one. Add rule and any save from the form clear the
+   * list, so a suggestion is never offered beside a rule that could cover it.
+   */
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
   const [suggestionFailed, setSuggestionFailed] = useState<string | null>(null);
   const addingRef = useRef(false);
@@ -324,8 +327,9 @@ export function AutoDoneSettings({ headingRef }: AutoDoneSettingsProps) {
       </li>
     ) : null;
 
+  // Hidden while the form is open. An added suggestion's button disappears, and its rule can't take focus until the form closes.
   const suggestionItem =
-    suggestions.length > 0 ? (
+    suggestions.length > 0 && form === null ? (
       <Stack gap="cozy" padding="normal" className={styles.suggestions}>
         <Title level="box" as="h4" id={suggestionsTitleId}>
           Suggested rules

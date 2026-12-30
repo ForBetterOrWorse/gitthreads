@@ -277,6 +277,21 @@ describe('AutoDoneSettings', () => {
     expect(screen.queryByRole('button', { name: /^Add suggested rule/ })).not.toBeInTheDocument();
   });
 
+  it.each(['Edit', 'Duplicate'])('should hide the remaining suggestions while %s has the form open, and offer them again after Cancel', async (action) => {
+    stored = [];
+    const user = await openEmptyPage();
+    await user.click(suggestion('Merged or closed pull requests authored by bots'));
+    await user.click(await screen.findByRole('button', { name: 'More actions for Pull request is merged or closed, and author is Any bot' }));
+    await user.click(await screen.findByRole('menuitem', { name: action }));
+
+    await screen.findByRole('button', { name: 'Save rule' });
+    expect(screen.queryByRole('button', { name: /^Add suggested rule/ })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(suggestion('Merged or closed pull requests authored by other people')).toBeInTheDocument();
+    expect(suggestion('Merged pull requests authored by you')).toBeInTheDocument();
+  });
+
   it('should not offer suggestions again after leaving and returning to the page', async () => {
     stored = [];
     const user = await openEmptyPage();
