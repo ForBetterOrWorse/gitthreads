@@ -83,7 +83,7 @@ The Auto-done and Desktop alerts switches save to the local database, and a swit
 
 - **A rule that fails to save keeps the form open,** with everything the user chose, and an error beside its buttons. Pressing Save rule again is the retry. The error is about disk space, as for the switches.
 - **A rule equal to another one isn't saved.** The form says so, because the fix is to change a condition.
-- **A rule that an On rule covers isn't saved.** The form names that rule, because the fix is to change a condition here, or to turn off or delete the other rule. The error shows only after Save, since a half-built rule is often covered until its last condition is added.
+- **A rule that an On rule covers isn't saved.** The form names that rule, because the fix is to change a condition here, or to turn off the other rule. The error shows only after Save, since a half-built rule is often covered until its last condition is added.
 - **A rule that fails to delete stays in the list,** with an error under it. Choosing Delete again is the retry.
 - **A failed match count or overlap check shows nothing.** The rule can be saved without either.
 

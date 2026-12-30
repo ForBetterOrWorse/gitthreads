@@ -1,5 +1,5 @@
 import { CopyIcon, KebabHorizontalIcon, PencilIcon, PlusIcon, TrashIcon } from '@primer/octicons-react';
-import { ActionList, ActionMenu, Button, Dialog, IconButton, Stack, Text, ToggleSwitch, VisuallyHidden } from '@primer/react';
+import { ActionList, ActionMenu, Button, Dialog, IconButton, Stack, Text, ToggleSwitch } from '@primer/react';
 import { InlineMessage } from '@primer/react/experimental';
 import { useEffect, useId, useRef, useState, type RefObject } from 'react';
 import { focusAfterLastInput } from '../../hooks/focus-pane';
@@ -76,9 +76,6 @@ function moreButton(id: number): HTMLElement | null {
   return document.querySelector<HTMLElement>(ruleButton(id));
 }
 
-/** Why nothing else can be added or edited while the form is open. */
-const FORM_OPEN = 'Save or cancel the rule you have open first.';
-
 /** With a `ruleId`, the form takes that rule's place. Without one, it is for a new rule and sits after the last rule. */
 type OpenForm = { ruleId: number | null; rows: DraftRow[]; openedBy: string };
 
@@ -110,6 +107,7 @@ function RuleRow({ id, sentence, enabled, saveFailed, deleteFailed, formOpen, on
   const sentenceId = useId();
   const saveErrorId = useId();
   const deleteErrorId = useId();
+  const [menuOpen, setMenuOpen] = useState(false);
   const deleteError = deleteFailed ? AUTO_DONE_RULE_DELETE_FAILED : null;
   useAnnounceOnShow(deleteError);
 
@@ -125,13 +123,14 @@ function RuleRow({ id, sentence, enabled, saveFailed, deleteFailed, formOpen, on
           <Stack.Item shrink={false}>
             <Stack direction="horizontal" align="center" gap="condensed">
               <ToggleSwitch aria-labelledby={sentenceId} aria-describedby={saveFailed ? saveErrorId : undefined} size="small" checked={enabled} onChange={onChange} />
-              <ActionMenu>
+              <ActionMenu open={menuOpen} onOpenChange={(open) => setMenuOpen(open && !formOpen)}>
                 <ActionMenu.Anchor>
                   <IconButton
                     icon={KebabHorizontalIcon}
                     aria-label={`More actions for ${sentenceText(sentence)}`}
                     description="More actions"
                     aria-describedby={deleteFailed ? deleteErrorId : undefined}
+                    aria-disabled={formOpen}
                     data-auto-done-rule={id}
                     variant="invisible"
                     size="small"
@@ -139,13 +138,13 @@ function RuleRow({ id, sentence, enabled, saveFailed, deleteFailed, formOpen, on
                 </ActionMenu.Anchor>
                 <ActionMenu.Overlay align="end" width="small">
                   <ActionList>
-                    <ActionList.Item inactiveText={formOpen ? FORM_OPEN : undefined} onSelect={onEdit}>
+                    <ActionList.Item onSelect={onEdit}>
                       <ActionList.LeadingVisual>
                         <PencilIcon />
                       </ActionList.LeadingVisual>
                       Edit
                     </ActionList.Item>
-                    <ActionList.Item inactiveText={formOpen ? FORM_OPEN : undefined} onSelect={onDuplicate}>
+                    <ActionList.Item onSelect={onDuplicate}>
                       <ActionList.LeadingVisual>
                         <CopyIcon />
                       </ActionList.LeadingVisual>
@@ -229,12 +228,10 @@ export function AutoDoneSettings({ headingRef }: AutoDoneSettingsProps) {
   const focusNextRef = useRef<string | null>(null);
   const rulesTitleId = useId();
   const suggestionsTitleId = useId();
-  const formOpenId = useId();
 
   useEffect(() => {
     if (form === null && focusNextRef.current !== null) {
-      // The rule whose menu opened the form can be deleted while the form is open.
-      focusAfterLastInput(document.querySelector<HTMLElement>(focusNextRef.current) ?? document.querySelector<HTMLElement>(ADD_BUTTON));
+      focusAfterLastInput(document.querySelector<HTMLElement>(focusNextRef.current));
       focusNextRef.current = null;
     }
   }, [form, rules]);
@@ -316,9 +313,7 @@ export function AutoDoneSettings({ headingRef }: AutoDoneSettingsProps) {
     }
     const index = rules.findIndex((rule) => rule.id === id);
     const neighbor = rules[index + 1] ?? rules[index - 1];
-    // The form stands in for the row of the rule being edited, and is all that is left when the last row goes.
-    const inForm = document.querySelector<HTMLElement>('[data-choose]');
-    focusAfterLastInput((neighbor ? moreButton(neighbor.id) : null) ?? inForm ?? headingRef.current);
+    focusAfterLastInput(neighbor ? moreButton(neighbor.id) : headingRef.current);
     setRules((current) => current.filter((rule) => rule.id !== id));
   }
 
@@ -337,23 +332,19 @@ export function AutoDoneSettings({ headingRef }: AutoDoneSettingsProps) {
           title="Rules"
           titleId={rulesTitleId}
           action={
-            <>
-              <Button
-                type="button"
-                leadingVisual={PlusIcon}
-                aria-disabled={form !== null}
-                aria-describedby={form ? formOpenId : undefined}
-                data-auto-done-add
-                onClick={() => {
-                  if (!form) {
-                    setForm({ ruleId: null, rows: newDraft(), openedBy: ADD_BUTTON });
-                  }
-                }}
-              >
-                Add rule
-              </Button>
-              {form ? <VisuallyHidden id={formOpenId}>{FORM_OPEN}</VisuallyHidden> : null}
-            </>
+            <Button
+              type="button"
+              leadingVisual={PlusIcon}
+              aria-disabled={form !== null}
+              data-auto-done-add
+              onClick={() => {
+                if (!form) {
+                  setForm({ ruleId: null, rows: newDraft(), openedBy: ADD_BUTTON });
+                }
+              }}
+            >
+              Add rule
+            </Button>
           }
         >
           {rules.length > 0 || formItem ? (

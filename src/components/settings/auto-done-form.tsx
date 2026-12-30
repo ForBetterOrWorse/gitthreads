@@ -47,7 +47,7 @@ function useDraftAnswer<Question, Answer>(question: Question | null, ask: (quest
   return answered !== null && answered.key === key ? answered.answer : null;
 }
 
-/** `rulesOn` holds the ids of the rules that are on, so switching or deleting one asks again. */
+/** `rulesOn` holds the ids of the rules that are on, so switching one asks again. */
 type OverlapQuestion = { id: number | null; conditions: AutoDoneFilterConditions; rulesOn: number[] };
 
 function askOverlaps({ id, conditions }: OverlapQuestion): Promise<AutoDoneOverlap[]> {
@@ -122,7 +122,7 @@ export function AutoDoneForm({ ruleId, rules, initialRows, choices, onSaved, onC
     const named = rules.filter((rule) => overlaps?.some((overlap) => overlap.kind === kind && overlap.ruleId === rule.id));
     return { text: describeAutoDoneOverlap(kind, named.length), rules: named };
   }).filter((warning) => warning.rules.length > 0);
-  // Turning off or deleting the rule that covers this one lets it be saved.
+  // Turning off the rule that covers this one lets it be saved.
   const coveringRules = rules.filter((rule) => rule.enabled && rule.id === saveError?.coveredBy);
   const shownError = saveError?.coveredBy != null && coveringRules.length === 0 ? null : saveError;
   const description = complete ? describeDraft(rows) : null;
