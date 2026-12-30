@@ -1,6 +1,7 @@
 ---
 date: 2026-12-28
 status: accepted
+amended-by: [2026-12-30-deployment-usual-delay.md]
 ---
 
 # ADR: Find a deployment's environment by requester and time

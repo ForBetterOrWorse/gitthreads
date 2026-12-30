@@ -147,12 +147,13 @@ A deployment that waits for the user's review has subject type `WorkflowRun` and
 
 Checked on public repositories without a token (2026-12-28):
 
-- **Timing.** Three notifications each came 23 to 26 seconds after the `created_at` of the run's deployment job. GitHub creates a job when the jobs it needs are done, so for a protected environment that is when it starts to wait. The job's `status` is `waiting` until it starts.
+- **Timing.** Seven notifications each came 22 to 26 seconds after the `created_at` of the run's deployment job (checked through 2026-12-30). GitHub creates a job when the jobs it needs are done, so for a protected environment that is when it starts to wait. The job's `status` is `waiting` until it starts.
 - **While it waits,** `GET .../actions/runs/{id}/pending_deployments` names the environment. `current_user_can_approve` says whether the review is the user's. `reviewers` can be empty, as when an app guards the environment.
 - **After the review,** `pending_deployments` is empty and `GET .../actions/runs/{id}/approvals` names the environment. An environment with a wait timer adds an entry by `github-actions[bot]` for each job, so an entry by a bot is not a review. A run that only had a timer sent no notification.
 - **The `actor` filter of `GET .../actions/runs`** matches `actor`, who started the run first, not `triggering_actor`.
+- **A re-run** creates its jobs again, with a new `created_at`, and sends a new notification with the same timing (checked 2026-12-30).
 
-Not yet checked against live GitHub: a `pending_deployments` answer with `current_user_can_approve: true`, and who the title names after a re-run.
+Not yet checked against live GitHub: who the title names when someone other than the first requester re-runs a run.
 
 ## 4. Release notes over REST
 
