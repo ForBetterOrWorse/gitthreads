@@ -284,7 +284,7 @@ export function AutoDoneSettings({ headingRef }: AutoDoneSettingsProps) {
     } finally {
       addingRef.current = false;
     }
-    if (result.kind === 'alreadyExists') {
+    if (result.kind !== 'saved') {
       throw new Error('Suggestions show only while there are no rules');
     }
     setSuggesting(false);

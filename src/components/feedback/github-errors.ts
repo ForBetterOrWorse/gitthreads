@@ -603,6 +603,9 @@ export const AUTO_DONE_RULE_SAVE_FAILED = "Couldn't save this rule. Free up disk
 
 export const AUTO_DONE_RULE_EXISTS = 'Another rule already has these conditions. Change at least one condition to save this rule.';
 
+/** Shown when saving a rule that would do nothing. The rule it names comes after. */
+export const AUTO_DONE_RULE_COVERED = "A rule that's on already matches everything this rule would. Change at least one condition to save this rule.";
+
 export const AUTO_DONE_RULE_TOO_BROAD = 'This rule would match almost every thread. Add a label or repository, or choose only some of the types or statuses.';
 
 /** Shown on a condition of the rule form that has no value. */

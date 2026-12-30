@@ -57,6 +57,7 @@ const APP_COMMANDS: &[&str] = &[
     "delete_auto_done_rule",
     "get_auto_done_choices",
     "count_auto_done_matches",
+    "check_auto_done_overlaps",
     "look_up_bot",
     "export_data",
     "import_data",

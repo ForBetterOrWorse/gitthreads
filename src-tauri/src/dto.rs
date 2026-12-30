@@ -310,6 +310,35 @@ pub enum AutoDoneFilterSave {
     },
     /// Another rule has these conditions, and nothing changed.
     AlreadyExists,
+    /// An On rule already matches everything these conditions match, and nothing changed.
+    #[serde(rename_all = "camelCase")]
+    CoveredBy {
+        #[ts(type = "number")]
+        rule_id: i64,
+    },
+}
+
+/// Another On rule that a draft shares threads with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct AutoDoneOverlap {
+    #[ts(type = "number")]
+    pub rule_id: i64,
+    pub kind: AutoDoneOverlapKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum AutoDoneOverlapKind {
+    /// The draft matches everything the other rule matches.
+    Covers,
+    /// One hides threads until a person responds and the other hides them from then on, so together
+    /// they keep threads hidden after a response.
+    HidesResponses,
+    /// Some threads can match both.
+    Overlaps,
 }
 
 /// What the stored threads offer to pick from when building an Auto-done rule. Each list is sorted
@@ -472,6 +501,16 @@ pub enum AutoDoneFilterStatus {
     Closed,
 }
 
+impl AutoDoneFilterStatus {
+    pub const ALL: [Self; 5] = [
+        Self::New,
+        Self::Open,
+        Self::Draft,
+        Self::Merged,
+        Self::Closed,
+    ];
+}
+
 /// A rule's conditions, checked and in canonical form, so equal rules have identical JSON.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CanonicalAutoDoneFilter(AutoDoneFilterConditions);
@@ -510,15 +549,9 @@ impl CanonicalAutoDoneFilter {
                     narrowed |= values.len() == 1;
                 }
                 AutoDoneFilterCondition::Status { values, .. } => {
-                    narrowed |= [
-                        AutoDoneFilterStatus::New,
-                        AutoDoneFilterStatus::Open,
-                        AutoDoneFilterStatus::Draft,
-                        AutoDoneFilterStatus::Merged,
-                        AutoDoneFilterStatus::Closed,
-                    ]
-                    .iter()
-                    .any(|status| !values.contains(status));
+                    narrowed |= AutoDoneFilterStatus::ALL
+                        .iter()
+                        .any(|status| !values.contains(status));
                 }
             }
         }

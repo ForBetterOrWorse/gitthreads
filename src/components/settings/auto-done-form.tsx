@@ -9,7 +9,7 @@ import type { AutoDoneFilterChoices } from '../../ipc/bindings/AutoDoneFilterCho
 import type { AutoDoneFilterConditions } from '../../ipc/bindings/AutoDoneFilterConditions';
 import type { AutoDoneFilterSave } from '../../ipc/bindings/AutoDoneFilterSave';
 import { countAutoDoneMatches, saveAutoDoneRule } from '../../ipc/commands';
-import { AUTO_DONE_RULE_EXISTS, AUTO_DONE_RULE_SAVE_FAILED } from '../feedback/github-errors';
+import { AUTO_DONE_RULE_COVERED, AUTO_DONE_RULE_EXISTS, AUTO_DONE_RULE_SAVE_FAILED } from '../feedback/github-errors';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
 import { conditionsFromDraft, describeDraft, describeMatches, draftProblems, emptyRow, isComplete, replaceRow, type DraftRow, type StillShown } from './auto-done-draft';
 import styles from './auto-done-form.module.css';
@@ -162,6 +162,8 @@ export function AutoDoneForm({ ruleId, initialRows, choices, onSaved, onCancel }
     }
     if (result.kind === 'alreadyExists') {
       setSaveError(AUTO_DONE_RULE_EXISTS);
+    } else if (result.kind === 'coveredBy') {
+      setSaveError(AUTO_DONE_RULE_COVERED);
     } else {
       onSaved(result.rule);
     }

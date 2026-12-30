@@ -323,6 +323,7 @@ pub fn run() {
             commands::settings::delete_auto_done_rule,
             commands::settings::get_auto_done_choices,
             commands::settings::count_auto_done_matches,
+            commands::settings::check_auto_done_overlaps,
             commands::settings::look_up_bot,
             commands::backup::export_data,
             commands::backup::import_data,
