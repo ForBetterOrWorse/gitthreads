@@ -14,6 +14,15 @@ A rule is a set of conditions on the author, label, repository, type, and status
 - **The form looks apart from the saved rules.** Add rule and Duplicate open it in its own section under the list. Edit opens it in the rule's place, on a different background, because showing the rule in the list and in the form at once is confusing. Only one form is open at a time, and Add rule is hidden until it closes.
 - **Opening the form moves focus to its heading,** so a screen reader says which form opened and reads on through the conditions already filled in. Cancel returns focus to the button that opened it, and Save moves focus to the saved rule's menu button.
 
+## Order of the rules
+
+The app sorts the list, and the user can't reorder it. Order never changes what a rule does, so arranging rules by hand would be work with no effect.
+
+- **Related rules sit together.** Rules that include a repository come first, grouped by repository, then rules that include a label, then the rest by author. Repository comes before label because it says most about where a rule applies. Excluding a repository or label doesn't place a rule in that group, because such a rule covers everything else.
+- **Each rule's sentence starts with what groups it,** so the user can see the grouping down the left edge without headings. Excluded repositories and labels come last. Every condition is a plain name followed by its colored values, so a value looks the same in every rule. The form keeps its own order, with the conditions every rule needs first.
+- **The list is sorted only when the page opens.** A new rule stays at the bottom and an edited one stays in place until the user leaves, so a rule never moves right after they save it.
+- **Turning a rule On or Off doesn't move it.**
+
 ## Rules beside each other
 
 Every rule does the same thing, so rules never conflict, and no rule takes priority over another. What a second rule can do is make the first one pointless, or hide threads that the first one was meant to keep.

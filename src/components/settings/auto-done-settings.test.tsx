@@ -24,7 +24,7 @@ function rule(id: number, label: string): AutoDoneFilter {
   };
 }
 
-const sentence = (label: string) => `Type is issue or pull request, label is ${label}, and author is Any bot`;
+const sentence = (label: string) => `Label is ${label}, author is Any bot, and type is issue or pull request`;
 const moreName = (label: string) => `More actions for ${sentence(label)}`;
 
 describe('AutoDoneSettings', () => {
@@ -223,7 +223,7 @@ describe('AutoDoneSettings', () => {
     const added = 'Merged or closed pull requests authored by bots';
     await user.click(suggestion(added));
 
-    await waitFor(() => expect(screen.getByRole('button', { name: 'More actions for Pull request is merged or closed, and author is Any bot' })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'More actions for Author is Any bot, type is pull request, and status is merged or closed' })).toHaveFocus());
     expect(screen.queryByRole('button', { name: `Add suggested rule: ${added}` })).not.toBeInTheDocument();
     expect(suggestion('Merged or closed pull requests authored by other people')).toBeInTheDocument();
     expect(suggestion('Merged pull requests authored by you')).toBeInTheDocument();
@@ -254,7 +254,7 @@ describe('AutoDoneSettings', () => {
     const user = await openEmptyPage();
     const added = 'Merged pull requests authored by you';
     await user.click(suggestion(added));
-    await user.click(await screen.findByRole('button', { name: 'More actions for Pull request is merged, and author is You' }));
+    await user.click(await screen.findByRole('button', { name: 'More actions for Author is You, type is pull request, and status is merged' }));
     await user.click(await screen.findByRole('menuitem', { name: 'Delete' }));
     await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Delete' }));
 
@@ -268,7 +268,7 @@ describe('AutoDoneSettings', () => {
     stored = [];
     const user = await openEmptyPage();
     await user.click(suggestion('Merged or closed pull requests authored by bots'));
-    await screen.findByRole('button', { name: 'More actions for Pull request is merged or closed, and author is Any bot' });
+    await screen.findByRole('button', { name: 'More actions for Author is Any bot, type is pull request, and status is merged or closed' });
 
     await user.click(screen.getByRole('button', { name: 'Add rule' }));
 
@@ -281,7 +281,7 @@ describe('AutoDoneSettings', () => {
     stored = [];
     const user = await openEmptyPage();
     await user.click(suggestion('Merged or closed pull requests authored by bots'));
-    await user.click(await screen.findByRole('button', { name: 'More actions for Pull request is merged or closed, and author is Any bot' }));
+    await user.click(await screen.findByRole('button', { name: 'More actions for Author is Any bot, type is pull request, and status is merged or closed' }));
     await user.click(await screen.findByRole('menuitem', { name: action }));
 
     await screen.findByRole('button', { name: 'Save rule' });
@@ -296,14 +296,32 @@ describe('AutoDoneSettings', () => {
     stored = [];
     const user = await openEmptyPage();
     await user.click(suggestion('Merged or closed pull requests authored by bots'));
-    await screen.findByRole('button', { name: 'More actions for Pull request is merged or closed, and author is Any bot' });
+    await screen.findByRole('button', { name: 'More actions for Author is Any bot, type is pull request, and status is merged or closed' });
 
     await user.click(screen.getByRole('treeitem', { name: 'General' }));
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Add rule', hidden: true })).not.toBeInTheDocument());
     await user.click(screen.getByRole('treeitem', { name: 'Auto-done' }));
 
-    await screen.findByRole('button', { name: 'More actions for Pull request is merged or closed, and author is Any bot' });
+    await screen.findByRole('button', { name: 'More actions for Author is Any bot, type is pull request, and status is merged or closed' });
     expect(screen.queryByRole('button', { name: /^Add suggested rule/ })).not.toBeInTheDocument();
+  });
+
+  it('should keep a new rule last until the user leaves and returns, then sort it', async () => {
+    stored = [rule(1, 'one'), rule(2, 'two')];
+    const user = await openPage();
+    const moreButtons = () => screen.getAllByRole('button', { name: /^More actions for/ }).map((button) => button.getAttribute('aria-label'));
+
+    await user.click(screen.getByRole('button', { name: moreName('one') }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Duplicate' }));
+    await user.click(await screen.findByRole('button', { name: 'Save rule' }));
+    await waitFor(() => expect(moreButtons()).toEqual([moreName('one'), moreName('two'), moreName('one')]));
+
+    await user.click(screen.getByRole('treeitem', { name: 'General' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Add rule', hidden: true })).not.toBeInTheDocument());
+    await user.click(screen.getByRole('treeitem', { name: 'Auto-done' }));
+
+    await screen.findByRole('button', { name: 'Add rule' });
+    expect(moreButtons()).toEqual([moreName('one'), moreName('one'), moreName('two')]);
   });
 
   it('should keep a suggestion that fails to save, say why, and add it on a later press', async () => {
@@ -319,7 +337,7 @@ describe('AutoDoneSettings', () => {
     failing = false;
     await user.click(add);
 
-    expect(await screen.findByRole('button', { name: 'Pull request is merged, and author is You' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Author is You, type is pull request, and status is merged' })).toBeInTheDocument();
     expect(screen.queryByText(AUTO_DONE_RULE_SAVE_FAILED)).not.toBeInTheDocument();
   });
 });

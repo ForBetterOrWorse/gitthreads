@@ -3,6 +3,7 @@ import type { AutoDoneFilterChoices } from '../../ipc/bindings/AutoDoneFilterCho
 import type { AutoDoneFilterCondition } from '../../ipc/bindings/AutoDoneFilterCondition';
 import type { AutoDoneFilterConditions } from '../../ipc/bindings/AutoDoneFilterConditions';
 import type { AutoDoneFilterGroup } from '../../ipc/bindings/AutoDoneFilterGroup';
+import type { AutoDoneFilterOp } from '../../ipc/bindings/AutoDoneFilterOp';
 import type { AutoDoneFilterRepository } from '../../ipc/bindings/AutoDoneFilterRepository';
 import type { AutoDoneFilterStatus } from '../../ipc/bindings/AutoDoneFilterStatus';
 import type { AutoDoneFilterType } from '../../ipc/bindings/AutoDoneFilterType';
@@ -63,7 +64,7 @@ export function repositoryName(value: AutoDoneFilterRepository, choices: AutoDon
   return `${cased(value.owner, owners)}/*`;
 }
 
-function negatable(field: 'label' | 'repository', op: 'any' | 'none', names: string[]): SentencePart[] {
+function negatable(field: 'label' | 'repository', op: AutoDoneFilterOp, names: string[]): SentencePart[] {
   return [plain(`${field} ${op === 'any' ? 'is' : "isn't"} `), ...either(field, names)];
 }
 
@@ -72,12 +73,15 @@ export function sentenceText(parts: SentencePart[]): string {
   return parts.map((part) => part.text).join('');
 }
 
-/** An Auto-done rule in words, without a period at the end. */
+/**
+ * An Auto-done rule in words, without a period at the end. It starts with what the list groups the rule by: a repository, then a label,
+ * then the authors. Excluded repositories and labels don't affect the grouping, so they come last.
+ */
 export function describeAutoDoneRule({ conditions }: AutoDoneFilterConditions, choices: AutoDoneFilterChoices): SentencePart[] {
   let types: AutoDoneFilterType[] = [];
   let statuses: AutoDoneFilterStatus[] = [];
-  const labels: SentencePart[][] = [];
-  const repositories: SentencePart[][] = [];
+  const labels: Record<AutoDoneFilterOp, SentencePart[][]> = { any: [], none: [] };
+  const repositories: Record<AutoDoneFilterOp, SentencePart[][]> = { any: [], none: [] };
   let authors: string[] = [];
   let exceptAuthors: string[] = [];
 
@@ -90,7 +94,7 @@ export function describeAutoDoneRule({ conditions }: AutoDoneFilterConditions, c
         statuses = condition.values;
         break;
       case 'label':
-        labels.push(
+        labels[condition.op].push(
           negatable(
             'label',
             condition.op,
@@ -99,7 +103,7 @@ export function describeAutoDoneRule({ conditions }: AutoDoneFilterConditions, c
         );
         break;
       case 'repository':
-        repositories.push(
+        repositories[condition.op].push(
           negatable(
             'repository',
             condition.op,
@@ -117,27 +121,26 @@ export function describeAutoDoneRule({ conditions }: AutoDoneFilterConditions, c
     }
   });
 
-  const clauses: SentencePart[][] = [];
+  const clauses: SentencePart[][] = [...repositories.any, ...labels.any, [plain('author is '), ...either('author', authors), ...(exceptAuthors.length > 0 ? [plain(' except '), ...either('author', exceptAuthors)] : [])]];
+  // A rule for merged threads alone covers only pull requests, whatever its types.
+  const coveredTypes: AutoDoneFilterType[] = statuses.length > 0 && statuses.every(isPullRequestOnly) ? ['pull-request'] : types;
+  clauses.push([
+    plain('type is '),
+    ...either(
+      'type',
+      coveredTypes.map((type) => TYPE_WORDS[type])
+    ),
+  ]);
   if (statuses.length > 0) {
-    // The types are the subject of the sentence, so they read as plain words.
-    const subjects = statuses.every(isPullRequestOnly) ? ['pull request'] : types.map((type) => TYPE_WORDS[type]);
     clauses.push([
-      plain(`${sentenceText(either('type', subjects))} is `),
+      plain('status is '),
       ...either(
         'status',
         statuses.map((status) => STATUS_WORDS[status])
       ),
     ]);
-  } else {
-    clauses.push([
-      plain('type is '),
-      ...either(
-        'type',
-        types.map((type) => TYPE_WORDS[type])
-      ),
-    ]);
   }
-  clauses.push(...labels, ...repositories, [plain('author is '), ...either('author', authors), ...(exceptAuthors.length > 0 ? [plain(' except '), ...either('author', exceptAuthors)] : [])]);
+  clauses.push(...repositories.none, ...labels.none);
 
   // A rule always has a type and an author, so there are at least two clauses, and each starts with plain words.
   const [first, ...rest] = clauses.flatMap((clause, index) => (index === 0 ? clause : [plain(index === clauses.length - 1 ? ', and ' : ', '), ...clause]));
