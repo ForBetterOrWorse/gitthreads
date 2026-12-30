@@ -657,6 +657,63 @@ mod tests {
     }
 
     #[test]
+    fn should_keep_open_rules_covering_threads_without_replies_after_migrating_from_schema_15() {
+        let rule = |narrowing: &str, statuses: &str| {
+            format!(
+                r#"{{"match":"all","conditions":[{{"field":"author","op":"any","values":[{{"group":"bots"}}]}},{narrowing}{{"field":"type","op":"any","values":["issue","pull-request"]}},{{"field":"status","op":"any","values":[{statuses}]}}]}}"#
+            )
+        };
+        let label = r#"{"field":"label","op":"any","values":["open"]},"#;
+        let (early, late) = ("2026-11-01T00:00:00Z", "2026-11-02T00:00:00Z");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v15.sqlite3");
+        {
+            let conn = Connection::open(&path).unwrap();
+            for sql in &MIGRATIONS[..15] {
+                conn.execute_batch(sql).unwrap();
+            }
+            for (conditions, enabled, since) in [
+                (rule("", r#""open","merged""#), true, early),
+                (rule(label, r#""closed""#), true, early),
+                // These two become equal.
+                (rule(label, r#""open""#), true, early),
+                (rule(label, r#""new","open""#), false, late),
+            ] {
+                conn.execute(
+                    "INSERT INTO auto_done_filter (conditions, enabled, active_since)
+                     VALUES (?1, ?2, ?3)",
+                    rusqlite::params![conditions, enabled, since],
+                )
+                .unwrap();
+            }
+            conn.pragma_update(None, "user_version", 15).unwrap();
+        }
+
+        let conn = open(&path).unwrap();
+
+        let rules: Vec<(String, bool, String)> = conn
+            .prepare("SELECT conditions, enabled, active_since FROM auto_done_filter ORDER BY id")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            rules,
+            [
+                (rule("", r#""new","open","merged""#), true, early.to_owned()),
+                (rule(label, r#""closed""#), true, early.to_owned()),
+                (rule(label, r#""new","open""#), true, early.to_owned()),
+            ]
+        );
+        for (conditions, ..) in rules {
+            let parsed = serde_json::from_str(&conditions).unwrap();
+            let canonical = crate::dto::CanonicalAutoDoneFilter::new(parsed).unwrap();
+            assert_eq!(canonical.to_json(), conditions);
+        }
+    }
+
+    #[test]
     fn should_keep_queued_actions_as_the_users_with_no_failures_after_migrating() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("v8.sqlite3");

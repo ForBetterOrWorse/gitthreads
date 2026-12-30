@@ -19,14 +19,15 @@ A rule is a set of conditions on the author, label, repository, type, and status
 - **Every thread's author is exactly one of You, Other people, or Any bot.** The user can also name a person or a bot, or exclude one. Excluding authors only takes away from the authors a rule includes, because on its own it would match the user's own threads.
 - **The user can add a bot GitHub doesn't confirm,** because a private bot owned by an organization can be invisible to the user's token (`docs/error-handling.md`, "Auto-done rules").
 - **There is no "pull requests I took part in",** because GitHub's `reason` keeps only one reason by priority, so taking part and watching can't be told apart.
-- **Open, draft, merged, and closed don't overlap,** as in the Filter menu. Newly opened overlaps open and draft, because a draft is still a new thread the user chose not to see. A closed draft has none of these statuses, so only a rule with no status condition marks it Done.
+- **An open thread is newly opened until a person responds, and then opened with responses.** A response is a comment or a review. Choosing both statuses covers every open thread that isn't a draft, whenever it was opened.
+- **Newly opened includes drafts, and opened with responses doesn't.** A draft nobody has responded to is still a new thread the user chose not to see. Draft covers every open draft. A closed draft has none of these statuses, so only a rule with no status condition marks it Done.
 - **Unknown labels match no label condition,** not even one that excludes a label, so the app never hides a thread on missing data.
 
 ## Newly opened
 
-A rule for newly opened threads marks one Done as soon as the app checks it, so the user never sees it. It exists for threads that are noise until someone acts. It covers only threads opened after the rule was turned on. Otherwise a push to an old pull request with no replies would hide it.
+A rule for newly opened threads marks one Done as soon as the app checks it, so the user never sees it. It exists for threads that are noise until someone acts. Without opened with responses beside it, it covers only threads opened after the rule was turned on. Otherwise a push to an old pull request with no replies would hide it.
 
-- **It hides only the opening.** Once a person comments or reviews, the thread lists as usual. A rule with any other status, or none, marks the thread Done again after each update, which is how the user mutes a kind of thread without unsubscribing.
+- **It hides only the opening.** Once a person comments or reviews, the thread lists as usual. A rule that also has opened with responses, or that has no status, marks the thread Done again after each update, which is how the user mutes a kind of thread without unsubscribing.
 - **Bot comments don't bring a thread back.** A coverage or CI bot often comments on a new Dependabot pull request within a minute, before the app's first check of it.
 
 ## What keeps a matching thread
@@ -47,7 +48,7 @@ A rule for newly opened threads marks one Done as soon as the app checks it, so 
 - An open thread kept only for a request the user read on github.com has no item in Need attention to clear, so it stays until the user marks it Done.
 - On an open, unread thread, the app reads back only to the last read. A request the user read on github.com before that can be missed, and a rule then marks the thread Done.
 - A label added after the thread was listed applies when GitHub updates the thread for it. Until then the thread shows and can alert. Removing a label brings a Done thread back only on its next real update.
-- A row made only of CI notifications has no labels and no opening time, so a label condition or the newly opened status never matches it. Its new activity is the run's own time, so a rule turned On after the last run doesn't match a later close.
+- A row made only of CI notifications has no labels and no opening time, so a label condition or the newly opened status alone never matches it. Its new activity is the run's own time, so a rule turned On after the last run doesn't match a later close.
 - A new CI run on an open pull request that a rule marked Done can bring the row back until the pull request's next full check.
 - A listed thread that closes stays in the list until its next check runs, which can wait on the request budget.
 - While the window is hidden, a run that finishes after the user's own merge doesn't mark Done a row whose own notification still says open. That happens once the window shows.

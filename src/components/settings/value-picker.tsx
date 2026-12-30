@@ -60,7 +60,7 @@ type ChooseProps = {
 };
 
 /** A short, fixed list, so a menu with no search. */
-function ShortListPicker({ field, anchor, open, onOpenChange, selection, options, onSelect, choices }: ChooseProps & { field: 'type' | 'status'; options: string[] }) {
+function ShortListPicker({ field, anchor, open, onOpenChange, selection, options, descriptions, onSelect, choices }: ChooseProps & { field: 'type' | 'status'; options: string[]; descriptions: Partial<Record<string, string>> }) {
   function toggle(option: string) {
     onSelect(selection.includes(option) ? selection.filter((value) => value !== option) : options.filter((value) => value === option || selection.includes(value)));
   }
@@ -70,7 +70,7 @@ function ShortListPicker({ field, anchor, open, onOpenChange, selection, options
       <ActionMenu.Button type="button" size="small" block labelWrap alignContent="start" aria-label={anchor.name} aria-describedby={anchor.describedBy} data-choose>
         {anchor.children}
       </ActionMenu.Button>
-      <ActionMenu.Overlay width="small">
+      <ActionMenu.Overlay width={field === 'status' ? 'medium' : 'small'}>
         <ActionList selectionVariant="multiple">
           {options.map((option) => (
             <ActionList.Item
@@ -83,6 +83,7 @@ function ShortListPicker({ field, anchor, open, onOpenChange, selection, options
               }}
             >
               {valueName(field, option, choices)}
+              {descriptions[option] ? <ActionList.Description variant="block">{descriptions[option]}</ActionList.Description> : null}
             </ActionList.Item>
           ))}
         </ActionList>
@@ -273,6 +274,8 @@ type ValuePickerProps = {
   describedBy: string | undefined;
   values: string[];
   statuses: string[];
+  /** The text under a status's name, by status, for those that need one. */
+  statusDescriptions: Partial<Record<string, string>>;
   choices: AutoDoneFilterChoices;
   onChange: (values: string[]) => void;
 };
@@ -281,7 +284,7 @@ type ValuePickerProps = {
  * One button that shows a condition's values and opens the list to change them.
  * The changes apply when the list closes, because Primer doesn't move an open list when its button grows.
  */
-export function ValuePicker({ field, label, title, describedBy, values, statuses, choices, onChange }: ValuePickerProps) {
+export function ValuePicker({ field, label, title, describedBy, values, statuses, statusDescriptions, choices, onChange }: ValuePickerProps) {
   const [selection, setSelection] = useState<string[] | null>(null);
   const names = values.map((id) => valueName(field, id, choices));
   const shared: ChooseProps = {
@@ -316,5 +319,9 @@ export function ValuePicker({ field, label, title, describedBy, values, statuses
     choices,
   };
 
-  return field === 'type' || field === 'status' ? <ShortListPicker field={field} options={field === 'type' ? TYPES : statuses} {...shared} /> : <SearchPicker field={field} values={values} {...shared} />;
+  return field === 'type' || field === 'status' ? (
+    <ShortListPicker field={field} options={field === 'type' ? TYPES : statuses} descriptions={field === 'status' ? statusDescriptions : {}} {...shared} />
+  ) : (
+    <SearchPicker field={field} values={values} {...shared} />
+  );
 }

@@ -35,9 +35,6 @@ export const TYPES: AutoDoneFilterType[] = ['issue', 'pull-request'];
 
 const STATUSES: AutoDoneFilterStatus[] = ['new', 'open', 'draft', 'merged', 'closed'];
 
-/** Every thread has exactly one of these, so choosing all of them narrows nothing. */
-const STATES: AutoDoneFilterStatus[] = ['open', 'draft', 'merged', 'closed'];
-
 export function emptyRow(key: number, field: DraftField = 'label'): DraftRow {
   return { key, field, op: field === 'except-author' ? 'none' : 'any', values: [] };
 }
@@ -55,6 +52,17 @@ export function statusOptions(draft: DraftRow[]): AutoDoneFilterStatus[] {
   const types = valuesOf(draft, 'type');
   const issuesOnly = types.length === 1 && types[0] === 'issue';
   return issuesOnly ? STATUSES.filter((status) => !isPullRequestOnly(status)) : STATUSES;
+}
+
+/** What the two open statuses cover, which their names alone don't fully say. */
+export function statusDescriptions(draft: DraftRow[]): Partial<Record<string, string>> {
+  const types = valuesOf(draft, 'type') as AutoDoneFilterType[];
+  const subject = types.length === 1 ? PLURALS[types[0]] : 'issues and pull requests';
+  const start = subject.charAt(0).toUpperCase() + subject.slice(1);
+  return {
+    new: `${start} with no responses yet, excluding bot responses.`,
+    open: `${start} with at least one response, excluding bot responses.`,
+  };
 }
 
 /** Puts a changed row in the draft, and drops the chosen statuses that its types rule out. */
@@ -130,8 +138,8 @@ export function conditionsFromDraft(rows: DraftRow[]): AutoDoneFilterConditions 
   return { match: 'all', conditions: rows.map(toCondition) };
 }
 
-function coversEveryState(statuses: string[]): boolean {
-  return STATES.every((state) => statuses.includes(state));
+function coversEveryStatus(statuses: string[]): boolean {
+  return STATUSES.every((status) => statuses.includes(status));
 }
 
 function narrows({ field, op, values }: DraftRow): boolean {
@@ -142,7 +150,7 @@ function narrows({ field, op, values }: DraftRow): boolean {
     case 'type':
       return values.length === 1;
     case 'status':
-      return !coversEveryState(values);
+      return !coversEveryStatus(values);
     default:
       return false;
   }

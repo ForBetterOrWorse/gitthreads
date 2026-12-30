@@ -201,7 +201,7 @@ A notification says nothing about mentions, review requests, or the state of the
 - **Two checks.** A thread updated since its anchor gets a full check, with its timeline back to the anchor (`docs/adr/2026-12-13-read-back-to-anchor.md`). It also reads the pull request's latest reviews, because the timeline leaves out a reply sent on its own to an inline review comment (`docs/adr/2026-12-24-review-thread-replies.md`). Each such reply counts as a comment under its own id. Any other gets a cheap state check. GitHub moves `updated_at` for every event that notifies the user, so a thread not updated since its anchor has no new event to find.
 - **Checks run inside the tick,** so alerts compare the state before and after them.
 - **The check fails open.** When it can't tell whether there was a real update, it counts one, because showing a stale thread costs less than hiding a real one.
-- **Pushes come from the head commit,** not from timeline commit items, which would fill the timeline window and hide the replies that Auto-done's newly opened status depends on.
+- **Pushes come from the head commit,** not from timeline commit items, which would fill the timeline window and hide the replies that Auto-done's newly opened and opened with responses statuses depend on.
 - **A failed batch is split,** because a query that timed out says nothing about any one thread (`docs/adr/2026-12-07-split-failed-batches.md`).
 - **`CHECK_VERSION`.** Any change to what a check writes bumps it, which makes the next launch recheck every live thread.
 

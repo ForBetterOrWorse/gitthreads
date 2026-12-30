@@ -10,7 +10,7 @@ use crate::dto::{
 use crate::news::Source;
 
 pub const BACKUP_FORMAT: &str = "gitthreads-backup";
-pub const BACKUP_VERSION: u32 = 5;
+pub const BACKUP_VERSION: u32 = 6;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

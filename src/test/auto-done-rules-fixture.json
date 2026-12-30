@@ -42,6 +42,14 @@
     {
       "match": "all",
       "conditions": [
+        { "field": "author", "op": "any", "values": [{ "group": "people" }] },
+        { "field": "type", "op": "any", "values": ["issue", "pull-request"] },
+        { "field": "status", "op": "any", "values": ["open", "draft", "merged", "closed"] }
+      ]
+    },
+    {
+      "match": "all",
+      "conditions": [
         { "field": "author", "op": "any", "values": [{ "person": "mona_corp" }, { "bot": "renovate" }] },
         { "field": "type", "op": "any", "values": ["issue", "pull-request"] },
         { "field": "author", "op": "none", "values": [{ "person": "hubot" }] },
@@ -143,14 +151,6 @@
         { "field": "author", "op": "any", "values": [{ "group": "people" }] },
         { "field": "type", "op": "any", "values": ["issue", "pull-request"] },
         { "field": "repository", "op": "none", "values": [{ "owner": "acme" }] }
-      ]
-    },
-    {
-      "match": "all",
-      "conditions": [
-        { "field": "author", "op": "any", "values": [{ "group": "people" }] },
-        { "field": "type", "op": "any", "values": ["issue", "pull-request"] },
-        { "field": "status", "op": "any", "values": ["open", "draft", "merged", "closed"] }
       ]
     },
     {

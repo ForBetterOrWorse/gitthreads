@@ -5,7 +5,7 @@ import { useId } from 'react';
 import type { AutoDoneFilterChoices } from '../../ipc/bindings/AutoDoneFilterChoices';
 import type { AutoDoneFilterOp } from '../../ipc/bindings/AutoDoneFilterOp';
 import { ChoiceMenu } from '../choice-menu';
-import { emptyRow, FIELD_NAMES, isRequired, statusOptions, type DraftField, type DraftRow } from './auto-done-draft';
+import { emptyRow, FIELD_NAMES, isRequired, statusDescriptions, statusOptions, type DraftField, type DraftRow } from './auto-done-draft';
 import styles from './condition-row.module.css';
 import { ValuePicker } from './value-picker';
 
@@ -82,6 +82,7 @@ export function ConditionRow({ row, rows, choices, error, onChange, onRemove }: 
                   describedBy={error ? errorId : undefined}
                   values={row.values}
                   statuses={statusOptions(rows)}
+                  statusDescriptions={statusDescriptions(rows)}
                   choices={choices}
                   onChange={(values) => onChange({ ...row, values })}
                 />

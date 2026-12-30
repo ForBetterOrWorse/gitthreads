@@ -171,7 +171,10 @@ describe('the Auto-done rule form', () => {
     await toggle(user, 'Type', ['Pull request']);
 
     await user.click(picker('Status'));
-    expect((await screen.findAllByRole('menuitemcheckbox')).map((option) => option.textContent)).toEqual(['Newly opened', 'Open', 'Closed']);
+    expect(await screen.findAllByRole('menuitemcheckbox')).toHaveLength(3);
+    for (const name of ['Newly opened', 'Opened with responses', 'Closed']) {
+      expect(screen.getByRole('menuitemcheckbox', { name })).toBeInTheDocument();
+    }
     await user.keyboard('{Escape}');
     await save(user);
 
