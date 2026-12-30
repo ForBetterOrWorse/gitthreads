@@ -60,7 +60,7 @@ type ChooseProps = {
 };
 
 /** A short, fixed list, so a menu with no search. */
-function ShortListPicker({ field, anchor, open, onOpenChange, selection, options, descriptions, onSelect, choices }: ChooseProps & { field: 'type' | 'status'; options: string[]; descriptions: Partial<Record<string, string>> }) {
+function ShortListPicker({ field, anchor, open, onOpenChange, selection, options, descriptions, onSelect, choices }: ChooseProps & { field: 'type' | 'status'; options: string[]; descriptions?: Record<string, string> }) {
   function toggle(option: string) {
     onSelect(selection.includes(option) ? selection.filter((value) => value !== option) : options.filter((value) => value === option || selection.includes(value)));
   }
@@ -83,7 +83,7 @@ function ShortListPicker({ field, anchor, open, onOpenChange, selection, options
               }}
             >
               {valueName(field, option, choices)}
-              {descriptions[option] ? <ActionList.Description variant="block">{descriptions[option]}</ActionList.Description> : null}
+              {descriptions ? <ActionList.Description variant="block">{descriptions[option]}</ActionList.Description> : null}
             </ActionList.Item>
           ))}
         </ActionList>
@@ -274,8 +274,8 @@ type ValuePickerProps = {
   describedBy: string | undefined;
   values: string[];
   statuses: string[];
-  /** The text under a status's name, by status, for those that need one. */
-  statusDescriptions: Partial<Record<string, string>>;
+  /** The text under each status's name. */
+  statusDescriptions: Record<string, string>;
   choices: AutoDoneFilterChoices;
   onChange: (values: string[]) => void;
 };
@@ -320,7 +320,7 @@ export function ValuePicker({ field, label, title, describedBy, values, statuses
   };
 
   return field === 'type' || field === 'status' ? (
-    <ShortListPicker field={field} options={field === 'type' ? TYPES : statuses} descriptions={field === 'status' ? statusDescriptions : {}} {...shared} />
+    <ShortListPicker field={field} options={field === 'type' ? TYPES : statuses} descriptions={field === 'status' ? statusDescriptions : undefined} {...shared} />
   ) : (
     <SearchPicker field={field} values={values} {...shared} />
   );

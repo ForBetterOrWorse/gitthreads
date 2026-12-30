@@ -459,8 +459,8 @@ pub enum AutoDoneFilterType {
     PullRequest,
 }
 
-/// `New` is an open thread, draft or not, that no person has commented on or reviewed. `Open` is one
-/// that a person has, unless it is a draft.
+/// Every thread has exactly one. `New` is an open thread that no person has commented on or reviewed,
+/// `Open` is one that a person has, and `Draft` is an open draft with or without either.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export, export_to = "../../src/ipc/bindings/")]

@@ -50,7 +50,7 @@ describe('the Auto-done rule draft', () => {
 
   it.each<[number, DraftRow[], string]>([
     [12, draft(['people'], ['type', 'pull-request']), 'Matches 12 pull requests in your GitThreads inbox.'],
-    [1, draft(['people'], BOTH, ['status', 'draft']), 'Matches 1 pull request in your GitThreads inbox.'],
+    [1, draft(['people'], BOTH, ['status', 'merged']), 'Matches 1 pull request in your GitThreads inbox.'],
     [1, draft(['people'], BOTH, ['label', 'label:a']), 'Matches 1 issue or pull request in your GitThreads inbox.'],
     [0, draft(['people'], ['type', 'issue']), 'Matches no issues in your GitThreads inbox.'],
   ])('should word %i matches', (count, rows, line) => {

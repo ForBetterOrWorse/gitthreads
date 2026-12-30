@@ -20,7 +20,7 @@ A rule is a set of conditions on the author, label, repository, type, and status
 - **The user can add a bot GitHub doesn't confirm,** because a private bot owned by an organization can be invisible to the user's token (`docs/error-handling.md`, "Auto-done rules").
 - **There is no "pull requests I took part in",** because GitHub's `reason` keeps only one reason by priority, so taking part and watching can't be told apart.
 - **An open thread is newly opened until a person responds, and then opened with responses.** A response is a comment or a review. Choosing both statuses covers every open thread that isn't a draft, whenever it was opened.
-- **Newly opened includes drafts, and opened with responses doesn't.** A draft nobody has responded to is still a new thread the user chose not to see. Draft covers every open draft. A closed draft has none of these statuses, so only a rule with no status condition marks it Done.
+- **Drafts have their own status,** whether or not anyone responded, so a rule hides open drafts only when the user chose Draft or gave no status. A draft can be an issue or a pull request. A closed one counts as closed.
 - **Unknown labels match no label condition,** not even one that excludes a label, so the app never hides a thread on missing data.
 
 ## Newly opened

@@ -188,15 +188,17 @@ fn covers_whatever_replies(
 fn has_status(facts: &AutoDoneFacts, state: SubjectState, status: AutoDoneFilterStatus) -> bool {
     match status {
         AutoDoneFilterStatus::New => {
-            state == SubjectState::Open && facts.opened_at.is_some() && !facts.has_person_reply
+            state == SubjectState::Open
+                && !facts.is_draft
+                && facts.opened_at.is_some()
+                && !facts.has_person_reply
         }
         AutoDoneFilterStatus::Open => {
             state == SubjectState::Open && !facts.is_draft && facts.has_person_reply
         }
         AutoDoneFilterStatus::Draft => state == SubjectState::Open && facts.is_draft,
-        // A draft is unfinished work, even when it was closed.
-        AutoDoneFilterStatus::Merged => state == SubjectState::Merged && !facts.is_draft,
-        AutoDoneFilterStatus::Closed => state == SubjectState::Closed && !facts.is_draft,
+        AutoDoneFilterStatus::Merged => state == SubjectState::Merged,
+        AutoDoneFilterStatus::Closed => state == SubjectState::Closed,
     }
 }
 
@@ -728,17 +730,9 @@ mod tests {
             BOT_PR_CLOSED,
             false,
         ));
-        let mut bot_draft = bot(PullRequest, Closed, false);
-        bot_draft.is_draft = true;
-        cases.push(("bot draft", bot_draft, BOT_PR_CLOSED, false));
-
         let mut no_state = facts(PullRequest, Closed, true);
         no_state.subject_state = None;
         cases.push(("no state", no_state, YOUR_PR_CLOSED, false));
-
-        let mut draft = facts(PullRequest, Closed, true);
-        draft.is_draft = true;
-        cases.push(("draft", draft, YOUR_PR_CLOSED, false));
 
         let mut branch_there = facts(PullRequest, Merged, true);
         branch_there.head_branch_exists = Some(true);
@@ -894,7 +888,7 @@ mod tests {
 
         let mut draft = facts(PullRequest, Open, false);
         draft.is_draft = true;
-        cases.push(("draft PR opened", draft, on(OTHER_PR_OPENED), true));
+        cases.push(("draft PR opened", draft, on(OTHER_PR_OPENED), false));
 
         let mut before = facts(PullRequest, Open, false);
         before.opened_at = Some(BEFORE.to_string());
@@ -957,9 +951,9 @@ mod tests {
                 Some(AFTER),
                 true,
                 false,
-                true,
                 false,
-                true,
+                false,
+                false,
             ),
             (
                 "draft, replied",
@@ -1302,6 +1296,10 @@ mod tests {
             is_draft: true,
             ..pr(state)
         };
+        let draft_issue = || AutoDoneFacts {
+            is_draft: true,
+            ..facts(Issue, Open, false)
+        };
         let replied = || AutoDoneFacts {
             has_person_reply: true,
             ..pr(Open)
@@ -1497,27 +1495,15 @@ mod tests {
             ("open, closed", status("open"), pr(Closed), false),
             ("draft", status("draft"), draft(Open), true),
             ("draft, ready", status("draft"), pr(Open), false),
-            ("draft, closed draft", status("draft"), draft(Closed), false),
+            ("draft, closed", status("draft"), pr(Closed), false),
+            ("draft, an issue", status("draft"), draft_issue(), true),
             ("merged, closed", status("merged"), pr(Closed), false),
-            ("merged, draft", status("merged"), draft(Merged), false),
             ("closed, merged", status("closed"), pr(Merged), false),
-            (
-                "closed, closed draft",
-                status("closed"),
-                draft(Closed),
-                false,
-            ),
             ("new", status("new"), pr(Open), true),
-            ("new, a draft", status("new"), draft(Open), true),
+            ("new, a draft", status("new"), draft(Open), false),
             ("new, replied to", status("new"), replied(), false),
             ("new, opening unknown", status("new"), not_opened(), false),
             ("new, closed", status("new"), pr(Closed), false),
-            (
-                "no status, closed draft",
-                kind("pull-request"),
-                draft(Closed),
-                true,
-            ),
             ("no status, no state", label("none"), no_state(), false),
             (
                 "no type, discussion",

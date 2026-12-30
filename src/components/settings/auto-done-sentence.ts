@@ -11,9 +11,9 @@ export const TYPE_WORDS: Record<AutoDoneFilterType, string> = { issue: 'issue', 
 export const STATUS_WORDS: Record<AutoDoneFilterStatus, string> = { new: 'newly opened', open: 'opened with responses', draft: 'draft', merged: 'merged', closed: 'closed' };
 const GROUP_WORDS: Record<AutoDoneFilterGroup, string> = { you: 'You', people: 'Other people', bots: 'Any bot' };
 
-/** An issue is never a draft or merged. */
+/** Only a pull request can be merged. */
 export function isPullRequestOnly(status: string): boolean {
-  return status === 'draft' || status === 'merged';
+  return status === 'merged';
 }
 
 export type ValueField = AutoDoneFilterCondition['field'];

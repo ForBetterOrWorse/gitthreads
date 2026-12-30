@@ -45,7 +45,7 @@ describe('describeAutoDoneRule', () => {
       'Pull request is merged, and author is Any bot except dependabot or renovate',
       [by(BOTS), { field: 'author', op: 'none', values: [{ bot: 'dependabot' }, { bot: 'renovate' }] }, { field: 'type', op: 'any', values: ['pull-request'] }, { field: 'status', op: 'any', values: ['merged'] }],
     ],
-    ['Pull request is draft or merged, and author is Any bot', [by(BOTS), BOTH, { field: 'status', op: 'any', values: ['draft', 'merged'] }]],
+    ['Issue or pull request is draft or merged, and author is Any bot', [by(BOTS), BOTH, { field: 'status', op: 'any', values: ['draft', 'merged'] }]],
     ['Pull request is merged, and author is renovate', [by({ bot: 'renovate' }), { field: 'type', op: 'any', values: ['pull-request'] }, { field: 'status', op: 'any', values: ['merged'] }]],
   ])('should say "%s"', (sentence, conditions) => {
     expect(describeRule(conditions)).toBe(sentence);

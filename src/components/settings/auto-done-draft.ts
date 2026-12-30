@@ -47,21 +47,29 @@ function valuesOf(draft: DraftRow[], field: DraftField): string[] {
   return draft.find((row) => row.field === field)?.values ?? [];
 }
 
-/** The statuses that fit the draft's types. An issue is never a draft or merged. */
+/** The statuses that fit the draft's types. An issue is never merged. */
 export function statusOptions(draft: DraftRow[]): AutoDoneFilterStatus[] {
   const types = valuesOf(draft, 'type');
   const issuesOnly = types.length === 1 && types[0] === 'issue';
   return issuesOnly ? STATUSES.filter((status) => !isPullRequestOnly(status)) : STATUSES;
 }
 
-/** What the two open statuses cover, which their names alone don't fully say. */
-export function statusDescriptions(draft: DraftRow[]): Partial<Record<string, string>> {
+/** What each status covers, for the draft's types. */
+export function statusDescriptions(draft: DraftRow[]): Record<AutoDoneFilterStatus, string> {
   const types = valuesOf(draft, 'type') as AutoDoneFilterType[];
-  const subject = types.length === 1 ? PLURALS[types[0]] : 'issues and pull requests';
-  const start = subject.charAt(0).toUpperCase() + subject.slice(1);
+  const noun: Noun = types.length === 1 ? types[0] : 'both';
+  const subject = PLURALS[noun].charAt(0).toUpperCase() + PLURALS[noun].slice(1);
+  const closed: Record<Noun, string> = {
+    issue: 'Closed issues.',
+    'pull-request': 'Pull requests closed without merging.',
+    both: 'Closed issues, and pull requests closed without merging.',
+  };
   return {
-    new: `${start} with no responses yet, excluding bot responses.`,
-    open: `${start} with at least one response, excluding bot responses.`,
+    new: `${subject} with no responses yet, excluding bot responses.`,
+    open: `${subject} with at least one response, excluding bot responses.`,
+    draft: `Open ${PLURALS[noun]} marked as draft, with or without responses.`,
+    merged: 'Pull requests that were merged.',
+    closed: closed[noun],
   };
 }
 
