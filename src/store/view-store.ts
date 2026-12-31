@@ -62,7 +62,7 @@ export type SidebarPage = 'bookmarked' | 'done' | 'priority' | 'repositories';
 /** The Desktop alerts settings pages. Inbox and Done have none, because they have no alert of their own. Reminders has no Sidebar page, because its row shows whenever a reminder exists. */
 export type AlertPage = Exclude<SidebarPage, 'done'> | 'reminders';
 
-export type SettingsSection = 'general' | 'data' | 'permissions' | 'about' | 'replace-token' | 'auto-done' | `alerts-${AlertPage}` | `sidebar-${SidebarPage}`;
+export type SettingsSection = 'general' | 'shortcuts' | 'data' | 'permissions' | 'about' | 'replace-token' | 'auto-done' | `alerts-${AlertPage}` | `sidebar-${SidebarPage}`;
 
 /** One changelog type or blog section. */
 export type NewsKindScope = { source: Source; kind: string };

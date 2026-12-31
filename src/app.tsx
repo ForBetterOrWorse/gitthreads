@@ -27,7 +27,7 @@ import { answerReplaceRequest } from './store/replace-request';
 import { isRestoring, useRestoreStore } from './store/restore-store';
 import { restoreView } from './store/saved-view';
 import { useSessionStore } from './store/session-store';
-import { useViewStore } from './store/view-store';
+import { useViewStore, type SettingsSection } from './store/view-store';
 import { useWindowVisibilityStore } from './store/window-visibility-store';
 
 const PRIMER_COLOR_MODE = { auto: 'auto', light: 'day', dark: 'night', dark_dimmed: 'night' } as const satisfies Record<ColorModePreference, string>;
@@ -50,11 +50,11 @@ function SignedInApp() {
     shortcutsReturnFocusRef.current = returnFocus;
     setShortcutsOpen(true);
   }, []);
-  const openSettings = useCallback((returnFocus: HTMLElement | null) => {
+  const openSettings = useCallback((returnFocus: HTMLElement | null, section: SettingsSection = 'general') => {
     settingsReturnFocusRef.current = returnFocus;
     setShowTokenForOAuth(false);
     setSettingsVisit((visit) => visit + 1);
-    useViewStore.getState().openSettings('general');
+    useViewStore.getState().openSettings(section);
   }, []);
   useKeyboardShortcuts({ onShowShortcuts: openShortcuts, onOpenSettings: openSettings });
 
@@ -121,7 +121,7 @@ function SignedInApp() {
           onClose={() => setShortcutsOpen(false)}
           onOpenSettings={() => {
             setShortcutsOpen(false);
-            openSettings(shortcutsReturnFocusRef.current);
+            openSettings(shortcutsReturnFocusRef.current, 'shortcuts');
           }}
         />
       ) : null}

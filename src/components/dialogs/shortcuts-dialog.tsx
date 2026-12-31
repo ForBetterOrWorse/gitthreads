@@ -47,7 +47,7 @@ function navigationShortcuts(saved: ShortcutKeys): Shortcut[] {
 
 type ShortcutsDialogProps = {
   onClose: () => void;
-  /** Called from the banner shown while keyboard shortcuts are off. The caller closes this dialog and opens Settings. */
+  /** Called from the banner shown while keyboard shortcuts are off. The caller closes this dialog and opens the Keyboard shortcuts page of Settings. */
   onOpenSettings: () => void;
   /** Receives focus when the dialog closes. */
   returnFocusRef: RefObject<HTMLElement | null>;

@@ -1,0 +1,34 @@
+/* As tall as the reset button, so the heading stays put when the button shows. */
+.heading {
+  min-block-size: var(--control-medium-size);
+}
+
+/* One box, as on GitHub's Repositories settings page: group titles and dividers run its full width. */
+.list {
+  overflow: hidden;
+  border: 1px solid var(--borderColor-default);
+  border-radius: var(--borderRadius-medium);
+}
+
+.group {
+  background-color: var(--bgColor-muted);
+}
+
+.rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rows > li {
+  padding: var(--base-size-12) var(--base-size-16);
+}
+
+.rows + .group,
+.rows > li {
+  border-block-start: 1px solid var(--borderColor-default);
+}
+
+.none {
+  color: var(--fgColor-muted);
+}

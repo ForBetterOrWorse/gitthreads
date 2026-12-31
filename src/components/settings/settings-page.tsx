@@ -6,6 +6,7 @@ import { backShortcut } from '../../hooks/use-back-shortcut';
 import { useSessionStore } from '../../store/session-store';
 import { useViewStore, type AlertPage, type SettingsSection, type SidebarPage } from '../../store/view-store';
 import { FadePanel, FadeStack } from '../fade-panel/fade-panel';
+import { KeyboardIcon } from '../keyboard-icon';
 import { PRIORITY_ICONS } from '../nav-icons';
 import { ScrollContent } from '../scroll-content/scroll-content';
 import { SidebarItem } from '../sidebar-tree/sidebar-item';
@@ -17,6 +18,7 @@ import { DataSettings } from './data-settings';
 import { GeneralSettings } from './general-settings';
 import { PermissionsIntro, PermissionsSettings } from './permissions-settings';
 import { ReplaceTokenForm } from './replace-token-form';
+import { ShortcutSettings } from './shortcut-settings';
 import { SidebarIntro, SidebarSettings } from './sidebar-settings';
 import { ConnectionBanner } from './connection-banner';
 import styles from './settings-page.module.css';
@@ -24,6 +26,7 @@ import styles from './settings-page.module.css';
 type Section = { id: SettingsSection; label: string; icon: ReactNode; rulePage?: { kind: 'alerts'; page: AlertPage } | { kind: 'sidebar'; page: SidebarPage } };
 
 const GENERAL: Section = { id: 'general', label: 'General', icon: <GearIcon /> };
+const SHORTCUTS: Section = { id: 'shortcuts', label: 'Keyboard shortcuts', icon: <KeyboardIcon /> };
 const AUTO_DONE: Section = { id: 'auto-done', label: 'Auto-done', icon: <CheckIcon /> };
 const PERMISSIONS: Section = { id: 'permissions', label: 'Permissions', icon: <ShieldLockIcon /> };
 const DATA: Section = { id: 'data', label: 'Data', icon: <DatabaseIcon /> };
@@ -85,7 +88,7 @@ export function SettingsPage({ showTokenForOAuth = false, onBack }: SettingsPage
   const returnScreen = useViewStore((state) => state.settingsReturnScreen);
   const authMethod = useSessionStore((state) => state.session?.authMethod);
   const showToken = authMethod !== 'oauth' || showTokenForOAuth;
-  const sections = [GENERAL, ...SIDEBAR_SECTIONS, ...ALERT_SECTIONS, AUTO_DONE, PERMISSIONS, DATA, ...(showToken ? [REPLACE_TOKEN] : []), ABOUT];
+  const sections = [GENERAL, SHORTCUTS, ...SIDEBAR_SECTIONS, ...ALERT_SECTIONS, AUTO_DONE, PERMISSIONS, DATA, ...(showToken ? [REPLACE_TOKEN] : []), ABOUT];
   const navRef = useRef<HTMLElement>(null);
   const contentRef = useRef<HTMLElement>(null);
   const autoDoneHeadingRef = useRef<HTMLHeadingElement>(null);
@@ -119,6 +122,7 @@ export function SettingsPage({ showTokenForOAuth = false, onBack }: SettingsPage
           <nav ref={navRef} aria-label="Settings sections" className={styles.nav}>
             <TreeView aria-label="Settings sections">
               <SectionItem section={GENERAL} current={section} />
+              <SectionItem section={SHORTCUTS} current={section} />
               <SectionGroup id="sidebar" label="Sidebar" icon={<SidebarExpandIcon />} sections={SIDEBAR_SECTIONS} current={section} />
               <SectionGroup id="alerts" label="Desktop alerts" icon={<BellIcon />} sections={ALERT_SECTIONS} current={section} />
               <SectionItem section={AUTO_DONE} current={section} />
@@ -166,6 +170,8 @@ export function SettingsPage({ showTokenForOAuth = false, onBack }: SettingsPage
                       <PermissionsSettings />
                     ) : id === 'data' ? (
                       <DataSettings />
+                    ) : id === 'shortcuts' ? (
+                      <ShortcutSettings />
                     ) : id === 'about' ? (
                       <AboutSettings />
                     ) : (

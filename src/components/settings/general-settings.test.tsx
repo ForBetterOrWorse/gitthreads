@@ -6,21 +6,7 @@ import { GeneralSettings } from './general-settings';
 
 describe('GeneralSettings', () => {
   beforeEach(() => {
-    usePreferencesStore.setState({ singleKeyShortcuts: false, colorMode: 'auto' });
-  });
-
-  it('should flip the keyboard shortcuts preference when the toggle is switched', async () => {
-    const user = userEvent.setup();
-    render(<GeneralSettings />);
-    const toggle = screen.getByRole('button', { name: 'Keyboard shortcuts' });
-    expect(toggle).toHaveAttribute('aria-pressed', 'false');
-
-    await user.click(toggle);
-    expect(usePreferencesStore.getState().singleKeyShortcuts).toBe(true);
-    expect(toggle).toHaveAttribute('aria-pressed', 'true');
-
-    await user.click(toggle);
-    expect(usePreferencesStore.getState().singleKeyShortcuts).toBe(false);
+    usePreferencesStore.setState({ colorMode: 'auto' });
   });
 
   it.each([
