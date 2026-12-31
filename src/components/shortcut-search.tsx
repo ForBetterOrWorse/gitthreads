@@ -1,8 +1,6 @@
-import { SearchIcon } from '@primer/octicons-react';
-import { Stack, Text, TextInput } from '@primer/react';
+import { Stack, Text } from '@primer/react';
 import type { Ref } from 'react';
-
-const SEARCH_LABEL = 'Search shortcuts by action or key';
+import { SearchField } from './search-field';
 
 type ShortcutSearchProps = {
   value: string;
@@ -12,7 +10,7 @@ type ShortcutSearchProps = {
 
 /** The search field above a list of keyboard shortcuts. */
 export function ShortcutSearch({ value, onChange, ref }: ShortcutSearchProps) {
-  return <TextInput ref={ref} block leadingVisual={SearchIcon} aria-label={SEARCH_LABEL} placeholder={SEARCH_LABEL} value={value} onChange={(event) => onChange(event.target.value)} />;
+  return <SearchField ref={ref} label="Search shortcuts by action or key" value={value} onChange={onChange} />;
 }
 
 export function NoShortcutsFound() {

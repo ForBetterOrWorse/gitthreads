@@ -1,8 +1,8 @@
-import { SearchIcon } from '@primer/octicons-react';
-import { SegmentedControl, Stack, TextInput } from '@primer/react';
+import { SegmentedControl, Stack } from '@primer/react';
 import { KeybindingHint } from '@primer/react/experimental';
 import { useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { useShortcutKey } from '../../hooks/use-shortcut-key';
+import { SearchField } from '../search-field';
 import styles from './search-box.module.css';
 
 /** Finds the search field of whichever list is shown, so the search shortcut works on every list screen. */
@@ -62,18 +62,7 @@ export function SearchBox({ value, onChange, placeholder, scope, onExit, trailin
     <Stack gap="none" paddingBlock="condensed" paddingInline="cozy" className={styles.search} onFocus={handleFocus} onBlur={handleBlur}>
       <Stack direction="horizontal" align="center" gap="condensed">
         <div ref={fieldRef} className={styles.field}>
-          <TextInput
-            block
-            aria-label={placeholder}
-            data-search-field
-            placeholder={placeholder}
-            autoComplete="off"
-            leadingVisual={SearchIcon}
-            trailingVisual={searchKey === null ? undefined : <KeybindingHint keys={searchKey} />}
-            value={value}
-            onChange={(event) => onChange(event.target.value)}
-            onKeyDown={handleKeyDown}
-          />
+          <SearchField label={placeholder} data-search-field autoComplete="off" trailingVisual={searchKey === null ? undefined : <KeybindingHint keys={searchKey} />} value={value} onChange={onChange} onKeyDown={handleKeyDown} />
         </div>
         {trailing}
       </Stack>

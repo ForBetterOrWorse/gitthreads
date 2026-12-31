@@ -87,6 +87,8 @@ describe('SearchBox', () => {
 
     await user.type(screen.getByRole('textbox', { name: 'Search titles and numbers' }), 'fix');
     await user.tab();
+    expect(screen.getByRole('button', { name: 'Clear search' })).toHaveFocus();
+    await user.tab();
     expect(screen.getByRole('button', { name: 'After' })).toHaveFocus();
     await user.tab();
 
@@ -131,5 +133,17 @@ describe('SearchBox', () => {
     await user.keyboard('{Escape}');
 
     expect(onExit).toHaveBeenCalledTimes(2);
+  });
+
+  it('should clear the query with the clear button and keep focus in the field', async () => {
+    const user = userEvent.setup();
+    render(<SearchBox onExit={vi.fn()} trailing={null} />);
+    const input = screen.getByRole('textbox');
+    await user.type(input, 'export');
+
+    await user.click(screen.getByRole('button', { name: 'Clear search' }));
+
+    expect(input).toHaveValue('');
+    expect(input).toHaveFocus();
   });
 });
