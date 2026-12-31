@@ -32,7 +32,7 @@ type Filters = {
 };
 
 /**
- * Announces how many entries the list shows after the user changes the search or a filter, for the inbox, the news screen, and the Keyboard shortcuts page of Settings.
+ * Announces how many entries the list shows after the user changes the search or a filter, for the inbox, the news screen, the Keyboard shortcuts page of Settings, and the Keyboard shortcuts dialog.
  * A sync or a triage action that changes the count says nothing, and neither does opening another list.
  * Pass `null` for `count` while the list is still loading.
  */
