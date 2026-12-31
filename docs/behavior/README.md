@@ -122,7 +122,7 @@ Import merges a backup into the local data and deletes nothing:
 - A bookmark in either place stays a bookmark, on a thread or a news post, and an event read or cleared in either place stays that way.
 - A reminder is added to a thread that has none, and the local one wins when both exist. One the user already opened doesn't alert again.
 - For a thread's read state, Mark as unread, Done, and unsubscribe, the side with newer activity wins, and the local data wins a tie.
-- The backup's alert settings, sidebar choices, theme, shortcuts setting, and keyboard shortcuts replace the local ones. A backup without keyboard shortcuts leaves the current ones alone, and a key the app can't use is dropped. Read project changes comes back On only while the current sign-in has the scope.
+- The backup's alert settings, sidebar choices, theme, zoom, shortcuts setting, and keyboard shortcuts replace the local ones. A backup without keyboard shortcuts or zoom leaves the current ones alone, and a key or zoom level the app can't use is dropped. Read project changes comes back On only while the current sign-in has the scope.
 - An Auto-done rule the user doesn't have is added. For a rule with equal conditions, the backup's On or Off state wins. A rule that Import adds or turns On counts activity from the import time. The On switches of an older backup become rules.
 
 ## Accounts and sign-out
@@ -159,6 +159,17 @@ The app keeps its own default keys: one key does something, and `Shift` with tha
 - **Some keys can't be chosen.** `g` alone starts the two-key shortcuts. Some keys with `Cmd` on macOS, or `Ctrl` elsewhere, belong to the system and text editing. Space presses buttons. `Alt` (Option on macOS) takes only letters and numbers, because it turns a symbol key into another character.
 - **Some keys are fixed:** the arrows, `Enter`, `Tab`, `Esc`, and Back.
 - **Shortcuts with `Cmd` on macOS, or `Ctrl` elsewhere, also work while typing in a field.** This follows from the key, not the action. The others don't, because there they type a character or move the text cursor: Option+A types "å" and Ctrl+A goes to the start of the line on macOS, and Ctrl+Alt types characters on many Windows keyboard layouts.
+
+## Zoom
+
+Zoom makes the whole app larger or smaller, for a user who finds the text too small or wants more on screen. It is a setting in Settings, General, and by default the usual browser keys change it: `Cmd` with `+`, `-`, or `0`, or `Ctrl` on Windows and Linux.
+
+- **Zoom, not a text size.** Text that grew alone would no longer fit thread rows and other parts with a set height. Zoom keeps every proportion.
+- **The smallest window grows with the zoom level,** so the three panes always have the room they need. A window that is too small for the new level grows, and moves only if it would leave the screen. Zooming out doesn't shrink it again.
+- **A small screen limits this.** The window never needs to be larger than the screen, so at the highest levels the panes can be narrower there.
+- **A zoom shortcut shows the new level for a moment,** also at the highest and lowest level, where nothing else would show that the key worked.
+- **Zoom shortcuts can be changed like any other,** and follow the Keyboard shortcuts setting. While their key has `Cmd` (`Ctrl` elsewhere), they also work on the sign-in screen and in dialogs, because a user who can't read the text needs them there too.
+- **Zoom in answers to `Cmd` with `+` and with `=`,** because on many keyboards `+` needs Shift. Another action can still take one of them.
 
 ## Opening Settings
 

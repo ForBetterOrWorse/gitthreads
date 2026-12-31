@@ -118,4 +118,15 @@ describe('keyForAction and actionForKey', () => {
     expect(actionForKey('e', saved)).toBeUndefined();
     expect(keyForAction('unread', saved)).toBe('Shift+R');
   });
+
+  it.each<[string, Partial<Record<ShortcutAction, string | null>>, ShortcutAction | undefined, ShortcutAction | undefined]>([
+    ['its default key', {}, 'zoomIn', 'zoomIn'],
+    ['= saved as its key', { zoomIn: 'Mod+=' }, 'zoomIn', 'zoomIn'],
+    ['another action on =', { done: 'Mod+=' }, 'zoomIn', 'done'],
+    ['another action on +', { done: 'Mod+Plus' }, 'done', undefined],
+    ['no key', { zoomIn: null }, undefined, undefined],
+  ])('should run Zoom in on both + and = with %s', (_name, saved, plus, equals) => {
+    expect(actionForKey('Mod+Plus', saved)).toBe(plus);
+    expect(actionForKey('Mod+=', saved)).toBe(equals);
+  });
 });

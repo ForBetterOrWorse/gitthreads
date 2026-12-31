@@ -12,7 +12,7 @@ import { actionForKey, canFollowG, heldMod, keyForAction, shortcutKey, worksInTe
 import { loadHeldPosts } from '../news/load-held-posts';
 import { hasDetails } from '../components/conversation/details-drawer';
 import { copyItemLink, openItemsOnGithub } from '../components/conversation/open-on-github';
-import { reportLinkCopy } from '../components/copy-notice/copy-notice';
+import { reportLinkCopy } from '../components/notice/notice';
 import { FILTER_BUTTON_ID } from '../components/thread-list/filter-menu';
 import { SEARCH_FIELD_SELECTOR } from '../components/thread-list/search-box';
 import { useNewsStore } from '../store/news-store';
@@ -26,6 +26,7 @@ import { focusPane } from './focus-pane';
 import { isEditableElement } from './is-editable-element';
 import { inboxCursor, newsCursor, stepBack, targetId, targetIds, toggleSelected, unlistedPaneId, type ListCursor } from './list-cursor';
 import { navigateToListScreen } from './navigate-to-list-screen';
+import { changeZoom, isZoomAction } from './use-zoom';
 
 const CONVERSATION_PANE_SELECTOR = '#conversation-pane';
 const NEWS_POST_PANE_SELECTOR = '#news-post-pane';
@@ -39,7 +40,7 @@ type UseKeyboardShortcutsOptions = {
   onOpenSettings: (returnFocus: HTMLElement | null) => void;
 };
 
-/** The screens with a list, where every shortcut works. Settings has none, so only the actions that go to the inbox or the news work there. */
+/** The screens with a list, where every shortcut works. Settings has none, so only zoom and the actions that go to the inbox or the news work there. */
 function hasListShortcuts(): boolean {
   const { screen } = useViewStore.getState();
   return screen === 'inbox' || screen === 'news';
@@ -134,12 +135,12 @@ function closeDetailsOnKey(key: string | null): boolean {
 
 type ActionIn<Group> = { [Action in ShortcutAction]: (typeof SHORTCUT_ACTIONS)[Action]['group'] extends Group ? Action : never }[ShortcutAction];
 /** Actions that work wherever focus is. */
-type CaptureAction = ActionIn<'navigation'> | 'copyLink';
+type CaptureAction = ActionIn<'navigation' | 'zoom'> | 'copyLink';
 /** Actions on list items, which a focused component may take the key from first. */
 type ListAction = Exclude<ShortcutAction, CaptureAction>;
 
 function isCaptureAction(action: ShortcutAction): action is CaptureAction {
-  return action === 'copyLink' || SHORTCUT_ACTIONS[action].group === 'navigation';
+  return action === 'copyLink' || SHORTCUT_ACTIONS[action].group !== 'thread';
 }
 
 /** Returns whether it acted. */
@@ -257,9 +258,9 @@ function runNewsAction(action: ListAction, inContent: boolean): boolean {
 
 /**
  * Runs the action of each shortcut (`src/keyboard/shortcut-actions.ts`) on its default key or the one the user chose. Escape, `g` as the start of a two-key shortcut, and the clear chord are fixed keys. Everything but Escape runs only while the keyboard shortcuts preference is on. The arrow keys and `Enter` belong to the thread list.
- * Settings takes only the actions that go to the inbox or the news, which leave the page.
+ * Settings takes only zoom and the actions that go to the inbox or the news, which leave the page.
  *
- * Navigation actions and Copy link run in the capture phase and are stopped there, before any component sees them. Primer's `TreeView` type-ahead would otherwise take them from a focused tree item: it stops every printable key.
+ * Navigation actions, zoom, and Copy link run in the capture phase and are stopped there, before any component sees them. Primer's `TreeView` type-ahead would otherwise take them from a focused tree item: it stops every printable key.
  * Escape and the other thread actions run in the bubble phase and skip keys a component already handled, so the tree keeps its letter type-ahead. It also gets the load new key while nothing new is held.
  */
 export function useKeyboardShortcuts({ onShowShortcuts, onOpenSettings }: UseKeyboardShortcutsOptions) {
@@ -324,12 +325,19 @@ export function useKeyboardShortcuts({ onShowShortcuts, onOpenSettings }: UseKey
         onShowShortcuts(document.activeElement instanceof HTMLElement ? document.activeElement : null);
         return true;
       },
+      zoomIn: () => changeZoom('zoomIn'),
+      zoomOut: () => changeZoom('zoomOut'),
+      resetZoom: () => changeZoom('resetZoom'),
     };
 
     function runCaptureKey(key: string, event: KeyboardEvent): boolean {
       const action = actionFor(key);
       if (action === undefined || !isCaptureAction(action)) {
         return false;
+      }
+      if (isZoomAction(action)) {
+        // `useZoom` handles these, on more screens than this hook runs on.
+        return !worksInTextFields(key) && captureActions[action](event);
       }
       if (!hasListShortcuts() && action !== 'goToInbox' && action !== 'goToNews') {
         return false;

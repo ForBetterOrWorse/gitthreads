@@ -155,6 +155,14 @@ export function keyForAction(action: ShortcutAction, saved: ShortcutKeys): strin
   return actionForKey(defaultKey, saved) === action ? defaultKey : null;
 }
 
+/** On many keyboards "+" is Shift and "=", and people press Cmd+= for "Cmd and +". So Zoom in answers to both when it has one of them, unless another action has the other. */
+const ZOOM_IN_TWINS: ReadonlyMap<string, string> = new Map([
+  ['Mod+=', 'Mod+Plus'],
+  ['Mod+Plus', 'Mod+='],
+]);
+
 export function actionForKey(key: string, saved: ShortcutKeys): ShortcutAction | undefined {
-  return actionsByKey(saved).get(key);
+  const actions = actionsByKey(saved);
+  const twin = ZOOM_IN_TWINS.get(key);
+  return actions.get(key) ?? (twin !== undefined && actions.get(twin) === 'zoomIn' ? 'zoomIn' : undefined);
 }

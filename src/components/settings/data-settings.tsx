@@ -60,7 +60,7 @@ export function DataSettings() {
       const outcome = await importData();
       if (outcome.kind === 'imported') {
         const { summary } = outcome;
-        const { setColorMode, setSingleKeyShortcuts, replaceSidebarRows, replaceShortcutKeys } = usePreferencesStore.getState();
+        const { setColorMode, setSingleKeyShortcuts, replaceSidebarRows, replaceShortcutKeys, setZoom } = usePreferencesStore.getState();
         setColorMode(summary.preferences.colorMode);
         setSingleKeyShortcuts(summary.preferences.singleKeyShortcuts);
         if (summary.preferences.sidebarRows) {
@@ -68,6 +68,9 @@ export function DataSettings() {
         }
         if (summary.preferences.shortcutKeys) {
           replaceShortcutKeys(summary.preferences.shortcutKeys);
+        }
+        if (summary.preferences.zoom !== null) {
+          setZoom(summary.preferences.zoom);
         }
         setResult({ row: 'import', variant: 'success', text: 'Backup imported.' });
       }
@@ -101,7 +104,7 @@ export function DataSettings() {
         />
         <SettingRow
           label="Import data"
-          description="Merge a backup into your current data. No threads are deleted, but the backup's alert, sidebar, theme, and shortcut settings replace yours."
+          description="Merge a backup into your current data. No threads are deleted, but the backup's alert, sidebar, theme, zoom, and shortcut settings replace yours."
           descriptionId={importDescriptionId}
           strong
           control={

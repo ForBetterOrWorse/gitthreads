@@ -1,6 +1,6 @@
 type ShortcutActionInfo = {
   label: string;
-  group: 'thread' | 'navigation';
+  group: 'thread' | 'navigation' | 'zoom';
   /** In the format Primer's `KeybindingHint` takes. `Mod` is Cmd on macOS, Ctrl elsewhere. */
   defaultKey: string;
 };
@@ -31,6 +31,9 @@ export const SHORTCUT_ACTIONS = {
   filterMenu: { label: 'Open the filter menu', group: 'navigation', defaultKey: 'Shift+S' },
   loadNew: { label: 'Load new notifications or posts', group: 'navigation', defaultKey: 'n' },
   showShortcuts: { label: 'Show keyboard shortcuts', group: 'navigation', defaultKey: '?' },
+  zoomIn: { label: 'Zoom in', group: 'zoom', defaultKey: 'Mod+Plus' },
+  zoomOut: { label: 'Zoom out', group: 'zoom', defaultKey: 'Mod+-' },
+  resetZoom: { label: 'Reset zoom', group: 'zoom', defaultKey: 'Mod+0' },
 } as const satisfies Record<string, ShortcutActionInfo>;
 
 export type ShortcutAction = keyof typeof SHORTCUT_ACTIONS;

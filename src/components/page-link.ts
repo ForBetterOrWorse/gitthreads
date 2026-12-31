@@ -1,7 +1,7 @@
 import type { MouseEvent } from 'react';
 import { copyLink, openLink, showLinkMenu } from '../ipc/commands';
 import { copyItemLink, openItemOnGithub } from './conversation/open-on-github';
-import { reportLinkCopy } from './copy-notice/copy-notice';
+import { reportLinkCopy } from './notice/notice';
 
 /** A page a control opens in the browser: a fixed address, or a list item's GitHub page, whose link Rust builds from the stored thread. */
 export type PageLink = { url: string } | { itemKey: string };

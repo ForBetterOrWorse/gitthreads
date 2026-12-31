@@ -76,6 +76,7 @@
     "allow-replace-webview",
     "allow-get-saved-view",
     "allow-set-window-hidden",
+    "allow-set-zoom",
     "allow-quit-app",
     "allow-get-app-update",
     "allow-download-app-update",

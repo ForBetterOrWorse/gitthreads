@@ -33,6 +33,14 @@ pub fn set_window_hidden(app: tauri::AppHandle, hidden: bool) {
     app.state::<AppState>().window_visible.send_replace(!hidden);
 }
 
+/// Zooms the calling webview to `percent` and fits the window to it. The UI calls this before its
+/// first screen renders and on every change. Synchronous, so the window changes happen on the main
+/// thread.
+#[tauri::command]
+pub fn set_zoom(webview: Webview, percent: u32) -> tauri::Result<()> {
+    window::set_zoom(&webview, percent)
+}
+
 /// Quits the app from the account menu on Windows and Linux, where closing the window only hides
 /// it and a desktop may show no tray. Queued actions are not sent first: they stay in the database
 /// and go out on the next launch.

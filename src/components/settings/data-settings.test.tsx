@@ -10,7 +10,7 @@ import { setAnnouncer } from '../live-region/announce';
 import { DataSettings } from './data-settings';
 
 const SAVED: ExportResult = { kind: 'saved' };
-const preferences = { colorMode: 'dark', singleKeyShortcuts: true, sidebarRows: null, shortcutKeys: null } as const;
+const preferences = { colorMode: 'dark', singleKeyShortcuts: true, sidebarRows: null, shortcutKeys: null, zoom: null } as const;
 const IMPORTED: ImportOutcome = { kind: 'imported', summary: { preferences } };
 
 function fail(error: unknown): () => never {
@@ -29,7 +29,7 @@ describe('DataSettings', () => {
   beforeEach(() => {
     messages.length = 0;
     setAnnouncer((message) => messages.push(message));
-    usePreferencesStore.setState({ colorMode: 'auto', singleKeyShortcuts: false, sidebarRows: {}, shortcutKeys: {} });
+    usePreferencesStore.setState({ colorMode: 'auto', singleKeyShortcuts: false, sidebarRows: {}, shortcutKeys: {}, zoom: 100 });
     useSessionStore.setState({ session: { status: 'signedIn', account: { id: 1, login: 'octocat', avatarUrl: '' }, authMethod: 'pat', tokenExpiresAt: null, mockMode: true } });
   });
 
@@ -38,14 +38,14 @@ describe('DataSettings', () => {
   });
 
   it('should send the current preferences when exporting', async () => {
-    usePreferencesStore.setState({ colorMode: 'dark_dimmed', singleKeyShortcuts: true, shortcutKeys: { done: 'g e' } });
+    usePreferencesStore.setState({ colorMode: 'dark_dimmed', singleKeyShortcuts: true, shortcutKeys: { done: 'g e' }, zoom: 125 });
     const exportData = vi.fn(() => SAVED);
     installTauriMocks({ export_data: exportData });
     render(<DataSettings />);
 
     await click('Export');
 
-    await waitFor(() => expect(exportData).toHaveBeenCalledWith({ preferences: { colorMode: 'dark_dimmed', singleKeyShortcuts: true, sidebarRows: {}, shortcutKeys: { done: 'g e' } } }));
+    await waitFor(() => expect(exportData).toHaveBeenCalledWith({ preferences: { colorMode: 'dark_dimmed', singleKeyShortcuts: true, sidebarRows: {}, shortcutKeys: { done: 'g e' }, zoom: 125 } }));
   });
 
   it.each<[string, Partial<CommandTableImpl>, string, string]>([
@@ -122,6 +122,21 @@ describe('DataSettings', () => {
     await click('Import');
     await waitFor(() => expect(usePreferencesStore.getState().colorMode).toBe('dark'));
     expect(usePreferencesStore.getState().sidebarRows).toEqual({ 'repo:mock-org/frontend': false });
+  });
+
+  it.each([
+    ['take the zoom level of a backup', 125, 125],
+    ['keep the current zoom level when a backup has none', null, 110],
+    ['keep the current zoom level when a backup has one the app does not offer', 5000, 110],
+  ])('should %s', async (_name, imported, expected) => {
+    usePreferencesStore.setState({ zoom: 110 });
+    installTauriMocks({ import_data: () => ({ kind: 'imported', summary: { preferences: { ...preferences, zoom: imported } } }) });
+    render(<DataSettings />);
+
+    await click('Import');
+
+    await screen.findByText('Backup imported.');
+    expect(usePreferencesStore.getState().zoom).toBe(expected);
   });
 
   it('should replace the keyboard shortcuts from a backup that has them and keep them when it has none', async () => {

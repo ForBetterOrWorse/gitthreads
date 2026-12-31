@@ -16,8 +16,8 @@ use std::time::{Duration, Instant};
 use tauri::webview::WebviewBuilder;
 use tauri::window::WindowBuilder;
 use tauri::{
-    AppHandle, Emitter, Manager, PhysicalPosition, RunEvent, Webview, WebviewUrl, Window,
-    WindowEvent,
+    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalRect, PhysicalSize,
+    RunEvent, Webview, WebviewUrl, Window, WindowEvent,
 };
 use tokio::sync::{oneshot, watch};
 
@@ -35,6 +35,10 @@ const MAIN_WINDOW: &str = "main";
 const CONTENT_LABEL_PREFIX: &str = "content-";
 const WINDOW_VISIBILITY_EVENT: &str = "window-visibility";
 const FOCUS_CHECK_INTERVAL: Duration = Duration::from_secs(60);
+/// The smallest window at 100% zoom, in logical pixels. The three panes need this width.
+const MIN_SIZE: LogicalSize<f64> = LogicalSize::new(1012.0, 480.0);
+/// The webview offers only levels in this range.
+const ZOOM_PERCENT: std::ops::RangeInclusive<u32> = 80..=150;
 
 static LAST_FOCUS_CHECK: Mutex<Option<Instant>> = Mutex::new(None);
 
@@ -522,7 +526,7 @@ pub fn open_main_window(app: &AppHandle, store: [u8; 16], mock_mode: bool) -> ta
             mock_mode,
         ))
         .inner_size(1200.0, 800.0)
-        .min_inner_size(1012.0, 480.0)
+        .min_inner_size(MIN_SIZE.width, MIN_SIZE.height)
         .visible(false)
         .build()?;
     #[cfg(target_os = "macos")]
@@ -705,6 +709,92 @@ pub fn replace_webview(caller: &Webview, view: String) -> tauri::Result<()> {
         content_webviews(app).abandon(&content.label);
     }
     Ok(())
+}
+
+/// Zooms the calling webview, and scales the window's smallest size with it so the page keeps the
+/// room its layout needs. A window that is now too small grows and stays on its screen. Must run on
+/// the main thread.
+pub fn set_zoom(webview: &Webview, percent: u32) -> tauri::Result<()> {
+    let zoom = f64::from(percent.clamp(*ZOOM_PERCENT.start(), *ZOOM_PERCENT.end())) / 100.0;
+    webview.set_zoom(zoom)?;
+    let window =
+        main_window(webview.app_handle()).expect("the main window exists before any webview");
+    // A window still hidden at launch is on no screen yet.
+    let monitor = match window.current_monitor()? {
+        Some(monitor) => Some(monitor),
+        None => window.primary_monitor()?,
+    };
+    let Some(monitor) = monitor else {
+        return window.set_min_size(Some(scaled(MIN_SIZE, zoom)));
+    };
+    let inner = window.inner_size()?;
+    let outer = window.outer_size()?;
+    let frame = PhysicalSize::new(
+        outer.width.saturating_sub(inner.width),
+        outer.height.saturating_sub(inner.height),
+    );
+    let min = min_inner_size(zoom, monitor.scale_factor(), *monitor.work_area(), frame);
+    window.set_min_size(Some(min))?;
+    let grown = PhysicalSize::new(inner.width.max(min.width), inner.height.max(min.height));
+    if grown != inner {
+        let outer = PhysicalSize::new(grown.width + frame.width, grown.height + frame.height);
+        window.set_position(kept_on_screen(
+            window.outer_position()?,
+            outer,
+            *monitor.work_area(),
+        ))?;
+    }
+    Ok(())
+}
+
+fn scaled(size: LogicalSize<f64>, zoom: f64) -> LogicalSize<f64> {
+    LogicalSize::new(size.width * zoom, size.height * zoom)
+}
+
+/// The window's smallest content size at `zoom`, but never larger than the screen has room for.
+/// `frame` is what the title bar and borders add.
+fn min_inner_size(
+    zoom: f64,
+    scale_factor: f64,
+    work_area: PhysicalRect<i32, u32>,
+    frame: PhysicalSize<u32>,
+) -> PhysicalSize<u32> {
+    let wanted: PhysicalSize<u32> = scaled(MIN_SIZE, zoom).to_physical(scale_factor);
+    PhysicalSize::new(
+        wanted
+            .width
+            .min(work_area.size.width.saturating_sub(frame.width)),
+        wanted
+            .height
+            .min(work_area.size.height.saturating_sub(frame.height)),
+    )
+}
+
+/// The position nearest to `position` where a window of `size` ends inside `work_area`. A window
+/// larger than the area starts at its top left.
+fn kept_on_screen(
+    position: PhysicalPosition<i32>,
+    size: PhysicalSize<u32>,
+    work_area: PhysicalRect<i32, u32>,
+) -> PhysicalPosition<i32> {
+    let nearest = |start: i32, length: u32, area_start: i32, area_length: u32| {
+        let last = area_start.saturating_add_unsigned(area_length.saturating_sub(length));
+        start.clamp(area_start, last)
+    };
+    PhysicalPosition::new(
+        nearest(
+            position.x,
+            size.width,
+            work_area.position.x,
+            work_area.size.width,
+        ),
+        nearest(
+            position.y,
+            size.height,
+            work_area.position.y,
+            work_area.size.height,
+        ),
+    )
 }
 
 /// The view saved for `webview`, when it is the incoming replacement. `webview` is the calling
@@ -926,6 +1016,51 @@ mod tests {
         ] {
             assert_eq!(window_title(debug, dev, mock), title);
         }
+    }
+
+    const LAPTOP: PhysicalRect<i32, u32> = PhysicalRect {
+        position: PhysicalPosition::new(0, 50),
+        size: PhysicalSize::new(2880, 1700),
+    };
+
+    #[test]
+    fn should_scale_the_smallest_window_with_zoom_up_to_the_screen_size() {
+        let frame = PhysicalSize::new(0, 56);
+        for (zoom, expected) in [
+            (0.8, PhysicalSize::new(1619, 768)),
+            (1.0, PhysicalSize::new(2024, 960)),
+            (1.25, PhysicalSize::new(2530, 1200)),
+            // 150% needs 3036 pixels, and the screen has 2880.
+            (1.5, PhysicalSize::new(2880, 1440)),
+        ] {
+            assert_eq!(min_inner_size(zoom, 2.0, LAPTOP, frame), expected);
+        }
+    }
+
+    #[test]
+    fn should_move_a_grown_window_only_as_far_as_its_screen_needs() {
+        let size = PhysicalSize::new(2400, 1200);
+        for (from, to) in [
+            ((100, 100), (100, 100)),
+            ((900, 100), (480, 100)),
+            ((100, 900), (100, 550)),
+            ((-300, 0), (0, 50)),
+        ] {
+            let position = PhysicalPosition::new(from.0, from.1);
+            assert_eq!(
+                kept_on_screen(position, size, LAPTOP),
+                PhysicalPosition::new(to.0, to.1)
+            );
+        }
+        // A screen to the left of the main one has negative coordinates.
+        let left = PhysicalRect {
+            position: PhysicalPosition::new(-2880, 0),
+            ..LAPTOP
+        };
+        assert_eq!(
+            kept_on_screen(PhysicalPosition::new(-1000, 100), size, left),
+            PhysicalPosition::new(-2400, 100)
+        );
     }
 
     const A: [u8; 16] = [1; 16];

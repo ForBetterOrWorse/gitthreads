@@ -66,6 +66,7 @@ const APP_COMMANDS: &[&str] = &[
     "replace_webview",
     "get_saved_view",
     "set_window_hidden",
+    "set_zoom",
     "quit_app",
     "get_app_update",
     "download_app_update",

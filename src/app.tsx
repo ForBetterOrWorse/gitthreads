@@ -2,7 +2,6 @@ import { BaseStyles, ThemeProvider } from '@primer/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppShell } from './components/app-shell/app-shell';
 import { CommandPalette } from './components/command-palette/command-palette';
-import { CopyNoticePill } from './components/copy-notice/copy-notice-pill';
 import { ReminderDialog } from './components/dialogs/reminder-dialog';
 import { ShortcutsDialog } from './components/dialogs/shortcuts-dialog';
 import { FadePanel, FadeStack } from './components/fade-panel/fade-panel';
@@ -10,6 +9,7 @@ import { KeySequenceHint } from './components/key-sequence-hint/key-sequence-hin
 import { GithubStatusPage } from './components/github-status/github-status-page';
 import { LiveRegion } from './components/live-region/live-region';
 import { AccountMenu } from './components/nav-tree/account-menu';
+import { NoticePill } from './components/notice/notice-pill';
 import { OutOfDateScreen } from './components/out-of-date/out-of-date-screen';
 import { SettingsPage } from './components/settings/settings-page';
 import { SignInScreen } from './components/sign-in/sign-in-screen';
@@ -17,6 +17,7 @@ import { focusPane, focusWithRing } from './hooks/focus-pane';
 import { useBackShortcut } from './hooks/use-back-shortcut';
 import { handleAlertClick } from './inbox/handle-alert-click';
 import { useKeyboardShortcuts } from './hooks/use-keyboard-shortcuts';
+import { useZoom } from './hooks/use-zoom';
 import type { LaunchState } from './ipc/bindings/LaunchState';
 import { firstScreenRendered, getLaunchState, getSavedView } from './ipc/commands';
 import { onAlertClicked, onReplaceRequested } from './ipc/events';
@@ -112,7 +113,6 @@ function SignedInApp() {
         </FadePanel>
       </FadeStack>
       <KeySequenceHint />
-      <CopyNoticePill />
       <ReminderDialog />
       <CommandPalette />
       {shortcutsOpen ? (
@@ -142,6 +142,9 @@ export function App() {
     root.colorMode = colorMode === 'dark_dimmed' ? 'dark' : colorMode;
     root.darkTheme = nightSchemeFor(colorMode);
   }, [colorMode]);
+
+  // Before the launch state is read, so the first screen renders at the right size.
+  useZoom();
 
   // A page that replaces another has its view put back before the launch state lets the signed-in screens mount.
   useEffect(() => {
@@ -217,6 +220,7 @@ export function App() {
         {launch === 'outOfDate' ? <OutOfDateScreen /> : null}
         {status === 'signedIn' ? <SignedInApp /> : null}
         {status === 'signedOut' || status === 'tokenInvalid' ? <SignInScreen /> : null}
+        <NoticePill />
       </BaseStyles>
     </ThemeProvider>
   );
