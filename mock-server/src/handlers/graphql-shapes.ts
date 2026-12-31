@@ -7,6 +7,9 @@ import {
   type MockComment,
   type MockCommitConversation,
   type MockConversationOnlyItem,
+  type MockDetails,
+  type MockDetailsReview,
+  type MockDetailsReviewRequest,
   type MockDiscussionComment,
   type MockDiscussionConversation,
   type MockIssueConversation,
@@ -1036,4 +1039,53 @@ export function checkStatusShape(pullRequest: MockPullRequestConversation) {
 /** `discussion` for a `StateBatch` alias. */
 export function discussionStateShape(discussion: MockDiscussionConversation, login: string) {
   return { viewerDidAuthor: discussion.author.login === login, ...authored(discussion.author, repoOfUrl(discussion.htmlUrl)) };
+}
+
+function detailsUser({ login, avatarUrl }: MockAuthor) {
+  return { login, avatarUrl };
+}
+
+function detailsReviewRequest({ asCodeOwner, reviewer }: MockDetailsReviewRequest) {
+  return {
+    asCodeOwner,
+    requestedReviewer: reviewer.kind === 'user' ? { __typename: 'User', ...detailsUser(reviewer.user) } : { __typename: 'Team', teamName: reviewer.name, teamAvatarUrl: reviewer.avatarUrl },
+  };
+}
+
+function detailsReview({ state, author: reviewer }: MockDetailsReview) {
+  return { state, author: detailsUser(reviewer) };
+}
+
+/** The fields both details queries select. `projectItems` is answered only for a query that asks for it. */
+function detailsShape({ assignees = [], projects: items = [], milestone }: MockDetails, includeProjects: boolean) {
+  return {
+    assignedActors: { nodes: assignees.map(detailsUser) },
+    ...(includeProjects && {
+      projectItems: { nodes: items.map(({ title, url, status, isArchived }) => ({ isArchived, project: { title, url }, fieldValueByName: { name: status } })) },
+    }),
+    milestone: milestone ?? null,
+  };
+}
+
+/** `issue` for an `IssueDetails` query. */
+export function issueDetailsShape({ details = {} }: MockIssueConversation, includeProjects: boolean) {
+  return {
+    ...detailsShape(details, includeProjects),
+    closedByPullRequestsReferences: { nodes: (details.linkedItems ?? []).map(({ state, isDraft, title, number, url }) => ({ state, isDraft, title, number, url })) },
+  };
+}
+
+/** `pullRequest` for a `PullRequestDetails` query. In a stack, the base branch is the head of the pull request below. */
+export function pullRequestDetailsShape(pullRequest: MockPullRequestConversation, includeProjects: boolean) {
+  const { details = {}, stack } = pullRequest;
+  return {
+    baseRefName: stack ? (stack.below.at(-1)?.headRefName ?? stack.baseRefName) : 'main',
+    headRefName: pullRequest.headRefName,
+    author: { login: pullRequest.author.login },
+    reviewRequests: { nodes: (details.reviewRequests ?? []).map(detailsReviewRequest) },
+    latestReviews: { nodes: (details.latestReviews ?? []).map(detailsReview) },
+    latestOpinionatedReviews: { nodes: (details.latestOpinionatedReviews ?? []).map(detailsReview) },
+    ...detailsShape(details, includeProjects),
+    closingIssuesReferences: { nodes: (details.linkedItems ?? []).map(({ state, title, number, url }) => ({ state, stateReason: null, status: null, title, number, url })) },
+  };
 }

@@ -34,6 +34,7 @@ import type { SendQueuedResult } from './bindings/SendQueuedResult';
 import type { Session } from './bindings/Session';
 import type { SignInError } from './bindings/SignInError';
 import type { SignOutError } from './bindings/SignOutError';
+import type { ThreadDetails } from './bindings/ThreadDetails';
 import type { Thread } from './bindings/Thread';
 import type { ThreadSearch } from './bindings/ThreadSearch';
 import type { TokenCheck } from './bindings/TokenCheck';
@@ -83,6 +84,7 @@ export type CommandTable = {
   get_cached_conversation: { args: { threadId: string }; result: Conversation | null };
   fetch_conversation: { args: { threadId: string; heldUpdatedAt: string | null; imageExpired: boolean }; result: ConversationAnswer };
   fetch_pr_checks: { args: { threadId: string }; result: PullRequestChecks };
+  fetch_thread_details: { args: { threadId: string }; result: ThreadDetails };
   delete_branch: { args: { threadId: string }; result: void };
   delete_merged_branches: { args: { threadIds: string[] }; result: DeleteBranchesSummary };
   open_link: { args: { url: string }; result: void };
@@ -447,6 +449,11 @@ export function fetchConversation(threadId: string, heldUpdatedAt: string | null
 /** Asks GitHub on every call and stores nothing. Rejects with a `ConversationError`. */
 export function fetchPrChecks(threadId: string): Promise<PullRequestChecks> {
   return call('fetch_pr_checks', { threadId });
+}
+
+/** Asks GitHub on every call and stores nothing. Rejects with a `ConversationError`. */
+export function fetchThreadDetails(threadId: string): Promise<ThreadDetails> {
+  return call('fetch_thread_details', { threadId });
 }
 
 /** Deletes a merged pull request's head branch after Rust re-checks it. Rejects with a `DeleteBranchError`. */

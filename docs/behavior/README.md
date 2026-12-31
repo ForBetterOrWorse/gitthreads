@@ -136,6 +136,10 @@ One account is signed in at a time, and each account's data lives in its own fol
 
 Closing the window hides it. The app continues syncing notifications and sending alerts while the screen is unlocked; news, GitHub status, and app update checks wait for the window to show. On Windows and Linux the account menu has a Quit item, because a Linux desktop may have no tray. Platform details are in `docs/platform-notes.md`.
 
+## Showing details
+
+`d` shows or hides the details of the open issue or pull request while focus is in the conversation, where the Details button is. In the list it does nothing, because a letter key there acts on the cursor's row, and a row has no Details button. [GitHub's documented shortcuts](https://docs.github.com/en/get-started/accessibility/keyboard-shortcuts) list no use of `d` (checked 2026-12-31). The drawer is a dialog, so it holds back every other shortcut while it is open, and `Esc` or a click outside closes it.
+
 ## Opening Settings
 
 `Cmd+,`, or `Ctrl+,` on Windows and Linux, opens Settings from the inbox and the news screen. It is the usual desktop key for an app's settings, and [GitHub's documented shortcuts](https://docs.github.com/en/get-started/accessibility/keyboard-shortcuts) don't use it (checked 2026-12-26). It follows the Keyboard shortcuts setting, and the account menu opens Settings either way.

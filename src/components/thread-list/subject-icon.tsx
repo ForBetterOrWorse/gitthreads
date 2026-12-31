@@ -79,7 +79,7 @@ export function pullRequestVisual(state: SubjectState | null, isDraft: boolean):
 }
 
 /** Pull requests and issues use GitHub's state icons and colors: green for an open pull request or issue, gray with its own icon for a draft, purple for merged and completed, red for a closed pull request, gray for every other closed issue. A CI notification without a pull request shows its run's outcome. Everything else keeps its subject icon. */
-export function subjectVisual(thread: Thread): SubjectVisual {
+export function subjectVisual(thread: Pick<Thread, 'subjectType' | 'subjectState' | 'isDraft' | 'closeReason' | 'ciOutcome'>): SubjectVisual {
   if (thread.subjectType === 'CheckSuite' && thread.ciOutcome !== null) {
     return CI_OUTCOME_VISUALS[thread.ciOutcome];
   }

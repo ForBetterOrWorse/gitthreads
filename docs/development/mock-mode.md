@@ -93,7 +93,8 @@ Set one with `pnpm mock:tick scenario <name>`. `none` clears it. A scenario appl
 `mainuser`'s inbox also holds a public repository, `mock-org/mock-cases`, for checking cases that the generated threads don't show reliably. Most threads in it fail one request in one way, to show each error the app can have for one thread. The rest load without trouble and show certain content, such as many labels or code blocks. Each title names its case, such as "PR checks: access denied". Open the thread to see the case. There is nothing to switch on. `mockCases` in `mock-server/src/data/generate-inbox.ts` lists them all.
 
 - **One thread, not every request.** When a case fails a request, only the thread's own request fails, so the app shows no sync banner. The `server-error`, `rate-limited`, and `auth-revoked` scenarios fail every request instead, the sync included, and win over a mock case while set.
-- **Where to find them.** The threads are read and older than every generated thread, so they sit at the bottom of the inbox. Find them in the sidebar under `mock-org` > `mock-cases`, except the Delete branch cases and the two merged "Stack:" cases: `mainuser` opened those pull requests, so they are in Your PRs (status Merged or Closed). Ticks never add a thread to this repository.
+- **Where to find them.** They sit at the top of the inbox, the latest group first, and are already read. The sidebar also lists them under `mock-org` > `mock-cases`, except the Delete branch cases and the two merged "Stack:" cases: `mainuser` opened those pull requests, so they are in Your PRs (status Merged or Closed). Ticks never add a thread to this repository.
+- **Adding one.** Put a new group at the start of `mockCases`, and a new case beside its group, so whoever checks a feature finds its threads first.
 
 Some cases need a note:
 
@@ -104,6 +105,7 @@ Some cases need a note:
 - **CI run.** Its title is "Conversation: CI run not found workflow run failed for mock-case-ci branch", because the app asks for a CI run's details only when the title is in GitHub's format.
 - **Cross-reference from a private repository.** It fails nothing. One timeline node is `null` with a `FORBIDDEN` error, so the thread loads without that row.
 - **Stacks.** The other pull requests in a stack have no threads of their own.
+- **Details.** The cases are "Details: every reviewer status", "Details: assignee, milestone, project, and linked pull request", "Details: nothing to show", and "Details: server error". Seeing the project needs a sign-in with `read:project`, such as `ghp_read_project_mainuser`, and the Read project changes setting on.
 
 ## Ticks
 
@@ -149,7 +151,7 @@ To sign in as an account: click "Sign in with GitHub", and while the code screen
 - `hold` is the default. The code screen stays up, and a waiting code follows the next outcome you set.
 - `disabled`, `server-error`, and `other` fail the request for a code, so no code screen shows. `other` is an error the app does not know.
 
-The issued token's scope is the union of the scopes requested for that account so far, so asking for `read:project` once keeps it on every later sign-in, as on GitHub. A conversation query with the project part fails with `INSUFFICIENT_SCOPES` for a token without `read:project`.
+The issued token's scope is the union of the scopes requested for that account so far, so asking for `read:project` once keeps it on every later sign-in, as on GitHub. A conversation or details query with the project part fails with `INSUFFICIENT_SCOPES` for a token without `read:project`.
 
 ## Token refresh (OAuth)
 

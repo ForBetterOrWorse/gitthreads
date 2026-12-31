@@ -1369,6 +1369,35 @@ describe('ConversationPane', () => {
     });
   });
 
+  describe('the details drawer', () => {
+    const pullRequest = makeThread({ id: 'pr', title: 'A pull request' });
+    const issue = makeThread({ id: 'issue', title: 'An issue', subjectType: 'Issue' });
+    const detailsButton = () => screen.getByRole('button', { name: 'Details' });
+    const show = (thread: Thread) => act(async () => useViewStore.getState().setOpenId(thread.rowKey));
+
+    beforeEach(() => {
+      useViewStore.setState({ detailsOpen: false });
+      installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => makeConversation() });
+      open([pullRequest, issue]);
+    });
+
+    async function openDrawer() {
+      render(<ConversationPane />);
+      await userEvent.click(detailsButton());
+    }
+
+    it('should close when another thread opens, and stay closed when the first one opens again', async () => {
+      await openDrawer();
+      expect(screen.getByRole('dialog', { name: 'Details' })).toBeInTheDocument();
+
+      await show(issue);
+      expect(screen.queryByRole('dialog', { name: 'Details' })).not.toBeInTheDocument();
+
+      await show(pullRequest);
+      expect(screen.queryByRole('dialog', { name: 'Details' })).not.toBeInTheDocument();
+    });
+  });
+
   describe('the box that ends a finished pull request', () => {
     const MERGED = 'Pull request successfully merged and closed';
     const CLOSED = 'Closed with unmerged commits';

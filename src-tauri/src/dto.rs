@@ -2375,6 +2375,101 @@ pub struct Check {
     pub is_required: bool,
 }
 
+/// An issue's or pull request's details, fetched on every call and never stored.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct ThreadDetails {
+    /// One per reviewer, those who have reviewed first. Empty for an issue.
+    pub reviewers: Vec<Reviewer>,
+    pub assignees: Vec<Assignee>,
+    /// `None` when the app didn't ask GitHub for them: Read project changes is off.
+    pub projects: Option<Vec<ThreadProject>>,
+    pub milestone: Option<ThreadMilestone>,
+    /// The pull requests that close an issue, or the issues that a pull request closes.
+    pub linked_items: Vec<LinkedItem>,
+    /// `None` for an issue.
+    pub branches: Option<ThreadBranches>,
+}
+
+/// A user, bot, or team asked to review a pull request, or who has reviewed it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct Reviewer {
+    /// A user's login, or a team's name.
+    pub name: String,
+    /// `None` for a team without a picture.
+    pub avatar_url: Option<String>,
+    pub status: ReviewerStatus,
+    /// Whether the awaited review was requested because they own the code.
+    pub as_code_owner: bool,
+}
+
+/// Where a reviewer stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum ReviewerStatus {
+    Awaiting,
+    Approved,
+    ChangesRequested,
+    Commented,
+}
+
+/// Someone assigned to an issue or pull request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct Assignee {
+    pub login: String,
+    pub avatar_url: String,
+}
+
+/// A project that holds the issue or pull request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct ThreadProject {
+    pub title: String,
+    /// The item's value of the project's Status field.
+    pub status: Option<String>,
+    pub url: String,
+}
+
+/// The milestone of an issue or pull request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct ThreadMilestone {
+    pub title: String,
+    pub url: String,
+}
+
+/// An issue or pull request linked so that one closes the other.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct LinkedItem {
+    pub state: SubjectState,
+    pub is_draft: bool,
+    /// Set only for a closed issue.
+    pub close_reason: Option<CloseReason>,
+    pub title: String,
+    #[ts(type = "number")]
+    pub number: i64,
+    pub url: String,
+}
+
+/// The branches of a pull request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct ThreadBranches {
+    pub base: String,
+    pub head: String,
+}
+
 /// A pull request's current check results, fetched on every call and never stored.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]

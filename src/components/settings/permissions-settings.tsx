@@ -23,7 +23,7 @@ import styles from './permissions-settings.module.css';
 const TOKEN_SETTINGS: PageLink = { url: 'https://github.com/settings/tokens' };
 
 const DESCRIPTION = [
-  "Shows when a thread is added to or removed from a project, or the thread's status in the project changes.",
+  "Shows when a thread is added to or removed from a project, or the thread's status in the project changes. Also shows the projects of an issue or pull request in its details.",
   'Requires the `read:project` scope. This scope can read every GitHub project you have access to, including private ones.',
 ];
 const BROWSER_LINE = 'When you turn on this setting, GitThreads shows a code to enter on GitHub.';

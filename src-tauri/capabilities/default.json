@@ -50,6 +50,7 @@
     "allow-get-cached-conversation",
     "allow-fetch-conversation",
     "allow-fetch-pr-checks",
+    "allow-fetch-thread-details",
     "allow-delete-branch",
     "allow-delete-merged-branches",
     "allow-open-link",

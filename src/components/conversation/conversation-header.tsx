@@ -1,11 +1,15 @@
+import { NoteIcon } from '@primer/octicons-react';
 import { ActionBar, Stack } from '@primer/react';
 import type { Conversation } from '../../ipc/bindings/Conversation';
 import type { Thread } from '../../ipc/bindings/Thread';
 import type { ThreadAttention } from '../../ipc/bindings/ThreadAttention';
 import { runTriageAction } from '../../inbox/run-triage-action';
+import { useViewStore } from '../../store/view-store';
+import { ShortcutIconButton } from '../shortcut-icon-button';
 import { ThreadActionButtons } from '../thread-list/row-actions';
 import { Title } from '../title';
 import { CiRunTitle } from './ci-run-view';
+import { hasDetails } from './details-drawer';
 import { SubjectStateLabel } from './subject-state-label';
 import { RepositoryLabel } from './repository-label';
 import { RepositoryLabels } from './repository-labels';
@@ -36,6 +40,7 @@ function currentState(thread: Thread, { state }: Conversation): Conversation['st
 }
 
 export function ConversationHeader({ thread, attention = null, conversation, unavailableReason, titleId }: ConversationHeaderProps) {
+  const showsDetails = hasDetails(thread);
   const number = thread.number ?? conversation?.number ?? null;
   const state = conversation ? currentState(thread, conversation) : null;
   const labels = conversation?.labels ?? [];
@@ -82,7 +87,15 @@ export function ConversationHeader({ thread, attention = null, conversation, una
           ) : null}
           <Stack direction="horizontal" wrap="wrap" align="center" justify="end" gap="condensed" className={styles.actions}>
             <ActionBar aria-label="Thread actions" size="small" flush>
-              <ThreadActionButtons thread={thread} attention={attention} unavailableReason={unavailableReason} onAction={(kind, key) => runTriageAction(kind, [key])} limit={5} inActionBar />
+              {showsDetails && (
+                <>
+                  <ShortcutIconButton inActionBar icon={NoteIcon} aria-label="Details" shortcut="d" onClick={(event) => useViewStore.getState().openDetails(event.currentTarget)} />
+                  {/* Sets the button that shows information apart from those that act on the thread. */}
+                  <ActionBar.Divider />
+                </>
+              )}
+              {/* Five buttons in all, so the Details button takes one of the places. */}
+              <ThreadActionButtons thread={thread} attention={attention} unavailableReason={unavailableReason} onAction={(kind, key) => runTriageAction(kind, [key])} limit={showsDetails ? 4 : 5} inActionBar />
             </ActionBar>
           </Stack>
         </Stack>

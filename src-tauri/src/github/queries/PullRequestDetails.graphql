@@ -1,0 +1,109 @@
+query PullRequestDetails($owner: String!, $name: String!, $number: Int!) {
+  rateLimit {
+    cost
+    remaining
+  }
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      baseRefName
+      headRefName
+      author {
+        login
+      }
+      reviewRequests(first: 50) {
+        nodes {
+          asCodeOwner
+          requestedReviewer {
+            __typename
+            ... on User {
+              login
+              avatarUrl
+            }
+            ... on Bot {
+              login
+              avatarUrl
+            }
+            ... on Mannequin {
+              login
+              avatarUrl
+            }
+            ... on Team {
+              teamName: name
+              teamAvatarUrl: avatarUrl
+            }
+          }
+        }
+      }
+      latestReviews(first: 50) {
+        nodes {
+          state
+          author {
+            login
+            avatarUrl
+          }
+        }
+      }
+      latestOpinionatedReviews(first: 50) {
+        nodes {
+          state
+          author {
+            login
+            avatarUrl
+          }
+        }
+      }
+      assignedActors(first: 20) {
+        nodes {
+          ... on User {
+            login
+            avatarUrl
+          }
+          ... on Bot {
+            login
+            avatarUrl
+          }
+          ... on Mannequin {
+            login
+            avatarUrl
+          }
+          ... on Organization {
+            login
+            avatarUrl
+          }
+        }
+      }
+      # PROJECTS_START
+      projectItems(first: 20) {
+        nodes {
+          isArchived
+          project {
+            title
+            url
+          }
+          fieldValueByName(name: "Status") {
+            ... on ProjectV2ItemFieldSingleSelectValue {
+              name
+            }
+          }
+        }
+      }
+      # PROJECTS_END
+      milestone {
+        title
+        url
+      }
+      closingIssuesReferences(first: 20) {
+        nodes {
+          state
+          stateReason
+          status {
+            name
+          }
+          title
+          number
+          url
+        }
+      }
+    }
+  }
+}

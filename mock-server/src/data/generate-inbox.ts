@@ -473,6 +473,44 @@ export interface MockHeadRef {
   rules: string[];
 }
 
+export interface MockDetailsReview {
+  state: MockReviewState;
+  author: MockAuthor;
+}
+
+export interface MockDetailsReviewRequest {
+  asCodeOwner: boolean;
+  reviewer: { kind: 'user'; user: MockAuthor } | { kind: 'team'; name: string; avatarUrl: string };
+}
+
+/** A project item. An archived one is still in GitHub's answer. */
+export interface MockDetailsProject {
+  title: string;
+  url: string;
+  status: string;
+  isArchived: boolean;
+}
+
+/** An issue that a pull request closes, or a pull request that closes an issue. */
+export interface MockDetailsLinkedItem {
+  state: 'OPEN' | 'CLOSED' | 'MERGED';
+  isDraft: boolean;
+  title: string;
+  number: number;
+  url: string;
+}
+
+/** What the details queries answer beyond the conversation. A field left out is empty. */
+export interface MockDetails {
+  reviewRequests?: MockDetailsReviewRequest[];
+  latestReviews?: MockDetailsReview[];
+  latestOpinionatedReviews?: MockDetailsReview[];
+  assignees?: MockAuthor[];
+  projects?: MockDetailsProject[];
+  milestone?: { title: string; url: string };
+  linkedItems?: MockDetailsLinkedItem[];
+}
+
 export interface MockIssueConversation {
   kind: 'issue';
   title: string;
@@ -487,6 +525,7 @@ export interface MockIssueConversation {
   author: MockAuthor;
   createdAt: string;
   timeline: MockTimelineItem[];
+  details?: MockDetails;
 }
 
 export interface MockCheckRun {
@@ -572,6 +611,7 @@ export interface MockPullRequestConversation {
   autoMerge?: boolean;
   /** Unset for a pull request in no stack. */
   stack?: MockStack;
+  details?: MockDetails;
 }
 
 export interface MockDiscussionConversation {
@@ -629,9 +669,9 @@ export type MockFailureKind = 'serverError' | 'rateLimited' | 'forbidden' | 'not
 
 /**
  * The request of a thread that fails: `conversation` is the conversation request of its type (the GraphQL query, or the REST
- * release or workflow runs request), `checks` the pull request checks query.
+ * release or workflow runs request), `checks` the pull request checks query, `details` the issue or pull request details query.
  */
-export type MockFailureOperation = 'conversation' | 'checks' | 'deleteRef';
+export type MockFailureOperation = 'conversation' | 'checks' | 'details' | 'deleteRef';
 
 export interface MockFailure {
   operation: MockFailureOperation;
@@ -3100,7 +3140,11 @@ interface MockCase {
   unreportedChecks?: readonly string[];
   /** A pull request in a stack that loads without trouble. */
   stack?: MockStackCase;
+  /** An issue or pull request whose details load without trouble. */
+  details?: MockDetailsCase;
 }
+
+type MockDetailsCase = 'reviewers' | 'linked' | 'empty';
 
 type MockStackCase = 'open' | 'autoMerge' | 'merged' | 'mergedByUser';
 
@@ -3149,6 +3193,56 @@ const stackCases: Record<MockStackCase, { description: string; stack: MockStack 
   },
 };
 
+const REVIEWERS_CASE = { number: 55, title: 'Details: every reviewer status' };
+const LINKED_CASE = { number: 56, title: 'Details: assignee, milestone, project, and linked pull request' };
+
+const detailsCaseDescriptions: Record<MockDetailsCase, string> = {
+  reviewers: 'An open pull request with a reviewer in each status, a code owner request, a team request, and an issue it closes.',
+  linked: 'An issue with an assignee, a milestone, a project, and a pull request that closes it.',
+  empty: 'An issue whose details hold nothing.',
+};
+
+/** The details of a case, whose linked items are each other's cases. */
+function mockCaseDetails(kind: MockDetailsCase, repo: Repository): MockDetails {
+  const person = (login: string): MockAuthor => ({ login, avatarUrl: mockAvatarUrl(login) });
+  const linkedTo = ({ number, title }: typeof LINKED_CASE, path: 'issues' | 'pull'): MockDetailsLinkedItem => ({ state: 'OPEN', isDraft: false, title, number, url: `${repo.html_url}/${path}/${number}` });
+  switch (kind) {
+    case 'reviewers': {
+      const approver = person('carol-eng');
+      const changesRequester = person('dave-ops');
+      return {
+        reviewRequests: [
+          { asCodeOwner: false, reviewer: { kind: 'user', user: person('bob-codes') } },
+          { asCodeOwner: true, reviewer: { kind: 'user', user: person('frank-qa') } },
+          { asCodeOwner: false, reviewer: { kind: 'team', name: 'platform', avatarUrl: mockAvatarUrl('mock-org/platform') } },
+        ],
+        latestReviews: [
+          { state: 'COMMENTED', author: approver },
+          { state: 'CHANGES_REQUESTED', author: changesRequester },
+          { state: 'COMMENTED', author: person('erin-ui') },
+        ],
+        latestOpinionatedReviews: [
+          { state: 'APPROVED', author: approver },
+          { state: 'CHANGES_REQUESTED', author: changesRequester },
+        ],
+        linkedItems: [linkedTo(LINKED_CASE, 'issues')],
+      };
+    }
+    case 'linked':
+      return {
+        assignees: [person('grace-docs')],
+        projects: [
+          { ...projects[0], status: projectStatuses[1], isArchived: false },
+          { ...projects[1], status: projectStatuses[3], isArchived: true },
+        ],
+        milestone: { title: mockMilestones[1], url: `${repo.html_url}/milestone/2` },
+        linkedItems: [linkedTo(REVIEWERS_CASE, 'pull')],
+      };
+    case 'empty':
+      return {};
+  }
+}
+
 /** The workflow run branch of the CI run case. The workflow runs request names it, which is how the mock finds the case. */
 export const MOCK_CASE_CI_BRANCH = 'mock-case-ci';
 
@@ -3164,8 +3258,24 @@ const PROTECTED_AT_DELETE_CASE_COUNT = 5;
 /** More labels than the conversation header fits, some with long names. */
 const manyLabels = ['bug', ...repositoryLabels];
 
-/** In the order of their place in the inbox, newest first, so each group sits together. Each title names the request it is about and the case. */
+/**
+ * In the order of their place in the inbox, from the top. Add a new group at the start, and a new case beside its group, so the
+ * latest work is the first thing in the inbox. Each title names the request it is about and the case.
+ */
 const mockCases: readonly MockCase[] = [
+  { ...REVIEWERS_CASE, type: 'PullRequest', details: 'reviewers' },
+  { ...LINKED_CASE, type: 'Issue', details: 'linked' },
+  { number: 57, title: 'Details: nothing to show', type: 'Issue', details: 'empty' },
+  { number: 58, title: 'Details: server error', type: 'Issue', failure: { operation: 'details', kind: 'serverError' } },
+  { number: 51, title: 'Stack: middle of an open stack', type: 'PullRequest', stack: 'open' },
+  { number: 52, title: 'Stack: fully merged, branch already deleted', type: 'PullRequest', stack: 'merged' },
+  { number: 53, title: 'Stack: your merged pull request with a branch to delete', type: 'PullRequest', stack: 'mergedByUser' },
+  { number: 54, title: 'Stack: auto-merge on', type: 'PullRequest', stack: 'autoMerge' },
+  { number: 50, title: 'Delete branch: closed without merging', type: 'PullRequest', closedUnmerged: true },
+  { number: 49, title: 'PR checks: required checks not started', type: 'PullRequest', unreportedChecks: ['build', 'lint', 'type-check', 'unit-tests'] },
+  { number: 46, title: 'Conversation: more labels than the header fits', type: 'Issue', labels: manyLabels },
+  { number: 47, title: 'Conversation: discussion with labels', type: 'Discussion', labels: ['documentation', 'needs triage'] },
+  { number: 48, title: 'Conversation: code blocks in several languages', type: 'Issue', codeBlocks: true },
   { number: 1, title: 'Conversation: server error', type: 'Issue', failure: { operation: 'conversation', kind: 'serverError' } },
   { number: 2, title: 'Conversation: rate limit', type: 'Issue', failure: { operation: 'conversation', kind: 'rateLimited' } },
   { number: 3, title: 'Conversation: access denied', type: 'Issue', failure: { operation: 'conversation', kind: 'forbidden' } },
@@ -3206,23 +3316,14 @@ const mockCases: readonly MockCase[] = [
     type: 'PullRequest',
     failure: { operation: 'deleteRef', kind: 'branchProtected' },
   })),
-  { number: 46, title: 'Conversation: more labels than the header fits', type: 'Issue', labels: manyLabels },
-  { number: 47, title: 'Conversation: discussion with labels', type: 'Discussion', labels: ['documentation', 'needs triage'] },
-  { number: 48, title: 'Conversation: code blocks in several languages', type: 'Issue', codeBlocks: true },
-  { number: 49, title: 'PR checks: required checks not started', type: 'PullRequest', unreportedChecks: ['build', 'lint', 'type-check', 'unit-tests'] },
-  { number: 50, title: 'Delete branch: closed without merging', type: 'PullRequest', closedUnmerged: true },
-  { number: 51, title: 'Stack: middle of an open stack', type: 'PullRequest', stack: 'open' },
-  { number: 52, title: 'Stack: fully merged, branch already deleted', type: 'PullRequest', stack: 'merged' },
-  { number: 53, title: 'Stack: your merged pull request with a branch to delete', type: 'PullRequest', stack: 'mergedByUser' },
-  { number: 54, title: 'Stack: auto-merge on', type: 'PullRequest', stack: 'autoMerge' },
 ];
 
 /** Outside the range of drawn repository ids, so it never matches a generated one. */
 const MOCK_CASES_REPO_ID = 1_000_000_001;
 /** Below the generated thread ids (from 2,000,000,000) and the mock tick ids (from 3,000,000,000). */
 const MOCK_CASE_THREAD_ID_BASE = 1_900_000_000;
-/** Older than every generated thread, which is at most 30 days before `BASE_TIME_MS`, so the mock cases sit at the bottom of the inbox. */
-const MOCK_CASES_NEWEST_MS = BASE_TIME_MS - 40 * DAY_MINUTES * MINUTE_MS;
+/** Newer than every generated thread, all of which come before `BASE_TIME_MS`, so the mock cases sit at the top of the inbox, where they are easy to find. */
+const MOCK_CASES_NEWEST_MS = BASE_TIME_MS + mockCases.length * MINUTE_MS;
 
 const branchChangeDescriptions: Record<MockBranchChange, string> = {
   newCommits: 'After this pull request first loads, its branch gets a new commit, so Delete branch refuses.',
@@ -3234,7 +3335,10 @@ const protectionDescriptions: Record<MockBranchProtection, string> = {
   ruleset: "A ruleset forbids deleting this merged pull request's branch, so the app offers no Delete branch.",
 };
 
-function mockCaseDescription({ failure, branchChange, protection, unreadableReference, deletable, closedUnmerged, labels, codeBlocks: hasCodeBlocks, unreportedChecks, stack }: MockCase): string {
+function mockCaseDescription({ failure, branchChange, protection, unreadableReference, deletable, closedUnmerged, labels, codeBlocks: hasCodeBlocks, unreportedChecks, stack, details }: MockCase): string {
+  if (details) {
+    return detailsCaseDescriptions[details];
+  }
   if (stack) {
     return stackCases[stack].description;
   }
@@ -3273,6 +3377,8 @@ function mockCaseDescription({ failure, branchChange, protection, unreadableRefe
       return 'Loading this conversation always fails.';
     case 'checks':
       return 'The conversation loads, and loading the checks always fails.';
+    case 'details':
+      return 'The conversation loads, and loading the details always fails.';
     case 'deleteRef':
       return 'Deleting the head branch always fails, and the branch stays.';
   }
@@ -3330,6 +3436,7 @@ function mockCasePullRequest(mockCase: MockCase, { repo, self, other, createdAt,
     requiredChecks: unreportedChecks,
     autoMerge: stack === 'autoMerge',
     stack: stack && stackCases[stack].stack,
+    details: mockCase.details && mockCaseDetails(mockCase.details, repo),
     checks: unreportedChecks
       ? null
       : {
@@ -3360,7 +3467,12 @@ function mockCaseSubject(mockCase: MockCase, context: MockCaseContext): { conver
   const intro = paragraph(description);
   const { body, bodyHtml } = mockCase.codeBlocks ? { body: `${intro.body}\n\n${codeBlocks.body}`, bodyHtml: `${intro.bodyHtml}\n${codeBlocks.bodyHtml}` } : intro;
   switch (type) {
-    case 'Issue':
+    case 'Issue': {
+      const details = mockCase.details && mockCaseDetails(mockCase.details, repo);
+      // The project events of an issue in a project, which the app hides without Read project changes.
+      const projectEvents: MockTimelineItem[] = (details?.projects ?? [])
+        .filter((project) => !project.isArchived)
+        .map((project) => ({ type: 'added-to-project', id: `AP_mock_case_${number}`, actor: other.login, projectTitle: project.title, projectUrl: project.url, createdAt }));
       return {
         conversation: {
           kind: 'issue',
@@ -3374,10 +3486,12 @@ function mockCaseSubject(mockCase: MockCase, context: MockCaseContext): { conver
           bodyHtml,
           author: other,
           createdAt,
-          timeline: labels.map((label, index) => ({ type: 'labeled', id: `LE_mock_case_${number}_${index}`, actor: other.login, label, createdAt })),
+          timeline: [...labels.map((label, index): MockTimelineItem => ({ type: 'labeled', id: `LE_mock_case_${number}_${index}`, actor: other.login, label, createdAt })), ...projectEvents],
+          details,
         },
         subjectUrl: `${api}/issues/${number}`,
       };
+    }
     case 'PullRequest':
       return { conversation: mockCasePullRequest(mockCase, context), subjectUrl: `${api}/pulls/${number}` };
     case 'Discussion':

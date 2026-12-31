@@ -100,6 +100,9 @@ type ViewState = {
   newUpdatesRefusal: NewUpdatesRefusal | null;
   reminderDialog: ReminderTarget | null;
   paletteOpen: boolean;
+  /** Whether the open thread's details drawer shows, and what gets focus back when it closes. */
+  detailsOpen: boolean;
+  detailsOpener: HTMLElement | null;
   /** What the user had seen of the open thread, captured when it opened and before marking it read. `since` is `null` when the thread had nothing new. Open on GitHub sends its time so the page opens at the first new event. */
   dividerSince: { rowKey: string; since: NewSince | null } | null;
   /** Written by the conversation pane, for a page that replaces this one. */
@@ -143,6 +146,8 @@ type ViewState = {
   closeReminderDialog: () => void;
   openPalette: () => void;
   closePalette: () => void;
+  openDetails: (opener: HTMLElement | null) => void;
+  closeDetails: () => void;
   setDividerSince: (dividerSince: { rowKey: string; since: NewSince | null } | null) => void;
 };
 
@@ -165,6 +170,8 @@ export const useViewStore = create<ViewState>()((set, get) => ({
   newUpdatesRefusal: null,
   reminderDialog: null,
   paletteOpen: false,
+  detailsOpen: false,
+  detailsOpener: null,
   dividerSince: null,
   markedRead: null,
   expandedRuns: null,
@@ -205,12 +212,14 @@ export const useViewStore = create<ViewState>()((set, get) => ({
   setSelection: (selection) => set({ selection }),
   setFocusedId: (focusedId) => set({ focusedId }),
   // Leaving the thread ends its refusal, so the banner is blue again when the thread opens later.
-  setOpenId: (openId) => set((state) => ({ openId, newUpdatesRefusal: state.openId === openId ? state.newUpdatesRefusal : null })),
+  setOpenId: (openId) => set((state) => (state.openId === openId ? {} : { openId, newUpdatesRefusal: null, detailsOpen: false })),
   setFailure: (failure) => set({ failure }),
   setNewUpdatesRefusal: (newUpdatesRefusal) => set({ newUpdatesRefusal }),
   openReminderDialog: (itemKey, opener) => set({ reminderDialog: { rowKey: parseItemKey(itemKey).rowKey, itemKey, opener } }),
   closeReminderDialog: () => set({ reminderDialog: null }),
   openPalette: () => set({ paletteOpen: true }),
   closePalette: () => set({ paletteOpen: false }),
+  openDetails: (opener) => set({ detailsOpen: true, detailsOpener: opener }),
+  closeDetails: () => set({ detailsOpen: false }),
   setDividerSince: (dividerSince) => set({ dividerSince }),
 }));

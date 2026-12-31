@@ -14,6 +14,8 @@ const queries: Record<string, string> = {
   PullRequestConversation: 'query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $after: String) { rateLimit { cost remaining } repository(owner: $owner, name: $name) { pullRequest(number: $number) { title } } }',
   PullRequestHead: 'query PullRequestHead($owner: String!, $name: String!, $number: Int!) { rateLimit { cost remaining } repository(owner: $owner, name: $name) { pullRequest(number: $number) { merged } } }',
   PullRequestChecks: 'query PullRequestChecks($owner: String!, $name: String!, $number: Int!) { rateLimit { cost remaining } repository(owner: $owner, name: $name) { pullRequest(number: $number) { state mergeable statusCheckRollup { state } } } }',
+  IssueDetails: 'query IssueDetails($owner: String!, $name: String!, $number: Int!) { rateLimit { cost remaining } repository(owner: $owner, name: $name) { issue(number: $number) { milestone { title url } } } }',
+  PullRequestDetails: 'query PullRequestDetails($owner: String!, $name: String!, $number: Int!) { rateLimit { cost remaining } repository(owner: $owner, name: $name) { pullRequest(number: $number) { baseRefName headRefName } } }',
   DiscussionConversation: 'query DiscussionConversation($owner: String!, $name: String!, $number: Int!, $after: String) { rateLimit { cost remaining } repository(owner: $owner, name: $name) { discussion(number: $number) { title } } }',
   CommitConversation: 'query CommitConversation($owner: String!, $name: String!, $oid: GitObjectID!) { rateLimit { cost remaining } repository(owner: $owner, name: $name) { object(oid: $oid) { oid } } }',
   CommitPullRequests:
@@ -257,6 +259,68 @@ describe('project scope', () => {
 
     expect(body.errors).toBeUndefined();
     expect(body.data?.repository.issue).toBeTruthy();
+  });
+});
+
+describe('details queries', () => {
+  function detailsCase(state: MockState, title: string) {
+    const thread = state.accounts.mainuser.inbox.threads.find((candidate) => candidate.notification.subject.title === title);
+    if (!thread || !('number' in thread.conversation)) {
+      throw new Error(`No mock case titled ${title}`);
+    }
+    return { ...split(thread.notification.repository.full_name), number: thread.conversation.number };
+  }
+
+  it('should answer the reviewer case with its requests and reviews', async () => {
+    const state = createState();
+
+    const { body } = await run(state, 'PullRequestDetails', detailsCase(state, 'Details: every reviewer status'));
+
+    type Request = { asCodeOwner: boolean; requestedReviewer: { __typename: string; login?: string; teamName?: string } };
+    type Review = { state: string; author: { login: string } };
+    const pullRequest = body.data?.repository.pullRequest;
+    const requests = pullRequest.reviewRequests.nodes.map(({ asCodeOwner, requestedReviewer }: Request) => [requestedReviewer.__typename, requestedReviewer.login ?? requestedReviewer.teamName, asCodeOwner]);
+    const reviews = (nodes: Review[]) => nodes.map(({ state: reviewState, author }) => [author.login, reviewState]);
+    expect(requests).toEqual([
+      ['User', 'bob-codes', false],
+      ['User', 'frank-qa', true],
+      ['Team', 'platform', false],
+    ]);
+    expect(reviews(pullRequest.latestOpinionatedReviews.nodes)).toEqual([
+      ['carol-eng', 'APPROVED'],
+      ['dave-ops', 'CHANGES_REQUESTED'],
+    ]);
+    // The approver's later comment is their latest review, and nobody with a pending request is listed.
+    expect(reviews(pullRequest.latestReviews.nodes)).toEqual([
+      ['carol-eng', 'COMMENTED'],
+      ['dave-ops', 'CHANGES_REQUESTED'],
+      ['erin-ui', 'COMMENTED'],
+    ]);
+  });
+
+  const projectItems = 'projectItems(first: 20) { nodes { isArchived } }';
+  const refused = { error: 'INSUFFICIENT_SCOPES', at: 'projectItems', projects: undefined };
+  const scopeCases: [token: string, asked: boolean, answer: string, expected: object][] = [
+    ['ghp_mainuser', true, 'a refusal', refused],
+    ['ghp_mainuser', false, 'no projects', { error: undefined, at: undefined, projects: undefined }],
+    ['ghp_read_project_mainuser', true, 'the projects', { error: undefined, at: undefined, projects: ['Roadmap', 'Sprint board'] }],
+  ];
+
+  it.each(scopeCases)('should answer %s, project fields asked: %s, with %s', async (token, asked, _answer, expected) => {
+    const state = createState();
+    const variables = detailsCase(state, 'Details: assignee, milestone, project, and linked pull request');
+    const query = asked ? queries.IssueDetails.replace('milestone {', `${projectItems} milestone {`) : queries.IssueDetails;
+
+    const { body } = await run(state, 'IssueDetails', variables, { token, query });
+
+    const error = body.errors?.[0] as { type: string; locations: { column: number }[] } | undefined;
+    const nodes: { project: { title: string } }[] | undefined = body.data?.repository.issue.projectItems?.nodes;
+    expect({
+      error: error?.type,
+      // The stand-in query is one line, so the column alone places the error.
+      at: error && query.slice(error.locations[0].column - 1).split('(')[0],
+      projects: nodes?.map(({ project }) => project.title),
+    }).toEqual(expected);
   });
 });
 
@@ -1314,7 +1378,7 @@ describe('auth and scenarios', () => {
 
 describe('mock-case threads', () => {
   type Kind = 'serverError' | 'rateLimited' | 'forbidden' | 'notFound' | 'restricted' | 'branchProtected' | 'httpError';
-  type FailingOperation = 'IssueConversation' | 'PullRequestConversation' | 'DiscussionConversation' | 'CommitConversation' | 'PullRequestChecks' | 'DeleteRef';
+  type FailingOperation = 'IssueConversation' | 'PullRequestConversation' | 'DiscussionConversation' | 'CommitConversation' | 'PullRequestChecks' | 'IssueDetails' | 'DeleteRef';
 
   const cases: [title: string, operation: FailingOperation, kind: Kind][] = [
     ['Conversation: server error', 'IssueConversation', 'serverError'],
@@ -1330,6 +1394,7 @@ describe('mock-case threads', () => {
     ['PR checks: access denied', 'PullRequestChecks', 'forbidden'],
     ['PR checks: not found', 'PullRequestChecks', 'notFound'],
     ["PR checks: org hasn't approved", 'PullRequestChecks', 'restricted'],
+    ['Details: server error', 'IssueDetails', 'serverError'],
     ['Delete branch: server error', 'DeleteRef', 'serverError'],
     ['Delete branch: rate limit', 'DeleteRef', 'rateLimited'],
     ['Delete branch: branch protection', 'DeleteRef', 'branchProtected'],
@@ -1345,6 +1410,7 @@ describe('mock-case threads', () => {
     DiscussionConversation: ['repository', 'discussion'],
     CommitConversation: ['repository', 'object'],
     PullRequestChecks: ['repository', 'pullRequest'],
+    IssueDetails: ['repository', 'issue'],
     DeleteRef: ['deleteRef'],
   };
 
@@ -1425,6 +1491,15 @@ describe('mock-case threads', () => {
 
     expect(body.errors).toBeUndefined();
     expect(body.data?.t0[field]).not.toBeNull();
+  });
+
+  it('should load the conversation of the details failure case', async () => {
+    const state = createState();
+
+    const { body } = await run(state, 'IssueConversation', variablesFor('IssueConversation', mockCase(state, 'Details: server error')));
+
+    expect(body.errors).toBeUndefined();
+    expect(body.data?.repository.issue).not.toBeNull();
   });
 
   it('should find the discussion case by its title, as the app does before it asks for the conversation', async () => {

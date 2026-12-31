@@ -307,6 +307,17 @@ Probed on two repositories with GitHub Actions and a third-party app (observed 2
 - A GitHub Actions check's label on the PR page is `<workflow name> / <check name> (<event>)`. The workflow name is `checkSuite.workflowRun.workflow.name`, and the event is `checkSuite.workflowRun.event`.
 - Not captured: `QUEUED`, `WAITING`, `REQUESTED`, and `PENDING` statuses, the conclusions `TIMED_OUT`, `STARTUP_FAILURE`, `ACTION_REQUIRED`, and `STALE`, `StatusContext` states other than `SUCCESS`, a null rollup, and more than 100 contexts.
 
+### Issue and pull request details
+
+`IssueDetails` and `PullRequestDetails` fill the details drawer. From GitHub's public schema, `schema.docs.graphql` (checked 2026-12-31):
+
+- `latestReviews` leaves out reviewers with a pending request. `latestOpinionatedReviews` keeps an approval or a request for changes visible after the same person comments.
+- `closedByPullRequestsReferences` returns only open pull requests unless `includeClosedPrs` is true, so a merged pull request that closed the issue needs it.
+- A `Team` avatar is nullable while a user's is not, so the query aliases the team's fields.
+- The project fields need `read:project`, so they are sent only while Read project changes is on. `projectItems` includes archived items by default, and the app leaves them out.
+- An enterprise team asked for a review is left out of the reviewers. The schema does not say which scope `EnterpriseTeam.name` needs, and one missing scope would refuse the details of every pull request.
+- Neither query has been run against live GitHub.
+
 ## 6. `FindDiscussion`
 
 `search(type: DISCUSSION, first: 5, query: "repo:<owner>/<name> in:title \"<title>\"")` returned one node with an exact title match, fields `number`, `title`, `updatedAt`. Cost `1` point.
@@ -464,6 +475,8 @@ The "Basis" column says where a price comes from:
 | `CommitConversation`                                                          | 1 point                                                                                                                                                                                                                         | Formula  |
 | `FindDiscussion`                                                              | 1 point                                                                                                                                                                                                                         | Measured |
 | `PullRequestChecks`                                                           | 1 point                                                                                                                                                                                                                         | Formula  |
+| `PullRequestDetails`                                                          | 1 point                                                                                                                                                                                                                         | Formula  |
+| `IssueDetails`                                                                | 1 point                                                                                                                                                                                                                         | Formula  |
 | `PullRequestHead`                                                             | 1 point                                                                                                                                                                                                                         | Formula  |
 | `ActivityBatch`, up to 10 threads                                             | 1 to 5 points: 1 to 4 for up to 9 pull requests, and 4 or 5 for a full batch of 10                                                                                                                                              | Formula  |
 | `ActivityPages`, up to 10 threads                                             | 1 to 5 points: 5 for a full batch of pull requests                                                                                                                                                                              | Formula  |
@@ -493,6 +506,8 @@ GitHub prices a query by the number of requests needed to fill its connections, 
 | `CheckStatusBatch`         | `commits`, per pull request                                                                                                                                             | Up to 100         | 1      |
 | `BranchPullRequestsBatch`  | `pullRequests`, per branch                                                                                                                                              | Up to 100         | 1      |
 | `PullRequestChecks`        | `contexts` (1), `rules` of the base branch (1), `entries` of the stack (1), and `rules` on each of 100 entries (100)                                                    | 103               | 1      |
+| `PullRequestDetails`       | `assignedActors`, `reviewRequests`, `latestReviews`, `latestOpinionatedReviews`, `projectItems`, `closingIssuesReferences`                                              | 6                 | 1      |
+| `IssueDetails`             | `assignedActors`, `projectItems`, `closedByPullRequestsReferences`                                                                                                      | 3                 | 1      |
 
 `CommitPullRequests`, `CommitConversation`, `PullRequestHead`, and `FindDiscussion` read one connection each.
 

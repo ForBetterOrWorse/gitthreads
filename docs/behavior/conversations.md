@@ -18,12 +18,27 @@ Known gaps:
 
 ### Read project changes
 
-A conversation shows a thread's GitHub project events, such as being added to a project or moving to another status in it, only while the Read project changes switch in Settings, Permissions is On. It starts Off. GitHub needs the `read:project` scope for every field of these events, and that scope can read every project the user can see, private ones included. So the app asks for it only from a user who turns the switch On (`docs/adr/2026-12-19-optional-permissions.md`).
+A conversation shows a thread's GitHub project events, such as being added to a project or moving to another status in it, only while the Read project changes switch in Settings, Permissions is On. The same switch covers the projects in the details drawer. It starts Off. GitHub needs the `read:project` scope for every field of these events and projects, and that scope can read every project the user can see, private ones included. So the app asks for it only from a user who turns the switch On (`docs/adr/2026-12-19-optional-permissions.md`).
 
-- **Opt-in, not for everyone and not dropped silently.** Asking every user to sign in again for a feature most don't use costs more than it gives. Leaving the events out with no word would hide what is missing, so a conversation that has project events ends with a notice that links to the switch. GitHub gives the count of these events without the scope.
+- **Opt-in, not for everyone and not dropped silently.** Asking every user to sign in again for a feature most don't use costs more than it gives. Leaving the events out with no word would hide what is missing, so a conversation that has project events ends with a notice that links to the switch, and the details drawer of that thread has the same link where the projects would be. GitHub gives the count of these events without the scope.
 - **Turning Off stops the requests, not the grant.** The scope stays on the user's grant or token until the user removes it on GitHub.
 - **A lost scope turns the switch Off, and the conversation still loads.** Settings says why until the user turns it On again.
 - **Agents see project events only while the switch is On,** because agent access reads the saved conversations.
+
+### Details
+
+The details drawer shows what GitHub keeps beside an issue or pull request, such as who reviews it, who it is assigned to, and what it closes or is closed by. It opens as a dialog at the end edge of the window, so the user can check these without leaving the app. It closes when another thread opens, such as from an alert, so it never covers what the user just asked to see.
+
+- **It is read-only.** Changing a reviewer or a project happens on GitHub, which holds the rules about who may change what. Titles that have a page open it there.
+- **It is asked for only when the drawer is open, and never stored.** A review request, an assignee, or a project status can change with no notification, so a saved copy could stay wrong with nothing to show it. Most threads are read without the drawer, so asking for each one would cost requests for nothing.
+- **It has its own request, not part of the PR checks one.** Issues have details too, and a merged pull request's details still matter. A failure in one also leaves the other on screen.
+- **Each reviewer has one standing.** A pending review request wins over an earlier review, because the reviewer is being asked again. An approval or a change request wins over a later comment, because a comment doesn't withdraw it. A dismissed review shows as commented.
+- **Projects need Read project changes** (see above).
+
+Known gaps:
+
+- An enterprise team asked for a review isn't listed.
+- The code owner mark shows only while the review is awaited, because GitHub gives it only on a request.
 
 ### Pull request checks
 

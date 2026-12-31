@@ -52,6 +52,18 @@ function nextPath(link: string | null): string | null {
   return match ? match[1].slice(ORIGIN.length) : null;
 }
 
+/** Every page of a notifications listing. */
+async function listAll<T>(call: ReturnType<typeof setup>['call'], query: string): Promise<T[]> {
+  const listed: T[] = [];
+  let path: string | null = `/notifications?${query}&per_page=50`;
+  while (path) {
+    const response = await call(path);
+    listed.push(...((await response.json()) as T[]));
+    path = nextPath(response.headers.get('link'));
+  }
+  return listed;
+}
+
 describe('authentication', () => {
   it.each([
     ['no header', null],
@@ -310,8 +322,8 @@ describe('thread writes', () => {
     const id = firstUnreadId(state);
 
     const response = await call(`/notifications/threads/${id}`, { method: 'PATCH' });
-    const all: { id: string; unread: boolean; last_read_at: string | null }[] = await (await call('/notifications?all=true&per_page=50')).json();
-    const unread: { id: string }[] = await (await call('/notifications?per_page=50')).json();
+    const all = await listAll<{ id: string; unread: boolean; last_read_at: string | null }>(call, 'all=true');
+    const unread = await listAll<{ id: string }>(call, 'all=false');
 
     expect(response.status).toBe(205);
     expect(all.find((thread) => thread.id === id)).toMatchObject({ unread: false, last_read_at: expect.any(String) });
@@ -328,7 +340,7 @@ describe('thread writes', () => {
     const id = firstUnreadId(state);
 
     const response = await call(`/notifications/threads/${id}`, { method: 'DELETE' });
-    const body: { id: string; unread: boolean }[] = await (await call(`/notifications?${query}&per_page=50`)).json();
+    const body = await listAll<{ id: string; unread: boolean }>(call, query);
 
     expect(response.status).toBe(204);
     expect(body.filter((thread) => thread.id === id).map((thread) => thread.unread)).toEqual(unread);

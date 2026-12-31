@@ -16,11 +16,13 @@ import {
   discussionShape,
   discussionStateShape,
   issueActivityShape,
+  issueDetailsShape,
   issueEarlierShape,
   issueShape,
   issueBranchShape,
   issueStateShape,
   pullRequestChecksShape,
+  pullRequestDetailsShape,
   pullRequestHeadShape,
   pullRequestReviewThreadsShape,
   pullRequestShape,
@@ -29,6 +31,10 @@ import {
 export const SLOW_DELAY_MS = 3000;
 const INITIAL_RATE_LIMIT = 5000;
 const SEARCH_LIMIT = 5;
+
+const PROJECT_ITEMS = 'projectItems(first: 20) {';
+/** The parts of a query that only a token with `read:project` may send: the project events of a conversation, and the project items of its details. */
+const PROJECT_FIELDS = ['... on AddedToProjectV2Event', PROJECT_ITEMS];
 
 export interface GraphqlHandlerOptions {
   sleep?: (ms: number) => Promise<void>;
@@ -250,6 +256,22 @@ const repositoryOperations: Operation[] = [
     failable: { operation: 'checks', threadOf: (inbox, variables) => findThread(inbox, variables, 'pullRequest') },
   },
   {
+    name: 'IssueDetails',
+    kind: 'query',
+    path: ['repository', 'issue'],
+    repoOf: (_inbox, variables) => repoName(variables),
+    resolve: (inbox, variables, _changed, query) => lookup(inbox, variables, 'issue', 'issue', 'an Issue', (issue) => issueDetailsShape(issue, query.includes(PROJECT_ITEMS))),
+    failable: { operation: 'details', threadOf: (inbox, variables) => findThread(inbox, variables, 'issue') },
+  },
+  {
+    name: 'PullRequestDetails',
+    kind: 'query',
+    path: ['repository', 'pullRequest'],
+    repoOf: (_inbox, variables) => repoName(variables),
+    resolve: (inbox, variables, _changed, query) => lookup(inbox, variables, 'pullRequest', 'pullRequest', 'a PullRequest', (pullRequest) => pullRequestDetailsShape(pullRequest, query.includes(PROJECT_ITEMS))),
+    failable: { operation: 'details', threadOf: (inbox, variables) => findThread(inbox, variables, 'pullRequest') },
+  },
+  {
     name: 'DiscussionConversation',
     kind: 'query',
     path: ['repository', 'discussion'],
@@ -452,9 +474,9 @@ function bearerToken(request: Request): string | null {
   return header.replace(/^(token|bearer)\s+/i, '').trim() || null;
 }
 
-/** GitHub fails a whole query that has fields on project event types when the token lacks `read:project`: `data` is null and the error has no `path`. */
-function insufficientScopes(query: string, tokenScopeList: string[]): Response {
-  const offset = query.indexOf('... on AddedToProjectV2Event');
+/** GitHub fails a whole query that has project fields when the token lacks `read:project`: `data` is null and the error has no `path`. */
+function insufficientScopes(query: string, field: string, tokenScopeList: string[]): Response {
+  const offset = query.indexOf(field);
   const before = query.slice(0, offset).split('\n');
   const message = `Your token has not been granted the required scopes to execute this query. The 'id' field requires one of the following scopes: ['read:project'], but your token has only been granted the: [${tokenScopeList.map((scope) => `'${scope}'`).join(', ')}] scopes. Please modify your token's OAuth Scopes at https://github.com/settings/tokens.`;
   const errors = [{ type: 'INSUFFICIENT_SCOPES', locations: [{ line: before.length, column: before[before.length - 1].length + 1 }], message }];
@@ -502,8 +524,9 @@ export function createGraphqlHandlers(state: MockState, { sleep = defaultSleep }
         return HttpResponse.json({ data: wantsRateLimit ? extra : null, errors });
       }
       const scopes = tokenScopes(state, token as string);
-      if (scopes !== null && query.includes('... on AddedToProjectV2Event') && !scopes.includes('read:project')) {
-        return insufficientScopes(query, scopes);
+      const projectField = PROJECT_FIELDS.find((field) => query.includes(field));
+      if (scopes !== null && projectField !== undefined && !scopes.includes('read:project')) {
+        return insufficientScopes(query, projectField, scopes);
       }
       return respond(account, query, variables, extra);
     });

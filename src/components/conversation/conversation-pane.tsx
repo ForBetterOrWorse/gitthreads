@@ -22,6 +22,7 @@ import { CiRunView } from './ci-run-view';
 import { ConversationHeader } from './conversation-header';
 import styles from './conversation-pane.module.css';
 import { ConversationTimeline, firstNewItemId, showImageFailed } from './conversation-timeline';
+import { DetailsDrawer, hasDetails } from './details-drawer';
 import type { HeadCommit } from './conversation-timeline';
 import { ClosedPrompt } from './closed-prompt';
 import { DeleteBranchBanner } from './delete-branch-banner';
@@ -90,6 +91,14 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   }, []);
   const titleId = useId();
   const bodyRef = useRef<HTMLDivElement>(null);
+  const detailsOpen = useViewStore((state) => state.detailsOpen);
+  const showsDetails = thread !== null && hasDetails(thread);
+  // A sync can take the open thread away. The drawer closes with it, so it doesn't come back with a later thread.
+  useEffect(() => {
+    if (detailsOpen && !showsDetails) {
+      useViewStore.getState().closeDetails();
+    }
+  }, [detailsOpen, showsDetails]);
   const missingRef = useRef<HTMLDivElement>(null);
   useRestoredContentScroll(savedSettled, bodyRef);
   // A restored thread has no row until the inbox is read.
@@ -239,6 +248,8 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   }
 
   const openKey = itemKey(thread, attention?.category);
+  // The kind of item whose project changes the conversation left out because Read project changes is off.
+  const hiddenChangesKind = (conversation?.kind === 'issue' || conversation?.kind === 'pullRequest') && conversation.projectEvents?.kind === 'hidden' && conversation.projectEvents.count > 0 ? conversation.kind : null;
 
   function messageFor(shown: ErrorEntry): Message {
     const { action, ...rest } = shown;
@@ -353,10 +364,11 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
             {eventCategory !== null && <AttentionPrompt thread={thread} category={eventCategory} expansion={expansion} unavailableReason={unavailableReason} />}
             <DeleteBranchBanner threadId={thread.id} conversation={conversation} unavailableReason={unavailableReason} />
             {body}
-            {showsWholeThread && (conversation?.kind === 'issue' || conversation?.kind === 'pullRequest') && conversation.projectEvents?.kind === 'hidden' && conversation.projectEvents.count > 0 && <ProjectChangesFooter kind={conversation.kind} />}
+            {showsWholeThread && hiddenChangesKind !== null && <ProjectChangesFooter kind={hiddenChangesKind} />}
           </ScrollContent>
         </div>
       </div>
+      {showsDetails && <DetailsDrawer thread={thread} openKey={openKey} hasHiddenProjectChanges={hiddenChangesKind !== null} statedAbove={statedByApp} />}
     </div>
   );
 }

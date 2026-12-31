@@ -1,0 +1,6 @@
+/* Primer outlines a dialog with a shadow, which the top of the window cuts off here. A border inside the box shows on every side. */
+.drawer.drawer {
+  border: var(--borderWidth-thin) solid var(--borderColor-default);
+  border-inline-end: 0;
+  box-shadow: none;
+}
