@@ -67,6 +67,16 @@
   margin-block-end: var(--base-size-16);
 }
 
+/* Stays in reach while the list scrolls. The negative margin and offset cover the body's own padding, so rows don't show above the field. */
+.search {
+  position: sticky;
+  inset-block-start: calc(-1 * var(--stack-padding-normal));
+  z-index: 1;
+  margin-block-start: calc(-1 * var(--stack-padding-normal));
+  padding-block: var(--stack-padding-normal);
+  background-color: var(--overlay-bgColor);
+}
+
 /*
  * Primer's wrapper around the content is a frame here, and the content scrolls inside it. The frame draws the content's focus ring,
  * as in the conversation pane: on the scrolling element itself, the rows would paint over the ring.

@@ -471,7 +471,7 @@ function Palette() {
                 ) : null}
               </span>
             }
-            trailingAction={level === null && text === '' ? undefined : <TextInput.Action icon={XCircleFillIcon} aria-label="Clear" onClick={handleClear} {...CLEAR_HINT} />}
+            trailingAction={level === null && text === '' ? undefined : <TextInput.Action icon={XCircleFillIcon} aria-label="Clear search" onClick={handleClear} {...CLEAR_HINT} />}
           />
         </Dialog.Header>
       )}

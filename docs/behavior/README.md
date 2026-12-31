@@ -154,7 +154,7 @@ The app keeps its own default keys: one key does something, and `Shift` with tha
 | Unsubscribe    | `Shift+M` | `m`                |
 | Subscribe      | None      | `Shift+M`          |
 
-- **Every action can be changed on its own.** An action has one key or none, and a key belongs to one action on every screen, so taking a key from another action swaps the two.
+- **The list can be searched by action or key,** in Settings and in the Keyboard shortcuts dialog, with the same matching.\n- **Every action can be changed on its own.** An action has one key or none, and a key belongs to one action on every screen, so taking a key from another action swaps the two.
 - **A key the user chose wins over a default,** so a new action whose default is taken starts with no key.
 - **Some keys can't be chosen.** `g` alone starts the two-key shortcuts. Some keys with `Cmd` on macOS, or `Ctrl` elsewhere, belong to the system and text editing. Space presses buttons. `Alt` (Option on macOS) takes only letters and numbers, because it turns a symbol key into another character.
 - **Some keys are fixed:** the arrows, `Enter`, `Tab`, `Esc`, and Back.

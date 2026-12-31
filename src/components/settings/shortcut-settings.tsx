@@ -1,5 +1,4 @@
-import { SearchIcon } from '@primer/octicons-react';
-import { Banner, Button, Dialog, Stack, Text, TextInput } from '@primer/react';
+import { Banner, Button, Dialog, Stack, Text } from '@primer/react';
 import { platform } from '@tauri-apps/plugin-os';
 import { Fragment, useId, useRef, useState, type RefObject } from 'react';
 import { SHORTCUT_ACTIONS, type ShortcutAction } from '../../keyboard/shortcut-actions';
@@ -7,6 +6,7 @@ import { matchesShortcut } from '../../keyboard/shortcut-filter';
 import { keyForAction } from '../../keyboard/shortcut-keys';
 import { usePreferencesStore } from '../../store/preferences-store';
 import { announce } from '../live-region/announce';
+import { NoShortcutsFound, ShortcutSearch } from '../shortcut-search';
 import { useAnnounceResults } from '../thread-list/use-announce-results';
 import { Title } from '../title';
 import { SettingBox } from './setting-box';
@@ -23,8 +23,6 @@ const GROUPS = [
 ] as const;
 
 const ACTIONS = Object.keys(SHORTCUT_ACTIONS) as ShortcutAction[];
-
-const SEARCH_LABEL = 'Search shortcuts by action or key';
 
 type ResetDialogProps = {
   /** The control to focus when the dialog closes. */
@@ -101,23 +99,17 @@ export function ShortcutSettings() {
         </Stack>
         <Stack gap="normal">
           {singleKeyShortcuts ? null : <Banner variant="info" title="Keyboard shortcuts are off." description="You can still change the mapping, but the shortcuts won't work until you turn them on." />}
-          <TextInput
+          <ShortcutSearch
             ref={searchRef}
-            block
-            leadingVisual={SearchIcon}
-            aria-label={SEARCH_LABEL}
-            placeholder={SEARCH_LABEL}
             value={query}
-            onChange={(event) => {
-              setQuery(event.target.value);
+            onChange={(value) => {
+              setQuery(value);
               setChanged(null);
             }}
           />
           <div className={styles.list}>
             {groups.length === 0 ? (
-              <Stack align="center" padding="normal">
-                <Text weight="semibold">Your search didn&apos;t match any shortcuts.</Text>
-              </Stack>
+              <NoShortcutsFound />
             ) : (
               groups.map(({ group, title, actions }) => (
                 <Fragment key={group}>

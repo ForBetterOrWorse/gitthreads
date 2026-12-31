@@ -1,14 +1,19 @@
 import { Banner, Dialog, Stack } from '@primer/react';
 import { KeybindingHint } from '@primer/react/experimental';
-import { useId, useRef, type ReactNode, type RefObject } from 'react';
+import { platform } from '@tauri-apps/plugin-os';
+import { useId, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { backShortcut } from '../../hooks/use-back-shortcut';
 import { SHORTCUT_ACTIONS, type ShortcutAction } from '../../keyboard/shortcut-actions';
+import { matchesShortcut } from '../../keyboard/shortcut-filter';
 import { keyForAction, type ShortcutKeys } from '../../keyboard/shortcut-keys';
 import { usePreferencesStore } from '../../store/preferences-store';
+import { NoShortcutsFound, ShortcutSearch } from '../shortcut-search';
+import { useAnnounceResults } from '../thread-list/use-announce-results';
 import { Title } from '../title';
 import styles from './shortcuts-dialog.module.css';
 
-type Shortcut = { id: string; key: string | null; action: ReactNode };
+/** `label` is the text the search matches, and `action` is what the row shows. */
+type Shortcut = { id: string; key: string | null; label: string; action: ReactNode };
 
 /** Shows "a / b" on screen. Screen readers get "a or b", because they read the slash aloud. */
 function either(first: string, second: string): ReactNode {
@@ -29,20 +34,22 @@ const SLASHED_LABELS: Partial<Record<ShortcutAction, ReactNode>> = {
 function actionShortcuts(group: (typeof SHORTCUT_ACTIONS)[ShortcutAction]['group'], saved: ShortcutKeys): Shortcut[] {
   return (Object.keys(SHORTCUT_ACTIONS) as ShortcutAction[])
     .filter((action) => SHORTCUT_ACTIONS[action].group === group)
-    .map((action) => ({ id: action, key: keyForAction(action, saved), action: SLASHED_LABELS[action] ?? SHORTCUT_ACTIONS[action].label }));
+    .map((action) => {
+      const { label } = SHORTCUT_ACTIONS[action];
+      return { id: action, key: keyForAction(action, saved), label, action: SLASHED_LABELS[action] ?? label };
+    });
 }
 
 /** The navigation actions, with the fixed keys listed after Go to Settings. */
 function navigationShortcuts(saved: ShortcutKeys): Shortcut[] {
   const shortcuts = actionShortcuts('navigation', saved);
   const fixedAt = shortcuts.findIndex(({ id }) => id === 'openSettings') + 1;
-  return [
-    ...shortcuts.slice(0, fixedAt),
-    // Read on each render, because the Back keys depend on the platform.
-    { id: 'back', key: backShortcut(), action: 'Go back from Settings, GitHub status, or sign-in' },
-    { id: 'escape', key: 'Escape', action: "Close the thread or post you're reading" },
-    ...shortcuts.slice(fixedAt),
-  ];
+  // Read on each render, because the Back keys depend on the platform.
+  const fixed = [
+    { id: 'back', key: backShortcut(), label: 'Go back from Settings, GitHub status, or sign-in' },
+    { id: 'escape', key: 'Escape', label: "Close the thread or post you're reading" },
+  ].map((shortcut) => ({ ...shortcut, action: shortcut.label }));
+  return [...shortcuts.slice(0, fixedAt), ...fixed, ...shortcuts.slice(fixedAt)];
 }
 
 type ShortcutsDialogProps = {
@@ -103,16 +110,34 @@ export function ShortcutsDialog({ onClose, onOpenSettings, returnFocusRef }: Sho
   const shortcutKeys = usePreferencesStore((state) => state.shortcutKeys);
   // Focus starts on the content, not on a button, so the arrow keys scroll it right away.
   const contentRef = useRef<HTMLDivElement>(null);
+  const [query, setQuery] = useState('');
+  const isMac = platform() === 'macos';
+  const sections = [
+    { label: 'Navigation', shortcuts: navigationShortcuts(shortcutKeys) },
+    { label: 'Thread actions', shortcuts: actionShortcuts('thread', shortcutKeys) },
+    { label: 'Zoom', shortcuts: actionShortcuts('zoom', shortcutKeys) },
+  ]
+    .map(({ label, shortcuts }) => ({ label, shortcuts: shortcuts.filter((shortcut) => matchesShortcut(query, shortcut.label, shortcut.key, isMac)) }))
+    .filter(({ shortcuts }) => shortcuts.length > 0);
+  const count = sections.reduce((sum, { shortcuts }) => sum + shortcuts.length, 0);
+  useAnnounceResults(count, 'shortcut', { nav: null, query, scope: 'view', filters: null });
 
   return (
-    <Dialog title="Keyboard shortcuts" width="large" returnFocusRef={returnFocusRef} initialFocusRef={contentRef} onClose={onClose} footerButtons={[{ buttonType: 'primary', content: 'Done', onClick: onClose }]}>
+    <Dialog title="Keyboard shortcuts" width="large" height="large" returnFocusRef={returnFocusRef} initialFocusRef={contentRef} onClose={onClose} footerButtons={[{ buttonType: 'primary', content: 'Done', onClick: onClose }]}>
       <Dialog.Body ref={contentRef} role="region" aria-label="Shortcut list" tabIndex={0} className={styles.content}>
         {singleKeyShortcuts ? null : <Banner variant="info" title="Keyboard shortcuts are off." primaryAction={<Banner.PrimaryAction onClick={onOpenSettings}>Go to Settings</Banner.PrimaryAction>} className={styles.banner} />}
-        <Stack gap="spacious">
-          <ShortcutSection label="Navigation" shortcuts={navigationShortcuts(shortcutKeys)} />
-          <ShortcutSection label="Thread actions" shortcuts={actionShortcuts('thread', shortcutKeys)} />
-          <ShortcutSection label="Zoom" shortcuts={actionShortcuts('zoom', shortcutKeys)} />
-        </Stack>
+        <div className={styles.search}>
+          <ShortcutSearch value={query} onChange={setQuery} />
+        </div>
+        {sections.length === 0 ? (
+          <NoShortcutsFound />
+        ) : (
+          <Stack gap="spacious">
+            {sections.map(({ label, shortcuts }) => (
+              <ShortcutSection key={label} label={label} shortcuts={shortcuts} />
+            ))}
+          </Stack>
+        )}
       </Dialog.Body>
     </Dialog>
   );
