@@ -151,7 +151,7 @@ function Sections({ details, isIssue, hasHiddenProjectChanges }: { details: Deta
         <Section title="Projects">
           <p className={styles.note}>
             Projects aren&apos;t shown because Read project changes is off.{' '}
-            <Link underline as="button" type="button" onClick={openPermissions}>
+            <Link variant="inline" as="button" type="button" onClick={openPermissions}>
               Open Permissions settings
             </Link>
           </p>

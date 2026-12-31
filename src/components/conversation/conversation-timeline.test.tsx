@@ -196,6 +196,27 @@ describe('ConversationTimeline', () => {
     expect(screen.getByRole('presentation')).toHaveAttribute('src', 'https://avatars.githubusercontent.com/u/42?s=80');
   });
 
+  it('should link stacks in timeline events and open the page once per click', async () => {
+    const openLink = vi.fn(() => undefined);
+    installTauriMocks({ open_link: openLink });
+    render(
+      <ConversationTimeline
+        conversation={makeConversation({
+          htmlUrl: 'https://github.com/ForBetterOrWorse/gitthreads/pull/172',
+          items: [event({ event: 'addedToStack', stackNumber: 172 }), event({ event: 'removedFromStack', stackNumber: 172 }, { id: 'e2' })],
+        })}
+      />
+    );
+
+    const links = screen.getAllByRole('link', { name: 'stack #172' });
+    expect(links).toHaveLength(2);
+    for (const link of links) {
+      expect(link).toHaveAttribute('href', 'https://github.com/ForBetterOrWorse/gitthreads/stack/172');
+    }
+    await userEvent.click(links[0]);
+    expect(openLink).toHaveBeenCalledOnce();
+  });
+
   it.each<[string, EventKind]>([
     ['hubot merged this', merged],
     ['hubot merged commit 1a2b3c4 into main', { ...merged, commit: linkedCommit, refName: 'main' }],

@@ -1,5 +1,22 @@
-.underline {
+.underlined {
   text-decoration: underline;
+}
+
+.inline:hover {
+  text-decoration: none;
+}
+
+.text {
+  color: var(--fgColor-default);
+}
+
+.muted {
+  color: var(--fgColor-muted);
+}
+
+.text:hover,
+.muted:hover {
+  color: var(--fgColor-accent);
 }
 
 /* Browsers give a button a font of its own, which Primer resets only in size. */

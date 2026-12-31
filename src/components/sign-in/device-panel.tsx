@@ -117,7 +117,7 @@ export function DevicePanel({ onUseToken, onWaitingChange, onProblem, unavailabl
   }
 
   const tokenLink = (
-    <Link underline as="button" type="button" onClick={onUseToken}>
+    <Link variant="inline" as="button" type="button" onClick={onUseToken}>
       Use a personal access token
     </Link>
   );

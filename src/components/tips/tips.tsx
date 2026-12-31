@@ -28,7 +28,7 @@ type Tip = {
 
 function SettingsLink({ section, children }: { section: SettingsSection; children: string }) {
   return (
-    <Link underline as="button" type="button" onClick={() => useViewStore.getState().openSettings(section)}>
+    <Link variant="inline" as="button" type="button" onClick={() => useViewStore.getState().openSettings(section)}>
       {children}
     </Link>
   );

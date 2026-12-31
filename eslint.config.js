@@ -132,6 +132,7 @@ export default tseslint.config(
       'no-restricted-imports': [
         'error',
         {
+          paths: [{ name: '@primer/react', importNames: ['Link'], message: 'Use Link from src/components/link.tsx, whose variant sets the color and underline.' }],
           patterns: [
             {
               regex: '(^|/)token-panel$',

@@ -29,7 +29,7 @@ export function OpenOnGithubButton({ link, ...props }: OpenOnGithubButtonProps) 
 /** Text that reads as a link inside a sentence and opens a page in the browser. */
 export function ExternalLinkButton({ link, children }: { link: PageLink; children: ReactNode }) {
   return (
-    <Link underline as="button" type="button" {...pageLinkHandlers(link)}>
+    <Link variant="inline" as="button" type="button" {...pageLinkHandlers(link)}>
       {children}
     </Link>
   );
@@ -38,7 +38,7 @@ export function ExternalLinkButton({ link, children }: { link: PageLink; childre
 /** The title of an issue, project, or other page that stands on its own, not in a sentence. It keeps to one line and opens the page in the browser. */
 export function ExternalTitleButton({ link, title, number }: { link: PageLink; title: string; number?: number }) {
   return (
-    <Link as="button" type="button" className={styles.title} title={title} {...pageLinkHandlers(link)}>
+    <Link variant="standalone" as="button" type="button" className={styles.title} title={title} {...pageLinkHandlers(link)}>
       <span className={styles.titleText}>{title}</span>
       {number !== undefined && <span className={styles.number}> #{number}</span>}
       <OPENS_BROWSER_ICON size={12} className={styles.icon} />
