@@ -8,7 +8,7 @@ The conversation pane mirrors GitHub's timeline: comments, reviews and their dif
 
 An uploaded video opens on GitHub in the browser, from a link. The address GitHub gives for it expires within minutes of the fetch, so a player in the app could stop working while the thread is open, and some recordings are in formats that don't play on every system. An uploaded image does show in the app. Its address expires the same way, so the app asks for a fresh one when the image fails, and shows a short message in its place if that doesn't help.
 
-Opening a conversation shows its saved copy at once and brings the latest from GitHub, because an edited comment sends no notification and an old copy would look current. Edited text says so after its time, and names the editor when that isn't the author, because a maintainer can change what someone else wrote.
+Opening a conversation shows its saved copy at once and brings the latest from GitHub, because an edited comment sends no notification and an old copy would look current. Edited text says so after its time, and names the editor when that isn't the author, because a maintainer can change what someone else wrote. Clicking it opens the edit history: each version, newest first, compared with the one before it. The history shows the text as it was typed, not rendered, because that is what GitHub keeps and what an edit changes. The app asks for it only on that click and never saves it.
 
 Known gaps:
 

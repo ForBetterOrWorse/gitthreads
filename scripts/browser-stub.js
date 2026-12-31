@@ -425,6 +425,7 @@
       };
     },
     fetch_thread_details: threadDetails,
+    fetch_comment_revisions: () => ({ revisions: [], hasOriginal: false }),
     get_read_project_changes: () => ({ enabled: false, turnedOffByApp: false, scopeStatus: 'missing' }),
     get_auto_done_rules: () => structuredClone(state.autoDoneRules),
     get_auto_done_choices: () => ({ labels: [], repositories: [], authors: [] }),

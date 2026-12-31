@@ -721,13 +721,13 @@ describe('ConversationTimeline', () => {
   });
 
   it.each([
-    { by: 'octocat', text: '• edited' },
-    { by: null, text: '• edited' },
-    { by: 'hubot', text: '• edited by hubot' },
+    { by: 'octocat', text: 'edited' },
+    { by: null, text: 'edited' },
+    { by: 'hubot', text: 'edited by hubot' },
   ])('should say "$text" on a comment last edited by $by', ({ by, text }) => {
-    render(<ConversationTimeline conversation={makeConversation({ items: [entry({ edited: { at: '2026-06-01T13:00:00Z', by } })] })} />);
+    render(<ConversationTimeline conversation={makeConversation({ items: [entry({ edited: { commentId: 'c1', at: '2026-06-01T13:00:00Z', by } })] })} />);
 
-    expect(screen.getByText(text)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: text })).toBeInTheDocument();
   });
 
   describe('minimized entries', () => {

@@ -26,6 +26,8 @@ import {
   pullRequestHeadShape,
   pullRequestReviewThreadsShape,
   pullRequestShape,
+  nodeId,
+  revisionsShape,
 } from './graphql-shapes';
 
 export const SLOW_DELAY_MS = 3000;
@@ -198,6 +200,23 @@ function lookup<K extends MockConversation['kind']>(inbox: MockInbox, variables:
   return { value: shape(conversation) };
 }
 
+/** The issue description or comment with the node id. Only the edited comments case has past versions, and it is an issue. */
+function editedTextOf(inbox: MockInbox, id: unknown) {
+  for (const { conversation } of inbox.threads) {
+    if (conversation.kind === 'issue') {
+      if (nodeId(conversation) === id) {
+        return conversation;
+      }
+      for (const item of conversation.timeline) {
+        if (item.type === 'comment' && item.id === id) {
+          return item;
+        }
+      }
+    }
+  }
+  return null;
+}
+
 function parseSearchQuery(query: unknown): { repo: string; title: string } | null {
   const match = /^repo:(\S+)\s+in:title\s+"(.*)"$/.exec(typeof query === 'string' ? query.trim() : '');
   if (!match) {
@@ -254,6 +273,16 @@ const repositoryOperations: Operation[] = [
     repoOf: (_inbox, variables) => repoName(variables),
     resolve: (inbox, variables) => lookup(inbox, variables, 'pullRequest', 'pullRequest', 'a PullRequest', (pullRequest) => ({ ...pullRequestChecksShape(pullRequest), updatedAt: pullRequestUpdatedAt(inbox, variables) })),
     failable: { operation: 'checks', threadOf: (inbox, variables) => findThread(inbox, variables, 'pullRequest') },
+  },
+  {
+    name: 'CommentRevisions',
+    kind: 'query',
+    path: ['node'],
+    repoOf: () => null,
+    resolve: (inbox, { id }) => {
+      const edited = editedTextOf(inbox, id);
+      return edited === null ? notFound(['node'], `Could not resolve to a node with the global id of '${String(id)}'.`) : { value: revisionsShape(edited) };
+    },
   },
   {
     name: 'IssueDetails',

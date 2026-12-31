@@ -51,6 +51,7 @@
     "allow-fetch-conversation",
     "allow-fetch-pr-checks",
     "allow-fetch-thread-details",
+    "allow-fetch-comment-revisions",
     "allow-delete-branch",
     "allow-delete-merged-branches",
     "allow-open-link",

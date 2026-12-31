@@ -40,6 +40,8 @@ export interface MockAuthor {
 export interface MockEdit {
   at: string;
   by: string;
+  /** The author's versions before it, newest first, ending with the text as first posted. */
+  earlier: { at: string; body: string }[];
 }
 
 export interface MockComment {
@@ -3478,9 +3480,16 @@ function mockCasePullRequest(mockCase: MockCase, { repo, self, other, createdAt,
 function editedCaseComments({ self, other, createdAt, updatedAt }: MockCaseContext): MockTimelineItem[] {
   const comment = (name: string, author: MockAuthor, text: string, edited?: MockEdit): MockTimelineItem => ({ type: 'comment', id: `IC_mock_case_edited_${name}`, author, createdAt, ...paragraph(text), edited });
   return [
-    comment('by_author', other, 'I can reproduce this on macOS 26.1 and Windows 11.', { at: updatedAt, by: other.login }),
+    comment('by_author', other, 'I can reproduce this on macOS 26.1 and Windows 11.', {
+      at: updatedAt,
+      by: other.login,
+      earlier: [
+        { at: createdAt, body: 'I can reproduce this on macOS 26.1.' },
+        { at: createdAt, body: 'I can reproduce this.' },
+      ],
+    }),
     comment('never', self, 'Thanks, that narrows it down.'),
-    comment('by_someone_else', other, 'The steps are in the description.', { at: updatedAt, by: self.login }),
+    comment('by_someone_else', other, 'The steps are in the description.', { at: updatedAt, by: self.login, earlier: [{ at: createdAt, body: 'The steps are in teh description.' }] }),
   ];
 }
 
@@ -3517,7 +3526,7 @@ function mockCaseSubject(mockCase: MockCase, context: MockCaseContext): { conver
             ...(mockCase.editedComments ? editedCaseComments(context) : []),
           ],
           details,
-          edited: mockCase.editedComments && { at: updatedAt, by: other.login },
+          edited: mockCase.editedComments && { at: updatedAt, by: other.login, earlier: [{ at: createdAt, body: 'This description was edited.' }] },
         },
         subjectUrl: `${api}/issues/${number}`,
       };

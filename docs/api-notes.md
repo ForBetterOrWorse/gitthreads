@@ -310,6 +310,8 @@ Probed on two repositories with GitHub Actions and a third-party app (observed 2
 
 ### Issue and pull request details
 
+`CommentRevisions` reads the versions of an edited text through `userContentEdits`, newest first. `diff` is the whole Markdown text of a version, despite its name, and the last one is the text as first posted when `includesCreatedEdit` is true (public repositories, observed 2027-01-01).
+
 `IssueDetails` and `PullRequestDetails` fill the details drawer. From GitHub's public schema, `schema.docs.graphql` (checked 2026-12-31):
 
 - `latestReviews` leaves out reviewers with a pending request. `latestOpinionatedReviews` keeps an approval or a request for changes visible after the same person comments.
@@ -477,6 +479,7 @@ The "Basis" column says where a price comes from:
 | `FindDiscussion`                                                              | 1 point                                                                                                                                                                                                                         | Measured |
 | `PullRequestChecks`                                                           | 1 point                                                                                                                                                                                                                         | Formula  |
 | `PullRequestDetails`                                                          | 1 point                                                                                                                                                                                                                         | Formula  |
+| `CommentRevisions`                                                            | 1 point                                                                                                                                                                                                                         | Measured |
 | `IssueDetails`                                                                | 1 point                                                                                                                                                                                                                         | Formula  |
 | `PullRequestHead`                                                             | 1 point                                                                                                                                                                                                                         | Formula  |
 | `ActivityBatch`, up to 10 threads                                             | 1 to 5 points: 1 to 4 for up to 9 pull requests, and 4 or 5 for a full batch of 10                                                                                                                                              | Formula  |
@@ -508,6 +511,7 @@ GitHub prices a query by the number of requests needed to fill its connections, 
 | `BranchPullRequestsBatch`  | `pullRequests`, per branch                                                                                                                                              | Up to 100         | 1      |
 | `PullRequestChecks`        | `contexts` (1), `rules` of the base branch (1), `entries` of the stack (1), and `rules` on each of 100 entries (100)                                                    | 103               | 1      |
 | `PullRequestDetails`       | `assignedActors`, `reviewRequests`, `latestReviews`, `latestOpinionatedReviews`, `projectItems`, `closingIssuesReferences`                                              | 6                 | 1      |
+| `CommentRevisions`         | `userContentEdits`                                                                                                                                                      | 1                 | 1      |
 | `IssueDetails`             | `assignedActors`, `projectItems`, `closedByPullRequestsReferences`                                                                                                      | 3                 | 1      |
 
 `CommitPullRequests`, `CommitConversation`, `PullRequestHead`, and `FindDiscussion` read one connection each.

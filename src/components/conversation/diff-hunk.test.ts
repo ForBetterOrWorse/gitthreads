@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseDiffHunk } from './diff-hunk';
+import { diffTexts, parseDiffHunk } from './diff-hunk';
 
 describe('parseDiffHunk', () => {
   it('should number old and new sides from the @@ header', () => {
@@ -49,5 +49,17 @@ describe('parseDiffHunk', () => {
   it('should not mark words on unpaired lines', () => {
     const lines = parseDiffHunk('@@ -1,1 +1,2 @@\n+one\n+two');
     expect(lines.every((line) => line.changed.length === 0)).toBe(true);
+  });
+});
+
+describe('diffTexts', () => {
+  it.each([
+    { name: 'a changed line', older: 'one\ntwo\nthree', newer: 'one\n2\nthree', lines: [' one', '-two', '+2', ' three'] },
+    { name: 'a line added at the end', older: 'one', newer: 'one\ntwo', lines: [' one', '+two'] },
+    { name: 'a line removed at the start', older: 'one\ntwo', newer: 'two', lines: ['-one', ' two'] },
+    { name: 'line breaks of two kinds', older: 'one\r\ntwo', newer: 'one\ntwo', lines: [' one', ' two'] },
+    { name: 'text that looks like a diff', older: '- item\n@@ -1 +1 @@', newer: '- item\n+ item', lines: [' - item', '-@@ -1 +1 @@', '++ item'] },
+  ])('should compare $name', ({ older, newer, lines }) => {
+    expect(diffTexts(older, newer).map((line) => line.text)).toEqual(lines);
   });
 });

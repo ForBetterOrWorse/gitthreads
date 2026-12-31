@@ -3196,7 +3196,7 @@ pub(super) mod tests {
 
     fn discussion_page(comments: Vec<Value>, next: Option<&str>) -> Value {
         json!({"data": {"repository": {"discussion": {
-            "title": "Roadmap", "number": 3, "url": "https://github.com/o/r/discussions/3",
+            "id": "D_1", "title": "Roadmap", "number": 3, "url": "https://github.com/o/r/discussions/3",
             "bodyHTML": "<p>plan</p>", "createdAt": "2026-11-14T09:00:00Z", "closed": false,
             "author": {"login": "carol", "avatarUrl": "https://a/carol"},
             "comments": {

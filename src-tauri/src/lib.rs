@@ -307,6 +307,7 @@ pub fn run() {
             commands::conversation::fetch_conversation,
             commands::conversation::fetch_pr_checks,
             commands::conversation::fetch_thread_details,
+            commands::conversation::fetch_comment_revisions,
             commands::conversation::delete_branch,
             commands::conversation::delete_merged_branches,
             commands::links::open_link,

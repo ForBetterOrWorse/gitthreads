@@ -1,0 +1,24 @@
+/* The bullet stays beside a long name that wraps. */
+.edited {
+  display: inline-flex;
+  gap: var(--base-size-4);
+}
+
+.mark {
+  color: inherit;
+  font-size: inherit;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.mark:hover {
+  color: var(--fgColor-accent);
+}
+
+.text {
+  inline-size: 100%;
+  overflow: hidden;
+  border: var(--borderWidth-thin) solid var(--borderColor-default);
+  border-radius: var(--borderRadius-medium);
+}

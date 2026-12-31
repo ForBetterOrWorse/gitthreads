@@ -3,7 +3,11 @@
 /**
  * The last edit of a post, comment, or review.
  */
-export type Edited = { at: string, 
+export type Edited = { 
+/**
+ * GitHub's node id of the post, comment, or review, which its past versions are fetched by.
+ */
+commentId: string, at: string, 
 /**
  * The editor's login. `None` when GitHub no longer returns that account.
  */

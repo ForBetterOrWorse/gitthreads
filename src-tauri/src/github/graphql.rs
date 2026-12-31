@@ -63,6 +63,7 @@ const BRANCH_PAGE: usize = 10;
 const FIND_DISCUSSION: &str = include_str!("queries/FindDiscussion.graphql");
 const ISSUE_CONVERSATION: &str = include_str!("queries/IssueConversation.graphql");
 const PULL_REQUEST_CONVERSATION: &str = include_str!("queries/PullRequestConversation.graphql");
+pub const COMMENT_REVISIONS: &str = include_str!("queries/CommentRevisions.graphql");
 pub const PULL_REQUEST_REVIEW_THREADS: &str =
     include_str!("queries/PullRequestReviewThreads.graphql");
 const PROJECT_EVENT_FIELDS: &str = include_str!("queries/ProjectEventFields.graphql");
@@ -2217,6 +2218,7 @@ mod tests {
                 "PullRequestReviewThreads.graphql",
                 PULL_REQUEST_REVIEW_THREADS.to_owned(),
             ),
+            ("CommentRevisions.graphql", COMMENT_REVISIONS.to_owned()),
             ("IssueDetails.graphql", issue_details_query(false)),
             ("IssueDetails-projects.graphql", issue_details_query(true)),
             (
