@@ -3426,6 +3426,9 @@ function mockCasePullRequest(mockCase: MockCase, { repo, self, other, createdAt,
   const merged = isMergedByUser(mockCase);
   const headRefName = `fix/mock-case-${number}`;
   const headRefOid = String(number).padStart(40, '0');
+  const author = merged || closedUnmerged ? self : other;
+  const caseStack = stack && stackCases[stack].stack;
+  const stackEvents: MockTimelineItem[] = caseStack ? [{ type: 'added-to-stack', id: `SA_mock_case_${number}`, actor: author.login, stackNumber: caseStack.number, createdAt }] : [];
   return {
     kind: 'pullRequest',
     title,
@@ -3435,7 +3438,7 @@ function mockCasePullRequest(mockCase: MockCase, { repo, self, other, createdAt,
     merged,
     htmlUrl: `${repo.html_url}/pull/${number}`,
     ...paragraph(description),
-    author: merged || closedUnmerged ? self : other,
+    author,
     createdAt,
     headRefName,
     headRefOid,
@@ -3450,10 +3453,10 @@ function mockCasePullRequest(mockCase: MockCase, { repo, self, other, createdAt,
             rules: protection === 'ruleset' ? ['NON_FAST_FORWARD', 'DELETION'] : [],
           },
     headRepository: { nameWithOwner: repo.full_name, viewerPermission: 'WRITE', defaultBranchRef: { name: 'main' } },
-    timeline: unreadableReference ? [referenceComment('first', other, createdAt), referenceComment('second', other, createdAt)] : [],
+    timeline: unreadableReference ? [referenceComment('first', other, createdAt), referenceComment('second', other, createdAt)] : stackEvents,
     requiredChecks: unreportedChecks,
     autoMerge: stack === 'autoMerge',
-    stack: stack && stackCases[stack].stack,
+    stack: caseStack,
     details: mockCase.details && mockCaseDetails(mockCase.details, repo),
     checks: unreportedChecks
       ? null

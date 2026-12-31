@@ -19,11 +19,6 @@
   font-size: var(--text-body-size-small);
 }
 
-.heading a {
-  color: var(--fgColor-muted);
-  text-decoration: underline;
-}
-
 .list {
   margin: 0;
   padding: 0;

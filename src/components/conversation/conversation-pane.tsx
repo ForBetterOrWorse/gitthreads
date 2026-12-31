@@ -44,7 +44,7 @@ function ProjectChangesFooter({ kind }: { kind: 'issue' | 'pullRequest' }) {
   return (
     <p className={styles.footer}>
       This {kind === 'pullRequest' ? 'pull request' : 'issue'} has project changes that aren&apos;t shown because Read project changes is off.{' '}
-      <Link underline as="button" type="button" onClick={() => useViewStore.getState().openSettings('permissions')}>
+      <Link variant="inline" as="button" type="button" onClick={() => useViewStore.getState().openSettings('permissions')}>
         Open Permissions settings
       </Link>
     </p>

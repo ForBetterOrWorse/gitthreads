@@ -23,6 +23,14 @@ paths:
     - `section` (16px): a section on a page, and the title of a conversation or news post. Conversation titles stay 16px, because at 20px long titles wrap and the header's bottom border no longer lines up with the strips above the list.
     - `box` (14px): a box, a group in a list, or a heading inside a dialog, whose own title is 14px.
     - Leave the titles Primer draws itself alone, such as dialog titles and `Blankslate`.
+- **Links.** Use `Link` (`src/components/link.tsx`), never Primer's own, and pick the `variant` by where the link sits:
+  - `standalone`: on its own, such as Load more. Blue, underlined on hover.
+  - `inline`: inside a sentence of the app's own text, such as in Settings. Blue and underlined, and hover removes the underline.
+  - `text`: what a timeline event names, such as `#12` or a linked title. Text color and underlined, and hover turns it blue.
+  - `muted`: secondary, such as a commit hash. Muted and underlined, and hover turns it blue.
+  - Hover always changes something: a link that is already blue changes its underline, and any other turns blue. GitHub's own pages disagree here (its issue pages remove the underline from links that aren't blue), so follow Primer's code: `Link.module.css` for blue links, and the `WithActions` story of `Timeline` for the rest.
+  - A link inside a comment is GitHub's HTML, not a `Link`. It is blue and stays underlined on hover, as on GitHub.
+  - A stylesheet sets a link's color or underline only for a title or a row that is itself the link, so links in the same kind of place look the same.
 - **Inline code.** Show a value inside a sentence, such as a commit id or a token scope, with `InlineCode` (`src/components/inline-code.tsx`), because Primer has no component for it. Show a branch name with Primer's `BranchName`, as a `span` when it isn't a link.
 - **One choice from a short list.** Use `ChoiceMenu` (`src/components/choice-menu.tsx`), not Primer's `Select`, which opens the system's own menu and looks out of place beside the app's other menus.
 - **Settings rows.** Build every setting from the shared parts in `src/components/settings/`: `SettingBox` for the bordered box, `SettingRow` for a row with any control, and `SettingSwitchRow` for a row with a switch.
