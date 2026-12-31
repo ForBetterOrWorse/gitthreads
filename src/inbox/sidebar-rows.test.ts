@@ -92,12 +92,12 @@ describe('sidebarShown', () => {
     expect(sidebarShown(tree, { 'group:repositories': false }).owners).toEqual([]);
   });
 
-  it('should keep the counts of rows that stay, even when a repo under them is Off', () => {
+  it('should count only the repos that are On in their owner', () => {
     const shown = sidebarShown(tree, { 'repo:acme/api': false });
 
     expect(shown.owners[1].repos.map((repo) => repo.name)).toEqual(['web']);
-    expect(shown.owners[1].unread).toBe(tree.owners[1].unread);
-    expect(tree.owners[1].repos.map((repo) => repo.name)).toEqual(['api', 'web']);
+    expect(shown.owners[1].unread).toBe(1);
+    expect(tree.owners[1].unread).toBe(2);
   });
 });
 
