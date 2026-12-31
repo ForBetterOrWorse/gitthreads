@@ -118,7 +118,7 @@
 .body .markdown a:any-link {
   color: var(--fgColor-accent);
   text-decoration: underline;
-  text-underline-offset: 0.05rem;
+  text-underline-offset: 0.2rem;
 }
 
 .body .markdown :is(h1, h2, h3, h4, h5, h6) > a:any-link {

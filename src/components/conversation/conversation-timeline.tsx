@@ -205,12 +205,12 @@ function CommitLine({
           <MarkGithubIcon size={14} />
         </span>
       )}
-      <Link href={commit.url} underline className={styles.commitHeadline}>
+      <Link href={commit.url} variant="muted" className={styles.commitHeadline}>
         {commit.headline}
       </Link>
       <span className={styles.commitEnd}>
         <CommitCheckMark state={checkState} />
-        <Link href={commit.url} underline className={styles.sha}>
+        <Link href={commit.url} variant="muted" className={styles.sha}>
           {commit.repository == null ? '' : `${commit.repository}@`}
           {commit.abbreviatedOid}
         </Link>
@@ -229,7 +229,7 @@ const CLOSED_AS: Record<CloseReason, string> = {
 function LinkedReference({ linked, state = null, closeReason = null }: { linked: LinkedSubject; state?: SubjectState | null; closeReason?: CloseReason | null }) {
   return (
     <span className={styles.linkedReference}>
-      <Link href={linked.url} underline className={styles.linkedTitle}>
+      <Link href={linked.url} variant="text" className={styles.linkedTitle}>
         {linked.title}{' '}
         <span className={styles.linkedNumber}>
           {linked.repository ?? ''}#{linked.number}
@@ -243,7 +243,7 @@ function LinkedReference({ linked, state = null, closeReason = null }: { linked:
 /** `#12`, or `owner/repo#12` in another repository, linking to the issue or pull request. */
 function SubjectLink({ linked }: { linked: LinkedSubject }) {
   return (
-    <Link href={linked.url}>
+    <Link href={linked.url} variant="text">
       {linked.repository ?? ''}#{linked.number}
     </Link>
   );
@@ -252,16 +252,25 @@ function SubjectLink({ linked }: { linked: LinkedSubject }) {
 /** A short hash (`owner/repo@1a2b3c4` in another repository) linking to the commit. */
 function CommitLink({ commit }: { commit: LinkedCommit }) {
   return (
-    <Link href={commit.url}>
+    <Link href={commit.url} variant="text">
       {commit.repository === null ? '' : `${commit.repository}@`}
       {commit.abbreviatedOid}
     </Link>
   );
 }
 
+/** `stack #12`, linking to the stack of the pull request at `htmlUrl`. */
+function StackLink({ htmlUrl, stackNumber }: { htmlUrl: string; stackNumber: number }) {
+  return (
+    <Link href={htmlUrl.replace(/\/pull\/\d+$/, `/stack/${stackNumber}`)} variant="text">
+      stack #{stackNumber}
+    </Link>
+  );
+}
+
 function ProjectLink({ project }: { project: LinkedProject }) {
   return (
-    <Link href={project.url} className={styles.projectLink}>
+    <Link href={project.url} variant="text" className={styles.projectLink}>
       <TableIcon size={16} className={styles.projectIcon} />
       {project.title}
     </Link>
@@ -269,7 +278,11 @@ function ProjectLink({ project }: { project: LinkedProject }) {
 }
 
 function DiscussionLink({ discussion }: { discussion: LinkedDiscussion }) {
-  return <Link href={discussion.url}>#{discussion.number}</Link>;
+  return (
+    <Link href={discussion.url} variant="text">
+      #{discussion.number}
+    </Link>
+  );
 }
 
 const BLOCK_DURATIONS: Record<BlockDuration, string> = {
@@ -333,7 +346,7 @@ function forcePush(event: { refName: string | null; beforeOid: string | null; af
 }
 
 /** GitHub's timeline wording. A reviewer or assignee GitHub no longer returns reads as ghost, like a deleted account. */
-function eventVerb(event: ConversationEvent, kind: ConversationKind): ReactNode {
+function eventVerb(event: ConversationEvent, kind: ConversationKind, htmlUrl: string): ReactNode {
   switch (event.event) {
     case 'merged':
       return (
@@ -406,13 +419,19 @@ function eventVerb(event: ConversationEvent, kind: ConversationKind): ReactNode 
     case 'commentPinned':
       return (
         <>
-          pinned <Link href={event.commentUrl}>a comment</Link>
+          pinned{' '}
+          <Link href={event.commentUrl} variant="text">
+            a comment
+          </Link>
         </>
       );
     case 'commentUnpinned':
       return (
         <>
-          unpinned <Link href={event.commentUrl}>a comment</Link>
+          unpinned{' '}
+          <Link href={event.commentUrl} variant="text">
+            a comment
+          </Link>
         </>
       );
     case 'addedToMergeQueue':
@@ -420,9 +439,21 @@ function eventVerb(event: ConversationEvent, kind: ConversationKind): ReactNode 
     case 'removedFromMergeQueue':
       return event.reason === null ? 'removed this pull request from the merge queue' : `removed this pull request from the merge queue due to ${event.reason}`;
     case 'addedToStack':
-      return event.stackNumber === null ? 'added this pull request to a stack' : `added this pull request to stack #${event.stackNumber}`;
+      return event.stackNumber === null ? (
+        'added this pull request to a stack'
+      ) : (
+        <>
+          added this pull request to <StackLink htmlUrl={htmlUrl} stackNumber={event.stackNumber} />
+        </>
+      );
     case 'removedFromStack':
-      return event.stackNumber === null ? 'removed this pull request from a stack' : `removed this pull request from stack #${event.stackNumber}`;
+      return event.stackNumber === null ? (
+        'removed this pull request from a stack'
+      ) : (
+        <>
+          removed this pull request from <StackLink htmlUrl={htmlUrl} stackNumber={event.stackNumber} />
+        </>
+      );
     case 'baseRefDeleted':
       return event.refName === null ? (
         'deleted the base branch'
@@ -675,10 +706,26 @@ function eventVerb(event: ConversationEvent, kind: ConversationKind): ReactNode 
         <>
           dismissed{' '}
           {event.reviewAuthor === null ? (
-            <>a {event.reviewUrl === null ? noun : <Link href={event.reviewUrl}>{noun}</Link>}</>
+            <>
+              a{' '}
+              {event.reviewUrl === null ? (
+                noun
+              ) : (
+                <Link href={event.reviewUrl} variant="text">
+                  {noun}
+                </Link>
+              )}
+            </>
           ) : (
             <>
-              <span className={styles.identity}>{event.reviewAuthor}</span>&apos;s {event.reviewUrl === null ? noun : <Link href={event.reviewUrl}>{noun}</Link>}
+              <span className={styles.identity}>{event.reviewAuthor}</span>&apos;s{' '}
+              {event.reviewUrl === null ? (
+                noun
+              ) : (
+                <Link href={event.reviewUrl} variant="text">
+                  {noun}
+                </Link>
+              )}
             </>
           )}
           {event.staleCommit !== null && (
@@ -767,7 +814,7 @@ export function NewDivider({ label = NEW_DIVIDER_TEXT }: { label?: string }) {
 function MoreOnGithub({ href }: { href: string }) {
   return (
     <p className={styles.more}>
-      <Link underline href={href}>
+      <Link href={href} variant="inline">
         More on GitHub
       </Link>
     </p>
@@ -803,7 +850,7 @@ function HiddenRun({ items, onExpand }: { items: ConversationItem[]; onExpand: (
     <div className={styles.hiddenRun}>
       <div className={styles.hiddenBox}>
         <span>{items.length === 1 ? '1 hidden item' : `${items.length} hidden items`}</span>
-        <Link as="button" onClick={() => onExpand(items[0].id)}>
+        <Link variant="standalone" as="button" onClick={() => onExpand(items[0].id)}>
           Load more
         </Link>
       </div>
@@ -1118,7 +1165,7 @@ function ChildSegment({ segment, firstNewId, expansion }: { segment: Segment; fi
   }
 }
 
-function EventLine({ event, kind }: { event: ConversationEvent; kind: ConversationKind }) {
+function EventLine({ event, kind, htmlUrl }: { event: ConversationEvent; kind: ConversationKind; htmlUrl: string }) {
   // GitHub draws a commit that references this conversation as a commit row, with no actor or verb.
   if (event.event === 'referenced') {
     return <CommitLine commit={event.commit} author={event.author} authorName={event.authorName} />;
@@ -1126,7 +1173,7 @@ function EventLine({ event, kind }: { event: ConversationEvent; kind: Conversati
   return (
     <span className={styles.eventText}>
       <EventAvatar url={event.actorAvatarUrl} />
-      <AccountName login={event.actor ?? GHOST.login} isBot={event.actorIsBot} /> {eventVerb(event, kind)} <RelativeTime date={new Date(event.createdAt)} />
+      <AccountName login={event.actor ?? GHOST.login} isBot={event.actorIsBot} /> {eventVerb(event, kind, htmlUrl)} <RelativeTime date={new Date(event.createdAt)} />
       {(event.event === 'connected' || event.event === 'disconnected') && <LinkedReference linked={event.linked} />}
       {event.event === 'crossReferenced' && <LinkedReference linked={event.source} state={event.sourceState} closeReason={event.sourceCloseReason} />}
       {event.event === 'renamedTitle' && (
@@ -1365,7 +1412,7 @@ export const ConversationTimeline = memo(function ConversationTimeline({ itemKey
                 <Timeline.Item {...focusProps(item.id, focusId)} className={styles.eventItem}>
                   <EventBadge kind={conversation.kind} event={item} />
                   <Timeline.Body>
-                    <EventLine event={item} kind={conversation.kind} />
+                    <EventLine event={item} kind={conversation.kind} htmlUrl={conversation.htmlUrl} />
                   </Timeline.Body>
                 </Timeline.Item>
               )}

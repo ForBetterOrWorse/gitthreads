@@ -91,7 +91,7 @@ function ReviewerRow({ reviewer: { name, avatarUrl, status, asCodeOwner } }: { r
 function LinkedRow({ item, isPullRequest }: { item: LinkedItem; isPullRequest: boolean }) {
   const visual = isPullRequest ? pullRequestVisual(item.state, item.isDraft) : subjectVisual({ subjectType: 'Issue', subjectState: item.state, isDraft: item.isDraft, closeReason: item.closeReason, ciOutcome: null });
   return (
-    <Stack as="li" direction="horizontal" align="center" gap="condensed">
+    <Stack as="li" direction="horizontal" align="start" gap="condensed">
       <NamedIcon icon={visual.icon} tone={visual.tone} label={visual.state ?? 'Open'} />
       <ExternalTitleButton link={{ url: item.url }} title={item.title} number={item.number} />
     </Stack>
@@ -151,7 +151,7 @@ function Sections({ details, isIssue, hasHiddenProjectChanges }: { details: Deta
         <Section title="Projects">
           <p className={styles.note}>
             Projects aren&apos;t shown because Read project changes is off.{' '}
-            <Link underline as="button" type="button" onClick={openPermissions}>
+            <Link variant="inline" as="button" type="button" onClick={openPermissions}>
               Open Permissions settings
             </Link>
           </p>

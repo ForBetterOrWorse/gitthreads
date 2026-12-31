@@ -104,7 +104,7 @@ Some cases need a note:
 - **Org hasn't approved.** These cases answer with GitHub's OAuth App restriction message for `mock-org`. The app shows that case only with an OAuth sign-in, and reads it as access denied with a token. To see it, choose "Sign in with GitHub" and approve with `pnpm mock:tick device-flow approve mainuser`.
 - **CI run.** Its title is "Conversation: CI run not found workflow run failed for mock-case-ci branch", because the app asks for a CI run's details only when the title is in GitHub's format.
 - **Cross-reference from a private repository.** It fails nothing. One timeline node is `null` with a `FORBIDDEN` error, so the thread loads without that row.
-- **Stacks.** The other pull requests in a stack have no threads of their own.
+- **Stacks.** Each "Stack:" case has an "added this pull request to stack" event in its timeline. The other pull requests in a stack have no threads of their own.
 - **Details.** The cases are "Details: every reviewer status", "Details: assignee, milestone, project, and linked pull request", "Details: nothing to show", and "Details: server error". Seeing the project needs a sign-in with `read:project`, such as `ghp_read_project_mainuser`, and the Read project changes setting on.
 
 ## Ticks

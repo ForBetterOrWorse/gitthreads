@@ -67,7 +67,7 @@ export function StackSection({ stack, result }: StackReport) {
   return (
     <section aria-labelledby={headingId} className={styles.section}>
       <Title level="box" as="h3" id={headingId} className={styles.heading}>
-        <ExternalLink url={stack.url}>{`Stack #${stack.number}`}</ExternalLink>
+        <ExternalLink url={stack.url} variant="muted">{`Stack #${stack.number}`}</ExternalLink>
       </Title>
       <ol className={styles.list}>
         {stack.entries.map((entry) => (

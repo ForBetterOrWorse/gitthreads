@@ -54,12 +54,15 @@
 .linkedTitle {
   min-inline-size: 0;
   overflow-wrap: anywhere;
-  color: var(--fgColor-default);
 }
 
 .linkedNumber {
   color: var(--fgColor-muted);
   font-weight: var(--base-text-weight-normal);
+}
+
+.linkedTitle:hover .linkedNumber {
+  color: inherit;
 }
 
 .commitLine {
@@ -87,7 +90,6 @@
 .commitHeadline {
   min-inline-size: 0;
   overflow-wrap: anywhere;
-  color: var(--fgColor-muted);
   font-family: var(--fontStack-monospace);
   font-size: var(--text-body-size-small);
 }
@@ -100,7 +102,6 @@
 }
 
 .sha {
-  color: var(--fgColor-muted);
   font-size: var(--text-body-size-small);
 }
 
@@ -290,11 +291,11 @@
   display: inline-block;
 }
 
-/* The sanitized HTML cannot use the Link component, so links here are styled directly: accent color and underlined like Link's `underline` prop. Primer has no mention token. A mention of the signed-in user gets --color-user-mention-fg (defined in global.css) on a muted attention background, bolded. Other users and teams get the default text color, bolded. */
+/* The sanitized HTML cannot use the Link component, so links here are styled directly: accent color and underlined, also on hover, as in GitHub's comments. Primer has no mention token. A mention of the signed-in user gets --color-user-mention-fg (defined in global.css) on a muted attention background, bolded. Other users and teams get the default text color, bolded. */
 .markdown a:any-link {
   color: var(--fgColor-accent);
   text-decoration: underline;
-  text-underline-offset: 0.05rem;
+  text-underline-offset: 0.2rem;
 }
 
 /* Quoted text matches github.com's markdown-body: a thin bar flush with the text edge, 16px of padding, and muted text. Without this the browser's default 40px margin pushes the quote far in. */
@@ -870,7 +871,6 @@
 }
 
 .projectLink {
-  color: var(--fgColor-default);
   font-weight: var(--base-text-weight-semibold);
 }
 
