@@ -115,6 +115,18 @@ describe('NavTree', () => {
     expect(screen.getByRole('treeitem', { name: 'quiet' })).not.toHaveTextContent(/\d/);
   });
 
+  it.each([
+    { parent: 'Need attention', collapsed: 'Need attention, 1 unread', id: 'attention' },
+    { parent: 'acme', collapsed: 'acme, 4 unread', id: 'owner:acme' },
+  ])('should show the count of $parent only while it is collapsed', ({ parent, collapsed, id }) => {
+    render(<NavTree />);
+    expect(screen.getByRole('treeitem', { name: collapsed })).toHaveAttribute('aria-expanded', 'false');
+
+    act(() => useSidebarExpansionStore.getState().setNavParentExpanded(id, true));
+
+    expect(screen.getByRole('treeitem', { name: parent })).toHaveAttribute('aria-expanded', 'true');
+  });
+
   describe('owner groups', () => {
     const mixed: Thread[] = [
       thread({ id: 'o1', orgLogin: 'zeta' }),
@@ -201,7 +213,7 @@ describe('NavTree', () => {
       useInboxStore.setState({ threads: [thread({ id: 'a1' })] });
       useSidebarExpansionStore.setState({ expansion: { 'owner:acme': true } });
       render(<NavTree />);
-      const owner = screen.getByRole('treeitem', { name: 'acme, 1 unread' });
+      const owner = screen.getByRole('treeitem', { name: 'acme' });
       expect(owner).toHaveAttribute('aria-expanded', 'true');
 
       await user.click(owner);
@@ -238,7 +250,7 @@ describe('NavTree', () => {
       await user.click(screen.getByRole('treeitem', { name: 'acme, 2 unread' }));
 
       const items = within(screen.getByRole('group', { name: 'Repositories' })).getAllByRole('treeitem');
-      expect(items.map((item) => item.getAttribute('aria-label'))).toEqual(['acme, 2 unread', 'api, 1 unread', 'web, 1 unread']);
+      expect(items.map((item) => item.getAttribute('aria-label'))).toEqual([null, 'api, 1 unread', 'web, 1 unread']);
     });
 
     it('should start owners collapsed and expand the owner of the current repo', () => {
@@ -246,7 +258,7 @@ describe('NavTree', () => {
       useInboxStore.setState({ threads: [thread({ id: 'a1', repoFullName: 'acme/web', repoName: 'web' }), thread({ id: 'z1', orgLogin: 'zeta', repoFullName: 'zeta/lib', repoName: 'lib' })] });
       render(<NavTree />);
 
-      expect(screen.getByRole('treeitem', { name: 'acme, 1 unread' })).toHaveAttribute('aria-expanded', 'true');
+      expect(screen.getByRole('treeitem', { name: 'acme' })).toHaveAttribute('aria-expanded', 'true');
       expect(screen.getByRole('treeitem', { name: 'web, 1 unread' })).toHaveAttribute('aria-current', 'true');
       expect(screen.getByRole('treeitem', { name: 'zeta, 1 unread' })).toHaveAttribute('aria-expanded', 'false');
     });

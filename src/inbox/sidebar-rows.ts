@@ -5,7 +5,10 @@ import type { NavKey } from '../store/view-store';
 import { ATTENTION_ORDER, type NavTree, type OwnerNode } from './build-nav-tree';
 import { ruleId } from './rule-id';
 
-/** The rows the sidebar draws. Counts stay in the unfiltered `NavTree`, so turning a row off never changes a number. */
+/**
+ * The rows the sidebar draws. An owner counts only its repos that are On, because it has no list of its own where the user
+ * could find the rest. Every other count stays in the unfiltered `NavTree`, so turning a row off doesn't change it.
+ */
 export type SidebarShown = {
   bookmarked: boolean;
   /** Shown while any thread has a reminder. Settings has no switch for it. */
@@ -28,7 +31,12 @@ function shownOwners(rows: SidebarRows, owners: OwnerNode[]): OwnerNode[] {
   if (!isOn(rows, 'group', 'repositories')) {
     return [];
   }
-  return owners.filter((owner) => isOn(rows, 'owner', owner.login)).map((owner) => ({ ...owner, repos: owner.repos.filter((repo) => isOn(rows, 'repo', repo.fullName)) }));
+  return owners
+    .filter((owner) => isOn(rows, 'owner', owner.login))
+    .map((owner) => {
+      const repos = owner.repos.filter((repo) => isOn(rows, 'repo', repo.fullName));
+      return { ...owner, repos, unread: repos.reduce((total, repo) => total + repo.unread, 0) };
+    });
 }
 
 export function sidebarShown(tree: NavTree, rows: SidebarRows): SidebarShown {

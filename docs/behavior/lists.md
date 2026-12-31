@@ -18,6 +18,8 @@ Need attention, Bookmarked, Reminders, and Done also list threads that live else
 
 A badge counts unread list items, where a list item is an attention item in Need attention and a row everywhere else, so a pull request counts once. A thread is unread, in every list, while the thread or one of its attention items is. Inbox counts each unread thread once, and its count is the dock badge's number. Reminders is the exception: its badge counts due reminders, whether or not their threads are unread. Done has no badge, because a Done thread asks nothing of the user.
 
+Need attention and an owner show their badge only while collapsed. Expanded, the rows under them show their own, and a total above those numbers makes the list hard to scan. Collapsed, the badge is the only sign that something inside is unread.
+
 Search filters the open list by title, by pull request or issue number, and by any part of a security advisory's ID. List rows don't show that ID, because it is long enough to cut most of the title in a narrow list. The header and the command palette do. A number matches only when it is complete, because a short prefix would match hundreds of threads in a busy repository. Repository names don't match, because a short word such as "ui" would bring up every thread of a repository with it in its name. Search does not cover conversation text (`docs/adr/2026-11-30-conversation-content-search.md`).
 
 ### Filters
@@ -70,7 +72,8 @@ The sidebar collapses to a narrow strip of icons, for a user who wants the width
 
 Settings, Sidebar, lets the user choose which rows the sidebar shows. A row shows only while it and every row above it are On, as in the Desktop alerts settings.
 
-- **The switches change what the sidebar shows, not what the app holds.** Inbox, Need attention, the counts, the dock badge, and desktop alerts treat a row that is Off as if it were On. Leaving threads out of the app is a different feature, and it would belong in the Rust core, because the counts and alerts come from there.
+- **The switches change what the sidebar shows, not what the app holds.** Inbox, Need attention, their counts, the dock badge, and desktop alerts treat a row that is Off as if it were On. Leaving threads out of the app is a different feature, and it would belong in the Rust core, because the counts and alerts come from there.
+- **An owner counts only its repositories that are On.** An owner has no list of its own, so a count that included a hidden repository would lead nowhere. Need attention keeps counting a category that is Off, because its list shows those items.
 - **Inbox has no switch.** The app opens there, and lands there when the open list's row is turned off or a clicked alert's thread is gone.
 - **Done starts Off.** Most users don't look back at cleared threads, the palette still finds them, and the row would take space above the repositories.
 - **Reminders has no switch.** Its row shows only while the user has a reminder, so setting and removing reminders already decides it.

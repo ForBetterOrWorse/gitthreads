@@ -6,7 +6,7 @@ import type { Expansion } from './expansion';
 type SidebarItemProps = {
   id: string;
   label: string;
-  /** The count of the row's list, unread items unless `countNoun` says otherwise. Hidden at zero, and omitted for a row that counts nothing. */
+  /** The count of the row's list, unread items unless `countNoun` says otherwise. Hidden at zero and while the row is expanded, and omitted for a row that counts nothing. */
   count?: number;
   countNoun?: CountNoun;
   icon: ReactNode;
@@ -20,19 +20,21 @@ type SidebarItemProps = {
 
 /** A sidebar row: an icon, a label, and a counter when it has something to count. */
 export function SidebarItem({ id, label, count = 0, countNoun, icon, current, onSelect, expansion, children }: SidebarItemProps) {
+  // The rows under an expanded parent show their own counts, and a total above them reads as more unread items.
+  const showCount = count > 0 && !expansion?.expanded;
   return (
     <TreeView.Item
       id={id}
       expanded={expansion?.expanded}
       onExpandedChange={expansion?.onExpandedChange}
       // The counter is visual only; the item's name carries the count.
-      aria-label={count > 0 ? countName(label, count, countNoun) : undefined}
+      aria-label={showCount ? countName(label, count, countNoun) : undefined}
       current={current}
       onSelect={onSelect}
     >
       <TreeView.LeadingVisual>{icon}</TreeView.LeadingVisual>
       {label}
-      {count > 0 ? (
+      {showCount ? (
         <TreeView.TrailingVisual>
           <CounterLabel>{count}</CounterLabel>
         </TreeView.TrailingVisual>
