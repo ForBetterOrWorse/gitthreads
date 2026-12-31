@@ -1,5 +1,32 @@
 # Changelog
 
+## [0.8.0](https://github.com/ForBetterOrWorse/gitthreads/compare/v0.7.0...v0.8.0) (2026-12-31)
+
+
+### Features
+
+* add a Check for updates button and pause hidden checks ([#160](https://github.com/ForBetterOrWorse/gitthreads/issues/160)) ([04013c6](https://github.com/ForBetterOrWorse/gitthreads/commit/04013c656c097704d667900ce3ae8834ae4c32fe))
+* add search to the keyboard shortcuts dialog ([#173](https://github.com/ForBetterOrWorse/gitthreads/issues/173)) ([d3f5947](https://github.com/ForBetterOrWorse/gitthreads/commit/d3f5947b233f94abf229c2ebbe640c1db91f5f38))
+* edit Auto-done rules in place and catch overlapping rules ([#164](https://github.com/ForBetterOrWorse/gitthreads/issues/164)) ([87a1327](https://github.com/ForBetterOrWorse/gitthreads/commit/87a13278ff946844b7aed5aee7246f8198f9cf06))
+* let users change keyboard shortcuts ([#169](https://github.com/ForBetterOrWorse/gitthreads/issues/169)) ([35394b1](https://github.com/ForBetterOrWorse/gitthreads/commit/35394b158afb80cee9f16e655a4ed674c79737fb))
+* replace the webview when the UI's memory is high ([#157](https://github.com/ForBetterOrWorse/gitthreads/issues/157)) ([b1a4507](https://github.com/ForBetterOrWorse/gitthreads/commit/b1a45072927100b04a0e4b29815c023d6865690e))
+* show issue and pull request details in a drawer ([#167](https://github.com/ForBetterOrWorse/gitthreads/issues/167)) ([8cb4655](https://github.com/ForBetterOrWorse/gitthreads/commit/8cb4655f5b295d42feb9b9fc36e422a8164a0559))
+* sort related Auto-done rules together ([#165](https://github.com/ForBetterOrWorse/gitthreads/issues/165)) ([7d31ee0](https://github.com/ForBetterOrWorse/gitthreads/commit/7d31ee09f0bcd4d2e4ffe9f1db63432b76e1b8ec))
+* split open Auto-done statuses by whether anyone responded ([#163](https://github.com/ForBetterOrWorse/gitthreads/issues/163)) ([2582152](https://github.com/ForBetterOrWorse/gitthreads/commit/25821521e7e3cc69d0e7c9a1f36b6e3458266240))
+* support zoom ([#170](https://github.com/ForBetterOrWorse/gitthreads/issues/170)) ([b586709](https://github.com/ForBetterOrWorse/gitthreads/commit/b586709257a93c2cd70c7ec1c66c25f8c591c1d0))
+
+
+### Bug Fixes
+
+* hold news checks while the window is hidden ([#154](https://github.com/ForBetterOrWorse/gitthreads/issues/154)) ([829d030](https://github.com/ForBetterOrWorse/gitthreads/commit/829d030c119564ca623b08d079b6fc249df40c34))
+* improve conversation timeline events and command palette navigation ([#159](https://github.com/ForBetterOrWorse/gitthreads/issues/159)) ([062e387](https://github.com/ForBetterOrWorse/gitthreads/commit/062e3874c1ee090fb077b2bcbe09e5b7ccfa3507))
+* name the environment of deployments requested close together ([#162](https://github.com/ForBetterOrWorse/gitthreads/issues/162)) ([cb788c7](https://github.com/ForBetterOrWorse/gitthreads/commit/cb788c70c70eb30453e6a1de19f851f227743869))
+* show a dot on Inbox in the account menu for unread notifications ([#174](https://github.com/ForBetterOrWorse/gitthreads/issues/174)) ([c6df34d](https://github.com/ForBetterOrWorse/gitthreads/commit/c6df34dddc8be675fa0a1830d366bcb1967e9f5c))
+* show parent counts in the sidebar only while collapsed ([#175](https://github.com/ForBetterOrWorse/gitthreads/issues/175)) ([d5559d4](https://github.com/ForBetterOrWorse/gitthreads/commit/d5559d449413dc3c6338a5bc17733e9e45137acc))
+* show the project changes notice only on threads that have them ([#152](https://github.com/ForBetterOrWorse/gitthreads/issues/152)) ([372e60f](https://github.com/ForBetterOrWorse/gitthreads/commit/372e60fe64da7ad488b403d5ea7323909cbaca53))
+* stop WebKit from keeping drawings of closed threads ([#156](https://github.com/ForBetterOrWorse/gitthreads/issues/156)) ([931eaa2](https://github.com/ForBetterOrWorse/gitthreads/commit/931eaa2e431cffcd52f43b8bef5e316ec665d2c0))
+* tidy incident and service card layout on the status page ([#161](https://github.com/ForBetterOrWorse/gitthreads/issues/161)) ([89462eb](https://github.com/ForBetterOrWorse/gitthreads/commit/89462eb4199dc56a0cc36397a2b8db9679b9626a))
+
 ## [0.7.0](https://github.com/ForBetterOrWorse/gitthreads/compare/v0.6.0...v0.7.0) (2026-12-28)
 
 
