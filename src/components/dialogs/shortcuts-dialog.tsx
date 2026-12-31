@@ -111,6 +111,7 @@ export function ShortcutsDialog({ onClose, onOpenSettings, returnFocusRef }: Sho
         <Stack gap="spacious">
           <ShortcutSection label="Navigation" shortcuts={navigationShortcuts(shortcutKeys)} />
           <ShortcutSection label="Thread actions" shortcuts={actionShortcuts('thread', shortcutKeys)} />
+          <ShortcutSection label="Zoom" shortcuts={actionShortcuts('zoom', shortcutKeys)} />
         </Stack>
       </Dialog.Body>
     </Dialog>

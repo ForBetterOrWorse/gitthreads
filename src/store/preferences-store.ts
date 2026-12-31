@@ -6,6 +6,7 @@ const SINGLE_KEY_SHORTCUTS_KEY = 'gitthreads:single-key-shortcuts';
 const COLOR_MODE_KEY = 'gitthreads:color-mode';
 const SIDEBAR_ROWS_KEY = 'gitthreads:sidebar-rows';
 const SHORTCUT_KEYS_KEY = 'gitthreads:shortcut-keys';
+const ZOOM_KEY = 'gitthreads:zoom';
 
 /** Sidebar rows that are Off until the user turns them On. Every other row is On by default. */
 export const SIDEBAR_ROWS_OFF_BY_DEFAULT: readonly string[] = ['category:team-review-requested', 'group:done'];
@@ -15,6 +16,13 @@ export type SidebarRows = Record<string, boolean>;
 export type ColorModePreference = 'auto' | 'light' | 'dark' | 'dark_dimmed';
 
 const COLOR_MODES: readonly ColorModePreference[] = ['light', 'dark', 'dark_dimmed'];
+
+/** In percent. Rust accepts only this range (`ZOOM_PERCENT` in `src-tauri/src/window.rs`). */
+export const ZOOM_LEVELS = [80, 90, 100, 110, 125, 150] as const;
+
+export type ZoomLevel = (typeof ZOOM_LEVELS)[number];
+
+export const DEFAULT_ZOOM: ZoomLevel = 100;
 
 type PreferencesState = {
   /** On until the user turns it Off. */
@@ -38,6 +46,9 @@ type PreferencesState = {
   resetShortcutKeys: () => void;
   /** Replaces every key, for an import. Drops what the app can't use. */
   replaceShortcutKeys: (keys: unknown) => void;
+  zoom: ZoomLevel;
+  /** Persists to `localStorage`. An unavailable storage keeps the choice for this session only. A level the app doesn't offer, as an edited backup may have, changes nothing. */
+  setZoom: (percent: number) => void;
 };
 
 export function isSidebarRowOn(rows: SidebarRows, id: string): boolean {
@@ -140,6 +151,30 @@ function writeColorMode(colorMode: ColorModePreference): void {
   }
 }
 
+function zoomLevel(percent: number): ZoomLevel | undefined {
+  return ZOOM_LEVELS.find((level) => level === percent);
+}
+
+function readZoom(): ZoomLevel {
+  try {
+    return zoomLevel(Number(localStorage.getItem(ZOOM_KEY))) ?? DEFAULT_ZOOM;
+  } catch {
+    return DEFAULT_ZOOM;
+  }
+}
+
+function writeZoom(zoom: ZoomLevel): void {
+  try {
+    if (zoom === DEFAULT_ZOOM) {
+      localStorage.removeItem(ZOOM_KEY);
+    } else {
+      localStorage.setItem(ZOOM_KEY, String(zoom));
+    }
+  } catch {
+    // Storage is unavailable, so the preference resets on the next launch.
+  }
+}
+
 export const usePreferencesStore = create<PreferencesState>()((set, get) => ({
   singleKeyShortcuts: readSingleKeyShortcuts(),
   setSingleKeyShortcuts: (singleKeyShortcuts) => {
@@ -184,5 +219,14 @@ export const usePreferencesStore = create<PreferencesState>()((set, get) => ({
     const next = cleanShortcutKeys(keys);
     writeShortcutKeys(next);
     set({ shortcutKeys: next });
+  },
+  zoom: readZoom(),
+  setZoom: (percent) => {
+    const zoom = zoomLevel(percent);
+    if (zoom === undefined) {
+      return;
+    }
+    writeZoom(zoom);
+    set({ zoom });
   },
 }));

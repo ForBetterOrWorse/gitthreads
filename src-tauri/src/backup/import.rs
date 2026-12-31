@@ -586,6 +586,7 @@ mod tests {
             single_key_shortcuts: false,
             sidebar_rows: None,
             shortcut_keys: None,
+            zoom: None,
         }
     }
 
@@ -754,6 +755,7 @@ mod tests {
                     ("repo:octo/repo".to_owned(), false),
                 ])),
                 shortcut_keys: None,
+                zoom: Some(125),
             },
         ] {
             let (_a, source) = populated();
@@ -1634,6 +1636,16 @@ mod tests {
 
         let backup = validate_value(&value).unwrap();
         assert_eq!(backup.preferences.shortcut_keys, None);
+    }
+
+    #[test]
+    fn should_import_a_backup_without_a_zoom_level_as_none() {
+        let (_a, conn) = populated();
+        let mut value = value_of(&conn);
+        value["preferences"].as_object_mut().unwrap().remove("zoom");
+
+        let backup = validate_value(&value).unwrap();
+        assert_eq!(backup.preferences.zoom, None);
     }
 
     #[test]

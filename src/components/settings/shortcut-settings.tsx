@@ -19,6 +19,7 @@ import styles from './shortcut-settings.module.css';
 const GROUPS = [
   { group: 'thread', title: 'Thread actions' },
   { group: 'navigation', title: 'Navigation' },
+  { group: 'zoom', title: 'Zoom' },
 ] as const;
 
 const ACTIONS = Object.keys(SHORTCUT_ACTIONS) as ShortcutAction[];

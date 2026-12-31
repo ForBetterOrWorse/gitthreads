@@ -16,4 +16,9 @@ sidebarRows: { [key in string]: boolean } | null,
  * check it, because only the webview knows the actions and keys, and it drops bad ones on
  * import.
  */
-shortcutKeys: { [key in string]: string | null } | null, };
+shortcutKeys: { [key in string]: string | null } | null, 
+/**
+ * The zoom level in percent. Export always writes it. A backup without it leaves the current
+ * level alone. Rust doesn't check it, because the webview knows the levels it offers.
+ */
+zoom: number | null, };

@@ -198,4 +198,22 @@ describe('usePreferencesStore', () => {
       expect((await loadStore()).getState().shortcutKeys).toEqual({});
     });
   });
+
+  describe('zoom', () => {
+    it('should keep the level across a reload', async () => {
+      (await loadStore()).getState().setZoom(125);
+
+      const second = await loadStore();
+      expect(second.getState().zoom).toBe(125);
+      second.getState().setZoom(100);
+
+      expect((await loadStore()).getState().zoom).toBe(100);
+    });
+
+    it.each(['300', 'large'])('should use 100% for a stored %s', async (stored) => {
+      localStorage.setItem('gitthreads:zoom', stored);
+
+      expect((await loadStore()).getState().zoom).toBe(100);
+    });
+  });
 });

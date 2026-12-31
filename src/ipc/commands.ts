@@ -108,6 +108,7 @@ export type CommandTable = {
   import_data: { args: undefined; result: ImportOutcome };
   first_screen_rendered: { args: undefined; result: void };
   set_window_hidden: { args: { hidden: boolean }; result: void };
+  set_zoom: { args: { percent: number }; result: void };
   quit_app: { args: undefined; result: void };
   get_app_update: { args: undefined; result: AppUpdate };
   download_app_update: { args: undefined; result: AppUpdate };
@@ -564,6 +565,11 @@ export function replaceWebview(view: string): Promise<void> {
 /** Tells Rust whether anyone can see the window, so background checks nobody would see can wait. */
 export function setWindowHidden(hidden: boolean): Promise<void> {
   return call('set_window_hidden', { hidden });
+}
+
+/** Zooms this page, and keeps the window large enough for the layout at that zoom. */
+export function setZoom(percent: number): Promise<void> {
+  return call('set_zoom', { percent });
 }
 
 /** Quits the app. Changes still waiting to reach GitHub stay queued and go out at the next launch. */
