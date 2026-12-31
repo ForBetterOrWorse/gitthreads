@@ -183,7 +183,7 @@ GitThreads updates itself on every supported system, with no setting to turn it 
 - **The notice grows more prominent the longer a ready version waits, and never turns red.** Red means an error or a destructive action, and a red Restart item would read as destructive.
 - **The wait counts from the first ready version, across newer releases and relaunches.** The app clears its downloaded packages at every launch, and a user whose install needs a password quits without installing. A clock kept only in memory would start them over at every launch.
 
-After an update, the empty conversation pane announces the new version and offers its release notes in a dialog. The announcement lasts until the user closes the notes or the app relaunches, and opening a thread covers it.
+After an update, the empty conversation pane announces the new version and offers its release notes in a dialog. The announcement lasts until the user closes the notes, opens a thread, or relaunches the app.
 
 - **The announcement uses space nobody is using.** Many users don't care what changed, so it never opens the notes by itself, covers no content, and adds no lasting control. About always has the notes.
 - **No dot on the account avatar for release notes.** That dot means only that a new version is ready.

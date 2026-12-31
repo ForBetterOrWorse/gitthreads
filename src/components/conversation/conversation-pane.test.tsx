@@ -15,6 +15,7 @@ import { usePreferencesStore } from '../../store/preferences-store';
 import { useSessionStore } from '../../store/session-store';
 import { useSyncStore } from '../../store/sync-store';
 import { useViewStore } from '../../store/view-store';
+import { useWhatsNewStore } from '../../store/whats-new-store';
 import { useWindowFocusStore } from '../../store/window-focus-store';
 import { emitMockEvent, installTauriMocks } from '../../test/tauri-mocks';
 import { setAnnouncer } from '../live-region/announce';
@@ -60,6 +61,19 @@ describe('ConversationPane', () => {
     render(<ConversationPane />);
 
     expect(screen.getByRole('heading', { name: 'Select an item to read it' })).toBeInTheDocument();
+  });
+
+  it('should show the prompt, not the update announcement, after an opened thread closes', async () => {
+    installTauriMocks({ get_cached_conversation: () => makeConversation(), fetch_conversation: () => makeConversation() });
+    useWhatsNewStore.setState({ announcement: { version: '0.2.0', skipLine: 'Or carry on.' } });
+    render(<ConversationPane />);
+    expect(screen.getByRole('heading', { name: 'GitThreads 0.2.0 is here' })).toBeInTheDocument();
+
+    act(() => open([makeThread()]));
+    expect(await screen.findByRole('heading', { name: 'Fix the flaky test #42' })).toBeInTheDocument();
+    act(() => useViewStore.setState({ openId: null }));
+
+    expect(screen.getByRole('heading', { name: 'Select a thread to read it' })).toBeInTheDocument();
   });
 
   it('should show an opened Done thread that no list shows, and mark it read without listing it', async () => {
