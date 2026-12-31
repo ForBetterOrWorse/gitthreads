@@ -2,10 +2,10 @@ import { SearchIcon } from '@primer/octicons-react';
 import { SegmentedControl, Stack, TextInput } from '@primer/react';
 import { KeybindingHint } from '@primer/react/experimental';
 import { useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
-import { usePreferencesStore } from '../../store/preferences-store';
+import { useShortcutKey } from '../../hooks/use-shortcut-key';
 import styles from './search-box.module.css';
 
-/** Finds the search field of whichever list is shown, so the `/` key works on every list screen. */
+/** Finds the search field of whichever list is shown, so the search shortcut works on every list screen. */
 export const SEARCH_FIELD_SELECTOR = '[data-search-field]';
 
 type SearchBoxProps = {
@@ -23,7 +23,7 @@ type SearchBoxProps = {
 
 /** The row of controls that decide what the list shows: the field, the controls after it, and the search scope below while searching. */
 export function SearchBox({ value, onChange, placeholder, scope, onExit, trailing }: SearchBoxProps) {
-  const singleKeyShortcuts = usePreferencesStore((state) => state.singleKeyShortcuts);
+  const searchKey = useShortcutKey('search');
   const fieldRef = useRef<HTMLDivElement>(null);
   const scopeRef = useRef<HTMLDivElement>(null);
   const [focusWithin, setFocusWithin] = useState(false);
@@ -69,7 +69,7 @@ export function SearchBox({ value, onChange, placeholder, scope, onExit, trailin
             placeholder={placeholder}
             autoComplete="off"
             leadingVisual={SearchIcon}
-            trailingVisual={singleKeyShortcuts ? <KeybindingHint keys="/" /> : undefined}
+            trailingVisual={searchKey === null ? undefined : <KeybindingHint keys={searchKey} />}
             value={value}
             onChange={(event) => onChange(event.target.value)}
             onKeyDown={handleKeyDown}

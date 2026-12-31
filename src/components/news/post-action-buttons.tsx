@@ -3,7 +3,6 @@ import type { NewsPost } from '../../ipc/bindings/NewsPost';
 import { useNewsStore } from '../../store/news-store';
 import { OpenOnGithubButton } from '../external-button';
 import { ShortcutIconButton } from '../shortcut-icon-button';
-import { SHORTCUT_KEYS } from '../thread-list/row-actions';
 
 type PostActionButtonsProps = {
   post: NewsPost;
@@ -19,14 +18,8 @@ export function PostActionButtons({ post, inActionBar = false }: PostActionButto
     <>
       {post.done ? null : (
         <>
-          <ShortcutIconButton {...buttonProps} icon={CheckIcon} aria-label="Mark as done" shortcut={SHORTCUT_KEYS.done} onClick={() => void markDone([post.guid])} />
-          <ShortcutIconButton
-            {...buttonProps}
-            icon={post.read ? DotFillIcon : ReadIcon}
-            aria-label={post.read ? 'Mark as unread' : 'Mark as read'}
-            shortcut={SHORTCUT_KEYS[post.read ? 'unread' : 'read']}
-            onClick={() => void setRead([post.guid], !post.read)}
-          />
+          <ShortcutIconButton {...buttonProps} icon={CheckIcon} aria-label="Mark as done" shortcut="done" onClick={() => void markDone([post.guid])} />
+          <ShortcutIconButton {...buttonProps} icon={post.read ? DotFillIcon : ReadIcon} aria-label={post.read ? 'Mark as unread' : 'Mark as read'} shortcut={post.read ? 'unread' : 'read'} onClick={() => void setRead([post.guid], !post.read)} />
         </>
       )}
       <OpenOnGithubButton {...buttonProps} link={{ url: post.url }} />
@@ -34,7 +27,7 @@ export function PostActionButtons({ post, inActionBar = false }: PostActionButto
         {...buttonProps}
         icon={post.bookmarked ? BookmarkFillIcon : BookmarkIcon}
         aria-label={post.bookmarked ? 'Remove bookmark' : 'Bookmark'}
-        shortcut={SHORTCUT_KEYS[post.bookmarked ? 'unbookmark' : 'bookmark']}
+        shortcut={post.bookmarked ? 'unbookmark' : 'bookmark'}
         onClick={() => void setBookmarked([post.guid], !post.bookmarked)}
       />
     </>

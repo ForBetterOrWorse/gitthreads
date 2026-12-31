@@ -33,6 +33,11 @@ export function hasMod(key: string): boolean {
   return key.startsWith('Mod+');
 }
 
+/** The action's key, whether or not single-key shortcuts are on. Null for an action with no key. */
+export function keyForAction(action: ShortcutAction): string | null {
+  return SHORTCUT_ACTIONS[action].defaultKey;
+}
+
 export function actionForKey(key: string): ShortcutAction | undefined {
   return ACTIONS_BY_KEY.get(key);
 }

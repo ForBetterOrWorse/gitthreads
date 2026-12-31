@@ -89,7 +89,7 @@ export function ConversationHeader({ thread, attention = null, conversation, una
             <ActionBar aria-label="Thread actions" size="small" flush>
               {showsDetails && (
                 <>
-                  <ShortcutIconButton inActionBar icon={NoteIcon} aria-label="Details" shortcut="d" onClick={(event) => useViewStore.getState().openDetails(event.currentTarget)} />
+                  <ShortcutIconButton inActionBar icon={NoteIcon} aria-label="Details" shortcut="toggleDetails" onClick={(event) => useViewStore.getState().openDetails(event.currentTarget)} />
                   {/* Sets the button that shows information apart from those that act on the thread. */}
                   <ActionBar.Divider />
                 </>

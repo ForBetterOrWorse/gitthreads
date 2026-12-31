@@ -1,7 +1,10 @@
 import { KeybindingHint } from '@primer/react/experimental';
 import type { ReactNode } from 'react';
+import type { ShortcutAction } from '../../keyboard/shortcut-actions';
+import { keyForAction } from '../../keyboard/shortcut-keys';
 import { useViewStore, type SettingsSection } from '../../store/view-store';
 import { Link } from '../link';
+import { ShortcutKeyHint } from '../shortcut-key-hint';
 
 const DAY_MS = 86_400_000;
 
@@ -15,6 +18,8 @@ export type TipConditions = {
 
 type Tip = {
   id: string;
+  /** The actions whose keys the tip names. It applies only while shortcuts are on and each has a key. */
+  actions?: readonly ShortcutAction[];
   /** Absent for a tip that always applies. */
   appliesWhen?: (conditions: TipConditions) => boolean;
   content: ReactNode;
@@ -31,20 +36,21 @@ function SettingsLink({ section, children }: { section: SettingsSection; childre
 const DAILY_TIPS: readonly Tip[] = [
   {
     id: 'command-palette',
-    appliesWhen: ({ shortcutsOn }) => shortcutsOn,
+    actions: ['commandPalette'],
     content: (
       <>
-        You can press <KeybindingHint keys="Mod+K" /> to open the command palette and search all your threads.
+        You can press <ShortcutKeyHint action="commandPalette" /> to open the command palette and search all your threads.
       </>
     ),
   },
   { id: 'reminder', content: 'The clock icon on a thread lets you set a reminder for later.' },
   {
     id: 'collapse-sidebar',
-    appliesWhen: ({ shortcutsOn, sidebarOpen }) => shortcutsOn && sidebarOpen,
+    actions: ['toggleSidebar'],
+    appliesWhen: ({ sidebarOpen }) => sidebarOpen,
     content: (
       <>
-        You can tuck the sidebar away with <KeybindingHint keys="Mod+Shift+S" />.
+        You can tuck the sidebar away with <ShortcutKeyHint action="toggleSidebar" />.
       </>
     ),
   },
@@ -59,10 +65,10 @@ const DAILY_TIPS: readonly Tip[] = [
   },
   {
     id: 'all-shortcuts',
-    appliesWhen: ({ shortcutsOn }) => shortcutsOn,
+    actions: ['showShortcuts'],
     content: (
       <>
-        You can press <KeybindingHint keys="?" /> anytime to see all the keyboard shortcuts.
+        You can press <ShortcutKeyHint action="showShortcuts" /> anytime to see all the keyboard shortcuts.
       </>
     ),
   },
@@ -76,10 +82,10 @@ const DAILY_TIPS: readonly Tip[] = [
   },
   {
     id: 'pane-keys',
-    appliesWhen: ({ shortcutsOn }) => shortcutsOn,
+    actions: ['firstPane', 'secondPane', 'thirdPane'],
     content: (
       <>
-        <KeybindingHint keys="Mod+1" />, <KeybindingHint keys="Mod+2" />, and <KeybindingHint keys="Mod+3" /> take you straight to each pane.
+        <ShortcutKeyHint action="firstPane" />, <ShortcutKeyHint action="secondPane" />, and <ShortcutKeyHint action="thirdPane" /> take you straight to each pane.
       </>
     ),
   },
@@ -118,6 +124,9 @@ function dayNumber(day: Date): number {
 
 /** The same local day and conditions always give the same tip, so nothing needs to be stored. */
 export function dailyTip(day: Date, conditions: TipConditions): Tip {
-  const tips = DAILY_TIPS.filter(({ appliesWhen }) => appliesWhen === undefined || appliesWhen(conditions));
+  const tips = DAILY_TIPS.filter(({ actions, appliesWhen }) => {
+    const keysShown = actions === undefined || (conditions.shortcutsOn && actions.every((action) => keyForAction(action) !== null));
+    return keysShown && (appliesWhen === undefined || appliesWhen(conditions));
+  });
   return tips[dayNumber(day) % tips.length];
 }

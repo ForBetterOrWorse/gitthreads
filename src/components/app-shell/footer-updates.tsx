@@ -1,23 +1,18 @@
 import { Button, Tooltip } from '@primer/react';
 import { KeybindingHint } from '@primer/react/experimental';
+import { useShortcutKey } from '../../hooks/use-shortcut-key';
 import { loadHeldItems } from '../../inbox/load-held-items';
 import { loadHeldPosts } from '../../news/load-held-posts';
 import { useInboxStore } from '../../store/inbox-store';
 import { useNewsStore } from '../../store/news-store';
-import { usePreferencesStore } from '../../store/preferences-store';
 import { useSidebarCollapseStore } from '../../store/sidebar-collapse-store';
 import { useViewStore } from '../../store/view-store';
 import styles from './footer-updates.module.css';
 
 const MAX_COUNTED = 10;
-const SHORTCUT = 'n';
 
 function Dot() {
   return <span aria-hidden="true" className={styles.dot} />;
-}
-
-function ShortcutHint() {
-  return <KeybindingHint keys={SHORTCUT} />;
 }
 
 /**
@@ -30,7 +25,7 @@ export function FooterUpdates() {
   const notifications = useInboxStore((state) => state.newItemCount());
   const posts = useNewsStore((state) => state.newPostGuids().length);
   const collapsed = useSidebarCollapseStore((state) => state.collapsed);
-  const singleKeyShortcuts = usePreferencesStore((state) => state.singleKeyShortcuts);
+  const shortcut = useShortcutKey('loadNew');
   const count = inNews ? posts : notifications;
   if (count === 0) {
     return null;
@@ -41,14 +36,14 @@ export function FooterUpdates() {
   const name = `Load ${label}`;
   // Always wrapped, with no text or key hint while expanded, so a toggle keeps the button mounted and focused.
   return (
-    <Tooltip text={collapsed ? name : ''} type={collapsed ? 'label' : 'description'} keybindingHint={collapsed && singleKeyShortcuts ? SHORTCUT : undefined} direction="e">
+    <Tooltip text={collapsed ? name : ''} type={collapsed ? 'label' : 'description'} keybindingHint={collapsed ? (shortcut ?? undefined) : undefined} direction="e">
       <Button
         variant="invisible"
         size="small"
         leadingVisual={Dot}
-        trailingVisual={!collapsed && singleKeyShortcuts ? ShortcutHint : undefined}
+        trailingVisual={!collapsed && shortcut !== null ? <KeybindingHint keys={shortcut} /> : undefined}
         aria-label={collapsed ? undefined : name}
-        aria-keyshortcuts={!collapsed && singleKeyShortcuts ? SHORTCUT : undefined}
+        aria-keyshortcuts={collapsed ? undefined : (shortcut ?? undefined)}
         className={collapsed ? `${styles.button} ${styles.compact}` : styles.button}
         onClick={inNews ? loadHeldPosts : loadHeldItems}
       >

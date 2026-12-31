@@ -23,7 +23,7 @@ type OpenOnGithubButtonProps = Omit<ComponentProps<typeof ShortcutIconButton>, '
 
 /** The Open on GitHub icon button of a row or a pane header. */
 export function OpenOnGithubButton({ link, ...props }: OpenOnGithubButtonProps) {
-  return <ShortcutIconButton {...props} {...pageLinkHandlers(link)} icon={OPENS_BROWSER_ICON} aria-label="Open on GitHub" shortcut="o" />;
+  return <ShortcutIconButton {...props} {...pageLinkHandlers(link)} icon={OPENS_BROWSER_ICON} aria-label="Open on GitHub" shortcut="openOnGithub" />;
 }
 
 /** Text that reads as a link inside a sentence and opens a page in the browser. */

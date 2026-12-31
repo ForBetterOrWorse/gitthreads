@@ -29,17 +29,6 @@ type ThreadActionButtonsProps = {
 
 type RowActionsProps = Pick<ThreadActionButtonsProps, 'thread' | 'unavailableReason' | 'onAction'> & { attention?: ThreadAttention | null };
 
-/** The single-key shortcut for each triage action, in the format Primer's `keybindingHint` takes. */
-export const SHORTCUT_KEYS: Record<TriageKind, string> = {
-  done: 'e',
-  read: 'r',
-  unread: 'Shift+R',
-  bookmark: 'b',
-  unbookmark: 'Shift+B',
-  unsubscribe: 'm',
-  subscribe: 'Shift+M',
-};
-
 type MoreActionsButtonProps = Omit<IconButtonProps, 'icon' | 'aria-label' | 'aria-labelledby'> & { inActionBar: boolean };
 
 /**
@@ -76,13 +65,13 @@ export function ThreadActionButtons({ thread, attention, unavailableReason, onAc
       case 'openOnGithub':
         return <OpenOnGithubButton key={action.type} {...buttonProps} link={{ itemKey: key }} />;
       case 'copyLink':
-        return <ShortcutIconButton key={action.type} {...buttonProps} icon={CopyIcon} aria-label="Copy link" shortcut="Mod+Shift+C" onClick={() => copyItemLink(key)} />;
+        return <ShortcutIconButton key={action.type} {...buttonProps} icon={CopyIcon} aria-label="Copy link" shortcut="copyLink" onClick={() => copyItemLink(key)} />;
       case 'reminder':
-        return <ShortcutIconButton key={action.type} {...buttonProps} icon={action.icon} aria-label={action.label} shortcut="h" onClick={(event) => openReminder(event.currentTarget)} />;
+        return <ShortcutIconButton key={action.type} {...buttonProps} icon={action.icon} aria-label={action.label} shortcut="reminder" onClick={(event) => openReminder(event.currentTarget)} />;
       case 'triage': {
         const { kind, label, icon } = action;
         const reason = reasonFor(kind, unavailableReason);
-        return <ShortcutIconButton key={kind} {...buttonProps} icon={icon} aria-label={label} description={reason ?? undefined} shortcut={SHORTCUT_KEYS[kind]} aria-disabled={reason !== null} onClick={() => run(kind, reason)} />;
+        return <ShortcutIconButton key={kind} {...buttonProps} icon={icon} aria-label={label} description={reason ?? undefined} shortcut={kind} aria-disabled={reason !== null} onClick={() => run(kind, reason)} />;
       }
     }
   }
@@ -94,11 +83,11 @@ export function ThreadActionButtons({ thread, attention, unavailableReason, onAc
       case 'copyLink':
         return <CopyLinkMenuItem key={action.type} onSelect={() => copyItemLink(key)} />;
       case 'reminder':
-        return <ActionMenuItem key={action.type} label={action.label} icon={action.icon} shortcut="h" onSelect={() => openReminder(moreActionsRef.current)} />;
+        return <ActionMenuItem key={action.type} label={action.label} icon={action.icon} shortcut="reminder" onSelect={() => openReminder(moreActionsRef.current)} />;
       case 'triage': {
         const { kind, label, icon } = action;
         const reason = reasonFor(kind, unavailableReason);
-        return <ActionMenuItem key={kind} label={label} icon={icon} shortcut={SHORTCUT_KEYS[kind]} reason={reason} onSelect={() => run(kind, reason)} />;
+        return <ActionMenuItem key={kind} label={label} icon={icon} shortcut={kind} reason={reason} onSelect={() => run(kind, reason)} />;
       }
     }
   }
