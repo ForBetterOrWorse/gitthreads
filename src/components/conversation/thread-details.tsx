@@ -91,7 +91,7 @@ function ReviewerRow({ reviewer: { name, avatarUrl, status, asCodeOwner } }: { r
 function LinkedRow({ item, isPullRequest }: { item: LinkedItem; isPullRequest: boolean }) {
   const visual = isPullRequest ? pullRequestVisual(item.state, item.isDraft) : subjectVisual({ subjectType: 'Issue', subjectState: item.state, isDraft: item.isDraft, closeReason: item.closeReason, ciOutcome: null });
   return (
-    <Stack as="li" direction="horizontal" align="center" gap="condensed">
+    <Stack as="li" direction="horizontal" align="start" gap="condensed">
       <NamedIcon icon={visual.icon} tone={visual.tone} label={visual.state ?? 'Open'} />
       <ExternalTitleButton link={{ url: item.url }} title={item.title} number={item.number} />
     </Stack>

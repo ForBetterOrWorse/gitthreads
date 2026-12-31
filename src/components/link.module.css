@@ -1,3 +1,8 @@
+/* How far GitHub sets a link's underline below its text. */
+.link {
+  text-underline-offset: 0.2rem;
+}
+
 .underlined {
   text-decoration: underline;
 }

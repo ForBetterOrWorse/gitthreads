@@ -1,30 +1,34 @@
 /* The text color and weight mark it as a title. Hover shows that it is a link, as GitHub's sidebar does. */
 .title {
-  display: flex;
-  align-items: center;
-  gap: var(--base-size-4);
+  display: block;
   min-inline-size: 0;
   max-inline-size: 100%;
   color: var(--fgColor-default);
   font-weight: var(--base-text-weight-semibold);
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .title:hover {
   color: var(--fgColor-accent);
 }
 
-.titleText {
-  overflow: hidden;
-  text-overflow: ellipsis;
+/* An inline block takes no underline from its parent unless it inherits it. */
+.titleEnd {
+  display: inline-block;
+  text-decoration: inherit;
 }
 
 .number {
-  flex: none;
   color: var(--fgColor-muted);
   font-weight: var(--base-text-weight-normal);
 }
 
 .icon {
-  flex: none;
+  margin-inline-start: var(--base-size-4);
+  /* Raises the icon to the center of capitals and digits. Octicons set `vertical-align` inline, so it can't be set here. */
+  position: relative;
+  inset-block-end: 0.1em;
   color: var(--fgColor-muted);
 }

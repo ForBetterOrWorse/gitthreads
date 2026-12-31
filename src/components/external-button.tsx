@@ -35,13 +35,18 @@ export function ExternalLinkButton({ link, children }: { link: PageLink; childre
   );
 }
 
-/** The title of an issue, project, or other page that stands on its own, not in a sentence. It keeps to one line and opens the page in the browser. */
+/** The title of an issue, project, or other page that stands on its own, not in a sentence. */
 export function ExternalTitleButton({ link, title, number }: { link: PageLink; title: string; number?: number }) {
+  const lastWord = title.lastIndexOf(' ') + 1;
   return (
-    <Link variant="standalone" as="button" type="button" className={styles.title} title={title} {...pageLinkHandlers(link)}>
-      <span className={styles.titleText}>{title}</span>
-      {number !== undefined && <span className={styles.number}> #{number}</span>}
-      <OPENS_BROWSER_ICON size={12} className={styles.icon} />
+    <Link variant="standalone" as="button" type="button" className={styles.title} {...pageLinkHandlers(link)}>
+      {title.slice(0, lastWord)}
+      {/* The last word wraps together with what follows it, so the number and icon never start a line alone. */}
+      <span className={styles.titleEnd}>
+        {title.slice(lastWord)}
+        {number !== undefined && <span className={styles.number}> #{number}</span>}
+        <OPENS_BROWSER_ICON size={12} className={styles.icon} />
+      </span>
     </Link>
   );
 }

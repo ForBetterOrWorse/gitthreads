@@ -22,6 +22,6 @@ const VARIANT_CLASS: Record<LinkVariant, string | undefined> = {
 type LinkProps = { variant: LinkVariant } & ((ComponentProps<'a'> & { as?: 'a' }) | (ComponentProps<'button'> & { as: 'button' }));
 
 export function Link({ variant, className, ...props }: LinkProps) {
-  const classes = [props.as === 'button' && styles.button, VARIANT_CLASS[variant], className].filter(Boolean).join(' ') || undefined;
+  const classes = [styles.link, props.as === 'button' && styles.button, VARIANT_CLASS[variant], className].filter(Boolean).join(' ');
   return <PrimerLink {...props} className={classes} />;
 }

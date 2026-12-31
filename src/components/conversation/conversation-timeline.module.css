@@ -295,7 +295,7 @@
 .markdown a:any-link {
   color: var(--fgColor-accent);
   text-decoration: underline;
-  text-underline-offset: 0.05rem;
+  text-underline-offset: 0.2rem;
 }
 
 /* Quoted text matches github.com's markdown-body: a thin bar flush with the text edge, 16px of padding, and muted text. Without this the browser's default 40px margin pushes the quote far in. */
