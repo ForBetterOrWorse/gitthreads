@@ -10,6 +10,7 @@ import { announce } from '../live-region/announce';
 import { useAnnounceResults } from '../thread-list/use-announce-results';
 import { Title } from '../title';
 import { SettingBox } from './setting-box';
+import { SettingSection } from './setting-section';
 import { SettingSwitchRow } from './setting-switch-row';
 import type { EditorStart } from './shortcut-editor';
 import { ShortcutRow } from './shortcut-row';
@@ -80,7 +81,7 @@ export function ShortcutSettings() {
       <SettingBox>
         <SettingSwitchRow label="Keyboard shortcuts" strong checked={singleKeyShortcuts} onChange={(checked) => usePreferencesStore.getState().setSingleKeyShortcuts(checked)} />
       </SettingBox>
-      <Stack gap="condensed">
+      <SettingSection>
         <Stack direction="horizontal" align="center" justify="space-between" gap="normal" className={styles.heading}>
           <Title level="section" as="h3">
             Keyboard mapping
@@ -134,7 +135,7 @@ export function ShortcutSettings() {
             )}
           </div>
         </Stack>
-      </Stack>
+      </SettingSection>
       {resetOpen ? <ResetDialog returnFocusRef={returnFocusRef} onReset={handleReset} onClose={() => setResetOpen(false)} /> : null}
     </Stack>
   );
