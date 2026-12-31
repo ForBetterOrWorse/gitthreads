@@ -65,15 +65,15 @@ describe('generateInbox', () => {
       expect(withCases.workflowJobs).toEqual(without.workflowJobs);
     });
 
-    it('should put every case in one public repository, read and newer than every generated thread', () => {
-      const newestGenerated = Math.max(...withCases.threads.slice(0, THREAD_COUNT).map(({ notification }) => Date.parse(notification.updated_at)));
+    it('should put every case in one public repository, read and below the newest generated threads', () => {
+      const generatedTimes = withCases.threads.slice(0, THREAD_COUNT).map(({ notification }) => Date.parse(notification.updated_at));
 
       expect(errorThreads).toHaveLength(35);
       expect(new Set(withCases.threads.map(({ notification }) => notification.id)).size).toBe(withCases.threads.length);
       for (const { notification } of errorThreads) {
         expect(notification.repository).toMatchObject({ full_name: MOCK_CASES_REPO, private: false });
         expect(notification.unread).toBe(false);
-        expect(Date.parse(notification.updated_at)).toBeGreaterThan(newestGenerated);
+        expect(generatedTimes.filter((time) => time > Date.parse(notification.updated_at)).length).toBeGreaterThanOrEqual(10);
       }
     });
 

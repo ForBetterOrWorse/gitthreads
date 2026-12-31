@@ -1,6 +1,7 @@
 import type { components } from '@octokit/openapi-types';
 import { mockAvatarUrl } from './avatar';
 import { codeBlocks } from './code-blocks';
+import { linkComment, linkPost } from './links';
 import { escapeHtml, paragraph, paragraphHtml, type RenderedBody } from './markdown';
 import { discussionPost, distinct, issuePost, pullRequestPost, quoteExchange } from './posts';
 import { createRandom, type Random, type WeightedEntry } from './random';
@@ -3148,6 +3149,8 @@ interface MockCase {
   labels?: readonly string[];
   /** An issue that loads without trouble and whose post holds code blocks. */
   codeBlocks?: true;
+  /** An issue that loads without trouble and whose post and comment hold each kind of link. */
+  links?: true;
   /** Checks that the base branch requires on a pull request where nothing has reported. */
   unreportedChecks?: readonly string[];
   /** A pull request in a stack that loads without trouble. */
@@ -3274,9 +3277,10 @@ const manyLabels = ['bug', ...repositoryLabels];
 
 /**
  * In the order of their place in the inbox, from the top. Add a new group at the start, and a new case beside its group, so the
- * latest work is the first thing in the inbox. Each title names the request it is about and the case.
+ * latest work is the first of the cases. Each title names the request it is about and the case.
  */
 const mockCases: readonly MockCase[] = [
+  { number: 60, title: 'Conversation: links', type: 'Issue', links: true },
   { number: 59, title: 'Conversation: edited comments', type: 'Issue', editedComments: true },
   { ...REVIEWERS_CASE, type: 'PullRequest', details: 'reviewers' },
   { ...LINKED_CASE, type: 'Issue', details: 'linked' },
@@ -3337,8 +3341,8 @@ const mockCases: readonly MockCase[] = [
 const MOCK_CASES_REPO_ID = 1_000_000_001;
 /** Below the generated thread ids (from 2,000,000,000) and the mock tick ids (from 3,000,000,000). */
 const MOCK_CASE_THREAD_ID_BASE = 1_900_000_000;
-/** Newer than every generated thread, all of which come before `BASE_TIME_MS`, so the mock cases sit at the top of the inbox, where they are easy to find. */
-const MOCK_CASES_NEWEST_MS = BASE_TIME_MS + mockCases.length * MINUTE_MS;
+/** Older than the latest generated threads, so the top of the inbox looks like a real one. */
+const MOCK_CASES_NEWEST_MS = BASE_TIME_MS - 48 * HOUR_MS;
 
 const branchChangeDescriptions: Record<MockBranchChange, string> = {
   newCommits: 'After this pull request first loads, its branch gets a new commit, so Delete branch refuses.',
@@ -3350,7 +3354,7 @@ const protectionDescriptions: Record<MockBranchProtection, string> = {
   ruleset: "A ruleset forbids deleting this merged pull request's branch, so the app offers no Delete branch.",
 };
 
-function mockCaseDescription({ failure, branchChange, protection, unreadableReference, deletable, closedUnmerged, labels, codeBlocks: hasCodeBlocks, unreportedChecks, stack, details, editedComments }: MockCase): string {
+function mockCaseDescription({ failure, branchChange, protection, unreadableReference, deletable, closedUnmerged, labels, codeBlocks: hasCodeBlocks, unreportedChecks, stack, details, editedComments, links }: MockCase): string {
   if (editedComments) {
     return 'This description was edited. So were two of the three comments, one by its author and one by someone else.';
   }
@@ -3368,6 +3372,9 @@ function mockCaseDescription({ failure, branchChange, protection, unreadableRefe
   }
   if (hasCodeBlocks) {
     return 'The conversation loads, and this post has code blocks in several languages.';
+  }
+  if (links) {
+    return 'The conversation loads, and this post and its comment have each kind of link.';
   }
   if (labels) {
     return `The conversation loads, and its header has ${labels.length} labels.`;
@@ -3502,7 +3509,8 @@ function mockCaseSubject(mockCase: MockCase, context: MockCaseContext): { conver
   const { repo, other, createdAt, updatedAt, description } = context;
   const api = apiUrl(repo);
   const intro = paragraph(description);
-  const { body, bodyHtml } = mockCase.codeBlocks ? { body: `${intro.body}\n\n${codeBlocks.body}`, bodyHtml: `${intro.bodyHtml}\n${codeBlocks.bodyHtml}` } : intro;
+  const extra = mockCase.codeBlocks ? codeBlocks : mockCase.links ? linkPost : undefined;
+  const { body, bodyHtml } = extra ? { body: `${intro.body}\n\n${extra.body}`, bodyHtml: `${intro.bodyHtml}\n${extra.bodyHtml}` } : intro;
   switch (type) {
     case 'Issue': {
       const details = mockCase.details && mockCaseDetails(mockCase.details, repo);
@@ -3527,6 +3535,7 @@ function mockCaseSubject(mockCase: MockCase, context: MockCaseContext): { conver
             ...labels.map((label, index): MockTimelineItem => ({ type: 'labeled', id: `LE_mock_case_${number}_${index}`, actor: other.login, label, createdAt })),
             ...projectEvents,
             ...(mockCase.editedComments ? editedCaseComments(context) : []),
+            ...(mockCase.links ? [{ type: 'comment' as const, id: `IC_mock_case_${number}`, author: context.self, createdAt, ...linkComment }] : []),
           ],
           details,
           edited: mockCase.editedComments && { at: updatedAt, by: other.login, earlier: [{ at: createdAt, body: 'This description was edited.' }] },
