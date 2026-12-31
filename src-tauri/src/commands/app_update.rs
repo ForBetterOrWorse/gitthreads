@@ -54,7 +54,7 @@ pub async fn restart_to_update(
     .and_then(|installed| installed);
     match installed {
         Ok(()) => {
-            app.request_restart();
+            updates.restart(&app);
             Ok(())
         }
         Err(kind) => {

@@ -14,6 +14,7 @@ UPDATE_DIR="${TMPDIR:-/tmp}"
 UPDATE_DIR="${UPDATE_DIR%/}/gitthreads-update"
 PACKAGE="$UPDATE_DIR/GitThreads.app.tar.gz"
 VERSION_FILE="$UPDATE_DIR/version.txt"
+TEST_KEY="$UPDATE_DIR/test.key"
 BUNDLE_DIR="src-tauri/target/debug/bundle/macos"
 API_PORT="${MOCK_PORT:-4010}"
 CONTROL_PORT="${MOCK_CONTROL_PORT:-4011}"
@@ -23,7 +24,7 @@ usage() {
 Usage: pnpm check:new-version <step>
 
 Steps:
-  prepare           Build the signed new version and copy it to the update folder.
+  prepare           Build the new version, sign it with a throwaway key, and copy it to the update folder.
   serve [<version>] Start the mock server with the prepared package. "serve none" offers no update.
   app               Rebuild the current version and start it against the mock server.
   version           Print the version of the debug bundle.
@@ -110,8 +111,18 @@ set_database_version() {
   sqlite3 "$database" "PRAGMA user_version = $version;"
 }
 
+# Starts the current version, trusting the throwaway key once `prepare` has made one.
+run_mock_app() {
+  if [[ -f "$TEST_KEY.pub" ]]; then
+    pnpm build:debug --config "{\"plugins\":{\"updater\":{\"pubkey\":\"$(cat "$TEST_KEY.pub")\"}}}"
+  else
+    pnpm build:debug
+  fi
+  exec pnpm run:mock-app
+}
+
 step_prepare() {
-  local current next major minor patch key_path
+  local current next major minor patch
   current="$(current_version)"
   if [[ ! "$current" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
     fail "Could not read a version like 1.2.3 from the [package] section of src-tauri/Cargo.toml."
@@ -121,19 +132,13 @@ step_prepare() {
   patch="${BASH_REMATCH[3]}"
   next="$major.$minor.$((patch + 1))"
 
-  read -r -p "Path to the updater private key [~/.tauri/gitthreads.key]: " key_path
-  key_path="${key_path:-~/.tauri/gitthreads.key}"
-  if [[ "$key_path" == "~" || "$key_path" == "~/"* ]]; then
-    key_path="$HOME${key_path:1}"
-  fi
-  if [[ ! -f "$key_path" ]]; then
-    fail "No key file at that path."
-  fi
-
-  echo "Building GitThreads $next (current version is $current). The Tauri CLI asks for the key's password."
   mkdir -p "$UPDATE_DIR"
-  TAURI_SIGNING_PRIVATE_KEY="$key_path" pnpm tauri build --debug --bundles app \
-    --config "{\"version\":\"$next\",\"bundle\":{\"createUpdaterArtifacts\":true}}"
+  # The output is hidden because it tells the reader to keep the key safe, and this one is disposable.
+  pnpm tauri signer generate --ci --force --password "" --write-keys "$TEST_KEY" >/dev/null
+
+  echo "Building GitThreads $next (current version is $current), signed with a throwaway key."
+  TAURI_SIGNING_PRIVATE_KEY="$TEST_KEY" TAURI_SIGNING_PRIVATE_KEY_PASSWORD="" pnpm build:debug \
+    --config "{\"version\":\"$next\",\"bundle\":{\"createUpdaterArtifacts\":true},\"plugins\":{\"updater\":{\"pubkey\":\"$(cat "$TEST_KEY.pub")\"}}}"
   cp "$BUNDLE_DIR/GitThreads.app.tar.gz" "$BUNDLE_DIR/GitThreads.app.tar.gz.sig" "$UPDATE_DIR/"
   echo "$next" >"$VERSION_FILE"
 
@@ -172,7 +177,7 @@ Pass, with the server running and: pnpm mock:tick offline
   - Run pnpm mock:tick online afterwards.
 Pass, with nothing ready: "Go to the release page" opens the browser at the latest release.
 OUTDATED
-    exec pnpm debug:mock-app
+    run_mock_app
   fi
   cat <<'APP'
 Starting the current version against the mock server. Sign in with ghp_mainuser if the sign-in screen shows.
@@ -180,7 +185,7 @@ Pass, within a few seconds when the server offers an update:
   - A green dot on the account menu button. VoiceOver reads "New GitThreads version ready" on the button.
   - A green "Restart to update GitThreads" item at the bottom of the account menu.
 APP
-  exec pnpm debug:mock-app
+  run_mock_app
 }
 
 step_version() {
