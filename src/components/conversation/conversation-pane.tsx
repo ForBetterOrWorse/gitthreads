@@ -232,8 +232,13 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
       if (attention?.unread) {
         runTriageAction('read', [item.key], { announce: false });
       }
-    } else if (isThreadUnread(item.thread) && !item.thread.isDone) {
-      runTriageAction('read', [item.thread.rowKey], { announce: false });
+    } else if (isThreadUnread(item.thread)) {
+      if (item.thread.isDone) {
+        // A Done thread offers no Read action, so `runTriageAction` would leave it out. Rust stores this read without a request.
+        void useInboxStore.getState().applyAction('read', [item.thread.rowKey], { announce: false });
+      } else {
+        runTriageAction('read', [item.thread.rowKey], { announce: false });
+      }
     }
   }, [item, attention, showsWholeThread, hasNewUpdates, unavailableReason, lastGoodSync, confirmed, restoring, windowFocused, setMarkedFor]);
 

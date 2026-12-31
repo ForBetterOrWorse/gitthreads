@@ -62,16 +62,38 @@ describe('ConversationPane', () => {
     expect(screen.getByRole('heading', { name: 'Select an item to read it' })).toBeInTheDocument();
   });
 
-  it('should show an opened thread that no list shows, without marking it read', async () => {
-    const markRead = vi.fn(() => ({ threads: [], removedRowKeys: [] }));
+  it('should show an opened Done thread that no list shows, and mark it read without listing it', async () => {
+    const markRead = vi.fn(() => ({ threads: [], removedRowKeys: [makeThread().rowKey] }));
     installTauriMocks({ get_cached_conversation: () => makeConversation(), fetch_conversation: () => makeConversation(), mark_read: markRead });
     useInboxStore.setState({ openedThread: makeThread({ isDone: true, unread: true }) });
     open([], makeThread().rowKey);
     render(<ConversationPane />);
 
     expect(await screen.findByRole('heading', { name: 'Fix the flaky test #42' })).toBeInTheDocument();
-    await act(async () => undefined);
-    expect(markRead).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(markRead).toHaveBeenCalledExactlyOnceWith({ ids: ['t1'] }));
+    await vi.waitFor(() => expect(useInboxStore.getState().pending.size).toBe(0));
+    expect(useInboxStore.getState().threads).toEqual([]);
+  });
+
+  it('should show a thread of the Done list as read once it opens', async () => {
+    let unread = true;
+    const markRead = vi.fn(() => {
+      unread = false;
+      return { threads: [], removedRowKeys: [makeThread().rowKey] };
+    });
+    installTauriMocks({
+      get_cached_conversation: () => null,
+      fetch_conversation: () => makeConversation(),
+      mark_read: markRead,
+      list_done_threads: () => [makeThread({ isDone: true, unread })],
+    });
+    useViewStore.setState({ nav: { kind: 'done' } });
+    await vi.waitFor(() => expect(useInboxStore.getState().doneThreads?.[0].unread).toBe(true));
+    open([], makeThread().rowKey);
+    render(<ConversationPane />);
+
+    await vi.waitFor(() => expect(useInboxStore.getState().doneThreads?.[0].unread).toBe(false));
+    expect(markRead).toHaveBeenCalledExactlyOnceWith({ ids: ['t1'] });
   });
 
   it('should keep a restored divider while the open thread waits for the inbox', async () => {
@@ -961,13 +983,10 @@ describe('ConversationPane', () => {
     setAnnouncer(null);
   });
 
-  it.each([
-    { name: 'a read thread', thread: makeThread({ unread: false }) },
-    { name: 'a Done thread', thread: makeThread({ unread: true, isDone: true, bookmarked: true }) },
-  ])('should not mark $name read when it opens', async ({ thread }) => {
+  it('should not mark a read thread read when it opens', async () => {
     const markRead = vi.fn(() => ({ threads: [], removedRowKeys: [] }));
     installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => makeConversation(), mark_read: markRead });
-    open([thread]);
+    open([makeThread({ unread: false })]);
     render(
       <StrictMode>
         <ConversationPane />

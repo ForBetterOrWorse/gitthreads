@@ -1007,7 +1007,14 @@ impl Worker {
                         threads::mark_read_local(conn, &ids, &read_at)?;
                     }
                 }
-                NetworkAction::MarkDone => threads::mark_done_local(conn, &ids)?,
+                NetworkAction::MarkDone => {
+                    // Done replaces a queued read's request, so the read is stored here.
+                    if entry.want_read == Some(true) {
+                        let read_at = rfc3339_secs(Timestamp::now());
+                        threads::mark_read_local(conn, &ids, &read_at)?;
+                    }
+                    threads::mark_done_local(conn, &ids)?;
+                }
                 NetworkAction::Unsubscribe | NetworkAction::Subscribe => {
                     let ignored = ignored.expect("a subscription response carries `ignored`");
                     threads::set_unsubscribed(conn, &ids, ignored)?;
@@ -1987,7 +1994,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn should_send_one_delete_for_read_then_done() {
+    async fn should_send_one_delete_for_read_then_done_and_keep_the_read() {
         let h = Harness::new(&["t1"]).await;
         h.respond("DELETE", ResponseTemplate::new(204)).await;
         h.queue(NetworkAction::MarkRead, &["t1"]);
@@ -1998,6 +2005,7 @@ mod tests {
         assert_eq!(sent, ["DELETE"]);
         assert_eq!(h.request_count().await, 1);
         assert!(h.queued().is_empty());
+        assert_eq!(h.row("t1"), Some((false, false, false, true)));
     }
 
     #[tokio::test]
