@@ -26,16 +26,20 @@ All of them are in `docs/images/`. The feature images use the dark dimmed theme,
 | `need-attention.png`      | Need attention expanded, Mentioned you selected, and a thread open at the mentions         |
 | `reminders.png`           | The Reminders list with one due and three upcoming threads                                 |
 | `command-palette.png`     | The palette over the inbox, with an owner chosen and a repository name completing in gray  |
+| `auto-done.png`           | The Auto-done page with rules that are On and one that is Off                              |
 | `sidebar-and-alerts.png`  | Settings with the Sidebar and Desktop alerts groups expanded, and the Priority alerts page |
+| `keyboard-shortcuts.png`  | The Keyboard shortcuts page with one key being changed to another action's key             |
 | `github-news.png`         | The news screen with its source groups and one post open                                   |
 | `github-status.png`       | The status page with one open incident and the services                                    |
 
 ## Sample data
 
-`scripts/readme-screenshot-data.js` holds everything the images show. Load it after `scripts/browser-stub.js`. Times are relative to now, so a retake never looks old.
+`scripts/readme-screenshot-data.js` holds everything the images show. Load it after `scripts/browser-stub.js`. Times are relative to now, so a retake never looks old, except for news posts.
 
 - People, owners, and repositories are made up. Keep names and titles short enough to show in full.
-- News posts and the status incident are GitHub's own, copied word for word. A made-up one would spread false news about GitHub.
+- Avatars are the identicons the mock server makes from a login (`mock-server/src/data/avatar.ts`). The sample data reads them from `window.__avatars`, which `openApp` below fills in. Add a new person or organization to its list.
+- The Inbox count equals the sum of the counts under it, so keep security alerts and approval requests read. An unread one counts toward Inbox but toward no repository.
+- News posts and the status incident are GitHub's own, copied word for word. A made-up one would spread false news about GitHub. For the same reason, each news post keeps the date GitHub published it.
 
 ## Take the images
 
@@ -52,8 +56,13 @@ This opens the app with the shared settings. `mode` is `light`, `dark`, or `dark
 ```js
 const OWNERS = { 'owner:larkmoor': true, 'owner:quillstone': true, 'owner:rhale': true };
 
+const { mockAvatarUrl } = await import(pathToFileURL(path.resolve('mock-server/src/data/avatar.ts')));
+const LOGINS = ['rhale', 'theo-marsh', 'ines-calder', 'jonah-pike', 'lena-orlo', 'larkmoor', 'quillstone'];
+const AVATARS = Object.fromEntries(LOGINS.map((login) => [login, mockAvatarUrl(login)]));
+
 async function openApp(page, { mode = 'dark_dimmed', expansion = OWNERS } = {}) {
   await page.addInitScript({ path: 'scripts/browser-stub.js' });
+  await page.addInitScript((avatars) => (window.__avatars = avatars), AVATARS);
   await page.addInitScript({ path: 'scripts/readme-screenshot-data.js' });
   await page.goto('http://localhost:1420/');
   await page.evaluate(
@@ -94,7 +103,9 @@ Then take the steps for each image. To select a list, click its sidebar row by n
 | `need-attention.png`      | Open the app with `expansion` set to `{ attention: true, 'owner:larkmoor': true, 'owner:quillstone': false, 'owner:rhale': false }`. `setPanes(page, 274)`, because "Requested your review" and its count don't fit in 242. Select Mentioned you, then open "Paginate the activity feed" |
 | `reminders.png`           | `setPanes`, select Reminders, then open "One sidebar for the docs"                                                                                                                                                                                                                       |
 | `command-palette.png`     | `setPanes`, open "Show upload progress", press `Meta+k`, type `larkmoor`, and press Tab once it is suggested. Then type `do`, so the rest of `docs` shows in gray                                                                                                                        |
+| `auto-done.png`           | Open Settings from the account menu, then select Auto-done                                                                                                                                                                                                                               |
 | `sidebar-and-alerts.png`  | Open Settings from the account menu, expand Sidebar and then Desktop alerts, then select Priority under Desktop alerts                                                                                                                                                                   |
+| `keyboard-shortcuts.png`  | Open Settings, select Keyboard shortcuts, press the pencil on Unsubscribe, press `Shift+M`, then scroll Keyboard mapping to the top                                                                                                                                                      |
 | `github-news.png`         | Open the app with `expansion` set to `{}`. Open GitHub news from the account menu, `setPanes`, then open "Decision models in GitHub Copilot"                                                                                                                                             |
 | `github-status.png`       | `setPanes`, run `__stub.showIncident()` in the page, then open GitHub status from the sidebar footer                                                                                                                                                                                     |
 

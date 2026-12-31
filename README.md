@@ -73,8 +73,8 @@
       Find any thread by its title or number, and narrow the search to an owner or a repository.
     </td>
     <td width="50%" valign="top">
-      <h3>Sidebar and desktop alerts</h3>
-      Choose what the sidebar shows, and which groups send a desktop alert.
+      <h3>Auto-done</h3>
+      Write rules that mark issues and pull requests as done for you.
     </td>
   </tr>
   <tr>
@@ -82,7 +82,25 @@
       <img src="docs/images/command-palette.png" alt="The command palette open over the GitThreads inbox, searching inside the owner larkmoor. &quot;do&quot; is typed in the search field, and the rest of the repository name &quot;docs&quot; is suggested in gray. Below are the larkmoor/docs repository, three matching threads, one of them marked Done, and a link to search on GitHub." width="100%">
     </td>
     <td width="50%" valign="top">
+      <img src="docs/images/auto-done.png" alt="GitThreads Settings on the Auto-done page, with a list of rules such as &quot;Author is Any bot, type is pull request, and status is merged or closed&quot;. Each rule has an On or Off switch, and an Add rule button sits below the list." width="100%">
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>Sidebar and desktop alerts</h3>
+      Choose what the sidebar shows, and which groups send a desktop alert.
+    </td>
+    <td width="50%" valign="top">
+      <h3>Keyboard shortcuts</h3>
+      Change the key for any action to match the way you work.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
       <img src="docs/images/sidebar-and-alerts.png" alt="GitThreads Settings with the Sidebar and Desktop alerts groups expanded in the menu. The Desktop alerts page for Priority is open, with switches for Your PRs, Your issues, Need attention, and each group in Need attention. Requested team review is off, and the rest are on." width="100%">
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/keyboard-shortcuts.png" alt="GitThreads Settings on the Keyboard shortcuts page. Actions are listed with their keys. Unsubscribe is being changed to Shift+M, and a warning says that Subscribe uses this shortcut and gets M instead if saved." width="100%">
     </td>
   </tr>
   <tr>
