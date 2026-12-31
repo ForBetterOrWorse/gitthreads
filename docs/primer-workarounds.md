@@ -89,7 +89,7 @@ Each entry has a kind:
 
 - **Primer:** while a `TreeView` item has focus, type-ahead stops every printable key pressed without Ctrl, Alt, or Cmd, even one that matches no item, such as `/`.
 - **Without the workaround:** with focus in the sidebar, `/`, `?`, Shift+S, `n`, and the `g` sequences do nothing.
-- **Workaround:** `src/hooks/use-keyboard-shortcuts.ts` handles those keys in the capture phase, before the tree sees them. Keys that act on list items, such as `e`, are left to the tree on purpose, and so is `n` while there is nothing new to load.
+- **Workaround:** `src/hooks/use-keyboard-shortcuts.ts` handles the navigation actions and Copy link in the capture phase, before the tree sees their keys. The actions on list items, such as Mark as done, are left to run after it on purpose, so their letters stay with the type-ahead, and so does the load new key while there is nothing new to load.
 - **Kind:** bug for keys that match no item, and a missing option for the rest.
 - **Confirmed:** 38.49.0 and 38.50.0, 2026-12-22.
 - **Upstream:** none found.

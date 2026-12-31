@@ -1,5 +1,6 @@
 import { CopyIcon, type Icon } from '@primer/octicons-react';
 import { ActionList } from '@primer/react';
+import type { ShortcutAction } from '../../keyboard/shortcut-actions';
 import { OPENS_BROWSER_ICON } from '../external-button';
 import { ShortcutMenuItem } from '../shortcut-menu-item';
 import styles from './action-menu-items.module.css';
@@ -7,8 +8,8 @@ import styles from './action-menu-items.module.css';
 type MenuItemProps = {
   label: string;
   icon: Icon;
-  /** The key hint shown while single-key shortcuts are on. */
-  shortcut: string;
+  /** The action whose key the item shows. */
+  shortcut: ShortcutAction;
   /** Why the item is unavailable, shown in the item, or `null`. */
   reason?: string | null;
   onSelect: () => void;
@@ -28,10 +29,10 @@ export function ActionMenuItem({ label, icon: LeadingIcon, shortcut, reason = nu
 
 /** Opens the item's page in the browser. It works offline and during a rate limit, so it has no unavailable state. */
 export function OpenOnGithubMenuItem({ onSelect }: { onSelect: () => void }) {
-  return <ActionMenuItem label="Open on GitHub" icon={OPENS_BROWSER_ICON} shortcut="o" onSelect={onSelect} />;
+  return <ActionMenuItem label="Open on GitHub" icon={OPENS_BROWSER_ICON} shortcut="openOnGithub" onSelect={onSelect} />;
 }
 
 /** Copies the link Open on GitHub opens. It needs no network, so it has no unavailable state. */
 export function CopyLinkMenuItem({ onSelect }: { onSelect: () => void }) {
-  return <ActionMenuItem label="Copy link" icon={CopyIcon} shortcut="Mod+Shift+C" onSelect={onSelect} />;
+  return <ActionMenuItem label="Copy link" icon={CopyIcon} shortcut="copyLink" onSelect={onSelect} />;
 }

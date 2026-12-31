@@ -9,12 +9,12 @@ import { HiddenHeading } from '../hidden-heading';
 import { ScrollContent } from '../scroll-content/scroll-content';
 import { SearchTip } from '../tips/search-tip';
 import { useGithubUnavailableReason } from '../../hooks/use-rate-limit-hold';
+import { useShortcutKey } from '../../hooks/use-shortcut-key';
 import { runTriageAction } from '../../inbox/run-triage-action';
 import { sectionStarts } from '../../inbox/date-sections';
 import { openItem } from '../../inbox/open-item';
 import { isTeamList, listNoun, selectItems, showsReminders, showsRepoName, teamsInList, showsDone, type ListNoun } from '../../inbox/select-items';
 import { listRows, useInboxStore, type TriageKind } from '../../store/inbox-store';
-import { usePreferencesStore } from '../../store/preferences-store';
 import { useRestoreStore } from '../../store/restore-store';
 import { selectLoadingInbox, useSyncStore } from '../../store/sync-store';
 import { NO_FILTERS, useViewStore, type NavKey } from '../../store/view-store';
@@ -101,8 +101,8 @@ export function ThreadList() {
   const inReminders = showsReminders(nav, scope, query);
   const heights = useMemo(() => items.map((item) => rowHeight(item.thread, showRepoName, inReminders)), [items, showRepoName, inReminders]);
   const today = useStartOfToday();
-  // The tip names a shortcut, so it would be no help with them off.
-  const shortcutsOn = usePreferencesStore((state) => state.singleKeyShortcuts);
+  // The search tip names this key, so it would be no help without one.
+  const commandPaletteKey = useShortcutKey('commandPalette');
   // Date headers assume a newest-first list, which Reminders is not.
   const headers = useMemo(() => (inReminders ? items.map(() => null) : sectionStarts(items, new Date(today))), [items, today, inReminders]);
   const noun = listNoun(nav, scope, query);
@@ -204,7 +204,7 @@ export function ThreadList() {
         return scope === 'view' ? (
           <EmptyList heading={`No ${noun}s match "${query.trim()}" in this list`} action={{ label: 'Search all repositories', onClick: () => view.setScope('all') }} />
         ) : (
-          <EmptyList heading={`No ${noun}s match "${query.trim()}" in all repositories`} tip={shortcutsOn ? <SearchTip /> : undefined} />
+          <EmptyList heading={`No ${noun}s match "${query.trim()}" in all repositories`} tip={commandPaletteKey === null ? undefined : <SearchTip />} />
         );
       }
       // Read and Unread together show every entry, so only one of them alone can empty the list.

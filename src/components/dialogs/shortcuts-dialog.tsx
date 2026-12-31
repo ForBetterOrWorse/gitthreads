@@ -2,11 +2,13 @@ import { Banner, Dialog, Stack } from '@primer/react';
 import { KeybindingHint } from '@primer/react/experimental';
 import { useId, useRef, type ReactNode, type RefObject } from 'react';
 import { backShortcut } from '../../hooks/use-back-shortcut';
+import { SHORTCUT_ACTIONS, type ShortcutAction } from '../../keyboard/shortcut-actions';
+import { keyForAction } from '../../keyboard/shortcut-keys';
 import { usePreferencesStore } from '../../store/preferences-store';
 import { Title } from '../title';
 import styles from './shortcuts-dialog.module.css';
 
-type Shortcut = { keys: string[]; action: ReactNode };
+type Shortcut = { id: string; key: string | null; action: ReactNode };
 
 /** Shows "a / b" on screen. Screen readers get "a or b", because they read the slash aloud. */
 function either(first: string, second: string): ReactNode {
@@ -18,40 +20,28 @@ function either(first: string, second: string): ReactNode {
   );
 }
 
-// A function, because the Back keys depend on the platform.
-function navigationShortcuts(): Shortcut[] {
-  return [
-    { keys: ['Mod+1'], action: 'Go to first pane' },
-    { keys: ['Mod+2'], action: 'Go to second pane' },
-    { keys: ['Mod+3'], action: 'Go to third pane' },
-    { keys: ['Mod+Shift+S'], action: 'Collapse or expand the sidebar' },
-    { keys: ['g n'], action: 'Go to Inbox' },
-    { keys: ['g b'], action: 'Go to GitHub news' },
-    { keys: ['Mod+,'], action: 'Go to Settings' },
-    { keys: [backShortcut()], action: 'Go back from Settings, GitHub status, or sign-in' },
-    { keys: ['Escape'], action: "Close the thread or post you're reading" },
-    { keys: ['/'], action: 'Go to search' },
-    { keys: ['Mod+K'], action: 'Open the command palette' },
-    { keys: ['Shift+S'], action: 'Open the filter menu' },
-    { keys: ['n'], action: 'Load new notifications or posts' },
-    { keys: ['?'], action: 'Show keyboard shortcuts' },
-  ];
+/** The labels that show a slash on screen. */
+const SLASHED_LABELS: Partial<Record<ShortcutAction, ReactNode>> = {
+  toggleDetails: either('Show', "hide the open thread's details"),
+  select: either('Select', 'deselect the focused thread'),
+};
+
+function actionShortcuts(group: (typeof SHORTCUT_ACTIONS)[ShortcutAction]['group']): Shortcut[] {
+  return (Object.keys(SHORTCUT_ACTIONS) as ShortcutAction[]).filter((action) => SHORTCUT_ACTIONS[action].group === group).map((action) => ({ id: action, key: keyForAction(action), action: SLASHED_LABELS[action] ?? SHORTCUT_ACTIONS[action].label }));
 }
 
-const THREAD_ACTIONS: Shortcut[] = [
-  { keys: ['e'], action: 'Mark as done' },
-  { keys: ['r'], action: 'Mark as read' },
-  { keys: ['Shift+R'], action: 'Mark as unread' },
-  { keys: ['d'], action: either('Show', "hide the open thread's details") },
-  { keys: ['o'], action: 'Open on GitHub' },
-  { keys: ['h'], action: 'Set or change reminder' },
-  { keys: ['b'], action: 'Bookmark' },
-  { keys: ['Shift+B'], action: 'Remove bookmark' },
-  { keys: ['m'], action: 'Unsubscribe' },
-  { keys: ['Shift+M'], action: 'Subscribe' },
-  { keys: ['Mod+Shift+C'], action: 'Copy link' },
-  { keys: ['x'], action: either('Select', 'deselect the focused thread') },
-];
+/** The navigation actions, with the fixed keys listed after Go to Settings. */
+function navigationShortcuts(): Shortcut[] {
+  const shortcuts = actionShortcuts('navigation');
+  const fixedAt = shortcuts.findIndex(({ id }) => id === 'openSettings') + 1;
+  return [
+    ...shortcuts.slice(0, fixedAt),
+    // Read on each render, because the Back keys depend on the platform.
+    { id: 'back', key: backShortcut(), action: 'Go back from Settings, GitHub status, or sign-in' },
+    { id: 'escape', key: 'Escape', action: "Close the thread or post you're reading" },
+    ...shortcuts.slice(fixedAt),
+  ];
+}
 
 type ShortcutsDialogProps = {
   onClose: () => void;
@@ -87,15 +77,16 @@ function ShortcutTable({ labelledBy, shortcuts }: { labelledBy: string; shortcut
         </tr>
       </thead>
       <tbody>
-        {shortcuts.map(({ keys, action }) => (
-          <tr key={keys.join('/')}>
+        {shortcuts.map(({ id, key, action }) => (
+          <tr key={id}>
             <td className={styles.keys}>
-              {keys.map((key, index) => (
-                <span key={key} className={styles.key}>
-                  {index > 0 ? <span aria-hidden="true">/</span> : null}
+              {key === null ? (
+                'None'
+              ) : (
+                <span className={styles.key}>
                   <KeybindingHint keys={key} className={styles.hint} />
                 </span>
-              ))}
+              )}
             </td>
             <td>{action}</td>
           </tr>
@@ -116,7 +107,7 @@ export function ShortcutsDialog({ onClose, onOpenSettings, returnFocusRef }: Sho
         {singleKeyShortcuts ? null : <Banner variant="info" title="Keyboard shortcuts are off." primaryAction={<Banner.PrimaryAction onClick={onOpenSettings}>Go to Settings</Banner.PrimaryAction>} className={styles.banner} />}
         <Stack gap="spacious">
           <ShortcutSection label="Navigation" shortcuts={navigationShortcuts()} />
-          <ShortcutSection label="Thread actions" shortcuts={THREAD_ACTIONS} />
+          <ShortcutSection label="Thread actions" shortcuts={actionShortcuts('thread')} />
         </Stack>
       </Dialog.Body>
     </Dialog>

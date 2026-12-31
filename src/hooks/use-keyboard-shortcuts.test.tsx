@@ -549,6 +549,19 @@ describe('useKeyboardShortcuts', () => {
     expect(useViewStore.getState().selection.size).toBe(0);
   });
 
+  it.each(['e', 'x', 'n'])('should do nothing for Shift with %s', async (key) => {
+    const user = userEvent.setup();
+    useInboxStore.setState({ incoming: [...useInboxStore.getState().threads, thread({ id: 'c', title: 'Gamma', updatedAt: '2026-06-02T12:00:00Z' })] });
+    render(<Harness />);
+    focusRow('Alpha');
+
+    await user.keyboard(`{Shift>}${key}{/Shift}`);
+
+    expect(actions()).toEqual([]);
+    expect(useViewStore.getState().selection.size).toBe(0);
+    expect(useInboxStore.getState().newItemCount()).toBe(1);
+  });
+
   it('should mark as read when Caps Lock sends R without Shift', () => {
     render(<Harness />);
     focusRow('Alpha');

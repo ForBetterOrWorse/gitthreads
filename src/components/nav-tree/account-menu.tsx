@@ -138,21 +138,21 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
         <ActionMenu.Overlay side={collapsed ? 'outside-right' : 'outside-top'} align={collapsed ? 'end' : 'start'}>
           <ActionList>
             {onShowShortcuts ? (
-              <ShortcutMenuItem onSelect={() => onShowShortcuts(triggerRef.current)} shortcut="?" hintClassName={styles.trailing}>
+              <ShortcutMenuItem onSelect={() => onShowShortcuts(triggerRef.current)} shortcut="showShortcuts" hintClassName={styles.trailing}>
                 <ActionList.LeadingVisual>
                   <KeyboardIcon />
                 </ActionList.LeadingVisual>
                 Keyboard shortcuts
               </ShortcutMenuItem>
             ) : null}
-            <ShortcutMenuItem onSelect={() => onShowSettings(triggerRef.current)} shortcut="Mod+," hintClassName={styles.trailing}>
+            <ShortcutMenuItem onSelect={() => onShowSettings(triggerRef.current)} shortcut="openSettings" hintClassName={styles.trailing}>
               <ActionList.LeadingVisual>
                 <GearIcon />
               </ActionList.LeadingVisual>
               Settings
             </ShortcutMenuItem>
             <ActionList.Divider className={styles.divider} />
-            <ShortcutMenuItem onSelect={switchScreen} shortcut={inNews ? 'g n' : 'g b'} hintClassName={styles.trailing}>
+            <ShortcutMenuItem onSelect={switchScreen} shortcut={inNews ? 'goToInbox' : 'goToNews'} hintClassName={styles.trailing}>
               <ActionList.LeadingVisual>{inNews ? <InboxIcon /> : <MegaphoneIcon />}</ActionList.LeadingVisual>
               <Stack as="span" direction="horizontal" align="center" gap="condensed">
                 {inNews ? 'Inbox' : 'GitHub news'}

@@ -4,7 +4,6 @@ import { reasonFor } from '../../inbox/github-availability';
 import type { TriageKind } from '../../store/inbox-store';
 import { ShortcutIconButton } from '../shortcut-icon-button';
 import { ActionMenuItem, OpenOnGithubMenuItem } from './action-menu-items';
-import { SHORTCUT_KEYS } from './row-actions';
 import styles from './bulk-action-bar.module.css';
 
 export type BulkActionKind = Exclude<TriageKind, 'unbookmark'>;
@@ -52,7 +51,7 @@ export function BulkActionBar({ onAction, onOpen, unavailableReason = null, canU
                 icon={icon}
                 aria-label={label}
                 description={reason ?? undefined}
-                shortcut={SHORTCUT_KEYS[kind]}
+                shortcut={kind}
                 aria-disabled={reason !== null}
                 onClick={() => {
                   if (reason === null) {
@@ -71,7 +70,7 @@ export function BulkActionBar({ onAction, onOpen, unavailableReason = null, canU
         <ActionMenu.Overlay align="end" width="small">
           <ActionList>
             {MENU_ACTIONS.filter(isOffered).map(({ kind, label, icon }) => (
-              <ActionMenuItem key={kind} label={label} icon={icon} shortcut={SHORTCUT_KEYS[kind]} reason={reasonFor(kind, unavailableReason)} onSelect={() => onAction(kind)} />
+              <ActionMenuItem key={kind} label={label} icon={icon} shortcut={kind} reason={reasonFor(kind, unavailableReason)} onSelect={() => onAction(kind)} />
             ))}
             <OpenOnGithubMenuItem onSelect={onOpen} />
           </ActionList>

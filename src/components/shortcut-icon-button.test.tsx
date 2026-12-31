@@ -10,7 +10,7 @@ describe.each([
   { name: 'ActionBar.IconButton', inActionBar: true },
 ])('$name', ({ inActionBar }) => {
   function renderButton() {
-    const button = <ShortcutIconButton icon={CheckIcon} aria-label="Mark as done" shortcut="e" inActionBar={inActionBar} />;
+    const button = <ShortcutIconButton icon={CheckIcon} aria-label="Mark as done" shortcut="done" inActionBar={inActionBar} />;
     render(inActionBar ? <ActionBar aria-label="Test actions">{button}</ActionBar> : button);
   }
 
@@ -33,7 +33,7 @@ describe.each([
 
 it('should update the keyboard hint when the shortcuts preference changes', () => {
   usePreferencesStore.setState({ singleKeyShortcuts: false });
-  render(<ShortcutIconButton icon={CheckIcon} aria-label="Mark as done" shortcut="e" />);
+  render(<ShortcutIconButton icon={CheckIcon} aria-label="Mark as done" shortcut="done" />);
 
   const button = screen.getByRole('button', { name: 'Mark as done' });
 

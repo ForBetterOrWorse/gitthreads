@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { keyForAction } from '../keyboard/shortcut-keys';
 import { getNews, markNewsDone, markNewsSeen, setNewsBookmarked, setNewsRead } from '../ipc/commands';
 import type { NewsCheck } from '../ipc/bindings/NewsCheck';
 import type { NewsPost } from '../ipc/bindings/NewsPost';
@@ -11,9 +12,9 @@ import { usePreferencesStore } from './preferences-store';
 import { useViewStore } from './view-store';
 import { useWindowFocusStore } from './window-focus-store';
 
-function newPostsMessage(count: number, singleKeyShortcuts: boolean): string {
+function newPostsMessage(count: number, loadNewKey: string | null): string {
   const subject = `${count} new ${count === 1 ? 'post' : 'posts'}`;
-  return singleKeyShortcuts ? `${subject}. Press N to load them.` : `${subject}. Go to Account and updates to load them.`;
+  return loadNewKey !== null ? `${subject}. Press ${loadNewKey.toUpperCase()} to load them.` : `${subject}. Go to Account and updates to load them.`;
 }
 
 type NewsState = {
@@ -117,7 +118,7 @@ export const useNewsStore = create<NewsState>()((set, get) => ({
       const found = get().newPostGuids();
       if (found.some((guid) => !get().announcedNew.has(guid))) {
         set({ announcedNew: new Set(found) });
-        announce(newPostsMessage(found.length, usePreferencesStore.getState().singleKeyShortcuts));
+        announce(newPostsMessage(found.length, usePreferencesStore.getState().singleKeyShortcuts ? keyForAction('loadNew') : null));
       }
     }),
   open: () => {

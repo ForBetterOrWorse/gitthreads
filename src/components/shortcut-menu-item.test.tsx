@@ -13,7 +13,7 @@ it('should update the menu shortcut hint when the preference changes', async () 
       <ActionMenu.Button>Menu</ActionMenu.Button>
       <ActionMenu.Overlay>
         <ActionList>
-          <ShortcutMenuItem shortcut="g n">Inbox</ShortcutMenuItem>
+          <ShortcutMenuItem shortcut="goToInbox">Inbox</ShortcutMenuItem>
         </ActionList>
       </ActionMenu.Overlay>
     </ActionMenu>

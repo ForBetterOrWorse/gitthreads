@@ -26,7 +26,7 @@ import type { ListFilters } from '../../store/view-store';
 import { ShortcutIconButton } from '../shortcut-icon-button';
 import styles from './filter-menu.module.css';
 
-/** The trigger's id. The Shift+S shortcut clicks it to open the menu. */
+/** The trigger's id. The filter menu shortcut clicks it to open the menu. */
 export const FILTER_BUTTON_ID = 'filter-menu-button';
 
 export type IconTone = 'muted' | 'open' | 'done' | 'closed' | 'accent' | 'success' | 'danger' | 'attention';
@@ -154,7 +154,7 @@ export function FilterMenu<Selection extends Record<string, readonly string[]>>(
   return (
     <ActionMenu>
       <ActionMenu.Anchor id={FILTER_BUTTON_ID}>
-        <ShortcutIconButton icon={FilterIcon} aria-label={activeCount > 0 ? `Filter, ${activeCount} on` : 'Filter'} shortcut="Shift+S" notificationIndicator={activeCount > 0 ? 'icon' : undefined} />
+        <ShortcutIconButton icon={FilterIcon} aria-label={activeCount > 0 ? `Filter, ${activeCount} on` : 'Filter'} shortcut="filterMenu" notificationIndicator={activeCount > 0 ? 'icon' : undefined} />
       </ActionMenu.Anchor>
       <ActionMenu.Overlay align="end" className={styles.overlay}>
         <ActionList aria-label="Filter">

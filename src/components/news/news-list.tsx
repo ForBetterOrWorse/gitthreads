@@ -14,7 +14,6 @@ import { HiddenHeading } from '../hidden-heading';
 import { ScrollContent } from '../scroll-content/scroll-content';
 import { ShortcutIconButton } from '../shortcut-icon-button';
 import { FilterMenu, type FilterGroup } from '../thread-list/filter-menu';
-import { SHORTCUT_KEYS } from '../thread-list/row-actions';
 import { SearchBox } from '../thread-list/search-box';
 import { SectionedGrid } from '../thread-list/sectioned-grid';
 import { EmptyList } from '../thread-list/empty-list';
@@ -67,16 +66,16 @@ function BulkBar({ selected, onAction }: BulkBarProps) {
     <ActionBar aria-label="Bulk actions" size="small" flush>
       {canMark ? (
         <>
-          <ShortcutIconButton inActionBar icon={CheckIcon} aria-label="Mark as done" shortcut={SHORTCUT_KEYS.done} onClick={() => onAction('done')} />
-          <ShortcutIconButton inActionBar icon={ReadIcon} aria-label="Mark as read" shortcut={SHORTCUT_KEYS.read} onClick={() => onAction('read')} />
-          <ShortcutIconButton inActionBar icon={DotFillIcon} aria-label="Mark as unread" shortcut={SHORTCUT_KEYS.unread} onClick={() => onAction('unread')} />
+          <ShortcutIconButton inActionBar icon={CheckIcon} aria-label="Mark as done" shortcut="done" onClick={() => onAction('done')} />
+          <ShortcutIconButton inActionBar icon={ReadIcon} aria-label="Mark as read" shortcut="read" onClick={() => onAction('read')} />
+          <ShortcutIconButton inActionBar icon={DotFillIcon} aria-label="Mark as unread" shortcut="unread" onClick={() => onAction('unread')} />
         </>
       ) : null}
       <ShortcutIconButton
         inActionBar
         icon={removes ? BookmarkFillIcon : BookmarkIcon}
         aria-label={removes ? 'Remove bookmark' : 'Bookmark'}
-        shortcut={SHORTCUT_KEYS[removes ? 'unbookmark' : 'bookmark']}
+        shortcut={removes ? 'unbookmark' : 'bookmark'}
         onClick={() => onAction(removes ? 'unbookmark' : 'bookmark')}
       />
     </ActionBar>

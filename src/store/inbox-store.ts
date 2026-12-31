@@ -1,5 +1,6 @@
 import type { UnlistenFn } from '@tauri-apps/api/event';
 import { create } from 'zustand';
+import { keyForAction } from '../keyboard/shortcut-keys';
 import { announce } from '../components/live-region/announce';
 import type { Inbox } from '../ipc/bindings/Inbox';
 import type { ActionOutcome } from '../ipc/bindings/ActionOutcome';
@@ -528,9 +529,9 @@ function heldNewItems(threads: Thread[], incoming: Thread[] | null): HeldNewItem
   return heldCache.held;
 }
 
-function newItemsMessage(count: number, singleKeyShortcuts: boolean): string {
+function newItemsMessage(count: number, loadNewKey: string | null): string {
   const subject = `${count} new ${count === 1 ? 'notification' : 'notifications'}`;
-  return singleKeyShortcuts ? `${subject}. Press N to load them.` : `${subject}. Go to Account and updates to load them.`;
+  return loadNewKey !== null ? `${subject}. Press ${loadNewKey.toUpperCase()} to load them.` : `${subject}. Go to Account and updates to load them.`;
 }
 
 type InboxState = {
@@ -787,7 +788,7 @@ export const useInboxStore = create<InboxState>()((set, get) => ({
       const found = [...heldNewItems(get().threads, incoming).versions.values()];
       if (found.some((version) => !get().announcedNew.has(version))) {
         set({ announcedNew: new Set(found) });
-        announce(newItemsMessage(found.length, usePreferencesStore.getState().singleKeyShortcuts));
+        announce(newItemsMessage(found.length, usePreferencesStore.getState().singleKeyShortcuts ? keyForAction('loadNew') : null));
       }
     });
     return () => {
