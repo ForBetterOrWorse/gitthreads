@@ -1,0 +1,4 @@
+/* With the page's spacious gap, 40px above the title, so the section stands apart more than the page's first box does from the page title. */
+.section {
+  margin-block-start: var(--base-size-16);
+}

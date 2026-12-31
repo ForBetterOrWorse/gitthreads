@@ -8,7 +8,7 @@ import { areAllDone, keysOffering, runTriageAction } from '../inbox/run-triage-a
 import { resolveItem } from '../inbox/select-items';
 import { copyLink, openLink } from '../ipc/commands';
 import { SHORTCUT_ACTIONS, type ShortcutAction } from '../keyboard/shortcut-actions';
-import { actionForKey, hasMod, heldMod, shortcutKey } from '../keyboard/shortcut-keys';
+import { actionForKey, canFollowG, heldMod, keyForAction, shortcutKey, worksInTextFields } from '../keyboard/shortcut-keys';
 import { loadHeldPosts } from '../news/load-held-posts';
 import { hasDetails } from '../components/conversation/details-drawer';
 import { copyItemLink, openItemsOnGithub } from '../components/conversation/open-on-github';
@@ -29,8 +29,8 @@ import { navigateToListScreen } from './navigate-to-list-screen';
 
 const CONVERSATION_PANE_SELECTOR = '#conversation-pane';
 const NEWS_POST_PANE_SELECTOR = '#news-post-pane';
-// Dialogs and menus handle their own keys.
-export const OWN_KEYS_SELECTOR = '[role="dialog"], [role="alertdialog"], [role="menu"]';
+// Dialogs and menus handle their own keys, and a field that records a shortcut takes even the `Mod` chords.
+export const OWN_KEYS_SELECTOR = '[role="dialog"], [role="alertdialog"], [role="menu"], [data-records-keys]';
 
 type UseKeyboardShortcutsOptions = {
   /** Receives the element that had focus, which gets focus back when the dialog closes. */
@@ -39,7 +39,7 @@ type UseKeyboardShortcutsOptions = {
   onOpenSettings: (returnFocus: HTMLElement | null) => void;
 };
 
-/** The screens with a list, where every shortcut works. Settings has none, so only the screen-navigation sequence works there. */
+/** The screens with a list, where every shortcut works. Settings has none, so only the actions that go to the inbox or the news work there. */
 function hasListShortcuts(): boolean {
   const { screen } = useViewStore.getState();
   return screen === 'inbox' || screen === 'news';
@@ -50,14 +50,14 @@ export function isClearChord(event: KeyboardEvent): boolean {
   return heldMod(event) === true && !event.shiftKey && event.key === 'Backspace';
 }
 
-/** Whether the app may take the press where it happened. Dialogs and menus keep every key, and a text field keeps all but `Mod` chords. `key` is null for a press that names no shortcut, such as Escape. */
+/** Whether the app may take the press where it happened. The places in `OWN_KEYS_SELECTOR` keep every key, and a text field keeps all but those `worksInTextFields` allows. `key` is null for a press that names no shortcut, such as Escape. */
 function reachesApp(event: KeyboardEvent, key: string | null): boolean {
   const target = event.target instanceof Element ? event.target : null;
   if (target?.closest(OWN_KEYS_SELECTOR) != null) {
     return false;
   }
-  if (key !== null && hasMod(key)) {
-    return true;
+  if (key !== null) {
+    return worksInTextFields(key) || !isEditableElement(target);
   }
   return !event.metaKey && !event.ctrlKey && !event.altKey && !event.isComposing && !isEditableElement(target);
 }
@@ -117,11 +117,15 @@ function openDetails(id: string): boolean {
   return true;
 }
 
+/** The action of a key string under the user's chosen keys. */
+function actionFor(key: string): ShortcutAction | undefined {
+  return actionForKey(key, usePreferencesStore.getState().shortcutKeys);
+}
+
 /** The toggle details key closes the drawer too. The drawer is a dialog, and dialogs keep the app's other shortcuts out. */
-function closeDetailsOnKey(event: KeyboardEvent): boolean {
+function closeDetailsOnKey(key: string | null): boolean {
   const { detailsOpen, closeDetails } = useViewStore.getState();
-  const key = shortcutKey(event);
-  if (!detailsOpen || key === null || actionForKey(key) !== 'toggleDetails' || !usePreferencesStore.getState().singleKeyShortcuts) {
+  if (!detailsOpen || key === null || actionFor(key) !== 'toggleDetails' || !usePreferencesStore.getState().singleKeyShortcuts) {
     return false;
   }
   closeDetails();
@@ -252,7 +256,7 @@ function runNewsAction(action: ListAction, inContent: boolean): boolean {
 }
 
 /**
- * Runs the action of each shortcut (`src/keyboard/shortcut-actions.ts`). Escape, `g` as the start of a pair, and the clear chord are fixed keys. Everything but Escape runs only while the keyboard shortcuts preference is on. The arrow keys and `Enter` belong to the thread list.
+ * Runs the action of each shortcut (`src/keyboard/shortcut-actions.ts`) on its default key or the one the user chose. Escape, `g` as the start of a two-key shortcut, and the clear chord are fixed keys. Everything but Escape runs only while the keyboard shortcuts preference is on. The arrow keys and `Enter` belong to the thread list.
  * Settings takes only the actions that go to the inbox or the news, which leave the page.
  *
  * Navigation actions and Copy link run in the capture phase and are stopped there, before any component sees them. Primer's `TreeView` type-ahead would otherwise take them from a focused tree item: it stops every printable key.
@@ -261,7 +265,9 @@ function runNewsAction(action: ListAction, inContent: boolean): boolean {
 export function useKeyboardShortcuts({ onShowShortcuts, onOpenSettings }: UseKeyboardShortcutsOptions) {
   useEffect(() => {
     // The wait after `g` has no time limit, which a timed reply would need a setting to lift (WCAG 2.2.1). The next key, the pill's close button, or leaving the window ends it.
-    const { start: startScreenSequence, cancel: clearScreenSequence } = useKeySequenceStore.getState();
+    const { start: startSequence, cancel: clearSequence } = useKeySequenceStore.getState();
+    // The two-key string of a press that completed one, for the listener that runs later.
+    const completed = new WeakMap<KeyboardEvent, string>();
 
     // Each returns whether it acted. A key whose target is absent, such as the search field while no list is shown, passes through.
     const captureActions: Record<CaptureAction, (event: KeyboardEvent) => boolean> = {
@@ -321,7 +327,7 @@ export function useKeyboardShortcuts({ onShowShortcuts, onOpenSettings }: UseKey
     };
 
     function runCaptureKey(key: string, event: KeyboardEvent): boolean {
-      const action = actionForKey(key);
+      const action = actionFor(key);
       if (action === undefined || !isCaptureAction(action)) {
         return false;
       }
@@ -337,22 +343,57 @@ export function useKeyboardShortcuts({ onShowShortcuts, onOpenSettings }: UseKey
     }
 
     function handleCaptureKey(event: KeyboardEvent) {
-      const { waitingForScreenKey } = useKeySequenceStore.getState();
-      // Every key ends the wait after `g`.
-      clearScreenSequence();
-      const key = shortcutKey(event);
-      if (!usePreferencesStore.getState().singleKeyShortcuts || !reachesApp(event, key)) {
+      // Shift is a press of its own, which comes before the second key of `g Shift+N` or `g ?`.
+      if (event.key === 'Shift') {
         return;
       }
-      if (waitingForScreenKey && (key === null || !hasMod(key))) {
-        // Escape only cancels the sequence, so it doesn't also close the open item or clear the selection.
-        if (event.key === 'Escape' || (key !== null && runCaptureKey(`g ${key}`, event))) {
+      const { waitingForSecondKey } = useKeySequenceStore.getState();
+      // Every other key ends the wait after `g`.
+      clearSequence();
+      const key = shortcutKey(event);
+      const { singleKeyShortcuts, shortcutKeys } = usePreferencesStore.getState();
+      if (!singleKeyShortcuts) {
+        return;
+      }
+      const sequence = waitingForSecondKey && key !== null && canFollowG(key) ? `g ${key}` : null;
+      // The details drawer takes no other shortcut, so `g` starts a wait in it only for a details key that begins with it.
+      const detailsKey = keyForAction('toggleDetails', shortcutKeys);
+      if (useViewStore.getState().detailsOpen && detailsKey?.startsWith('g ')) {
+        if (sequence === detailsKey) {
+          completed.set(event, sequence);
+          return;
+        }
+        if (waitingForSecondKey && event.key === 'Escape') {
+          stop(event);
+          return;
+        }
+        if (key === 'g') {
+          startSequence();
+          stop(event);
+          return;
+        }
+      }
+      if (!reachesApp(event, key)) {
+        return;
+      }
+      // Escape only cancels the sequence, so it doesn't also close the open item or clear the selection.
+      if (waitingForSecondKey && event.key === 'Escape') {
+        stop(event);
+        return;
+      }
+      if (sequence !== null) {
+        const action = actionFor(sequence);
+        if (action !== undefined && !isCaptureAction(action)) {
+          completed.set(event, sequence);
+          return;
+        }
+        if (runCaptureKey(sequence, event)) {
           stop(event);
           return;
         }
       }
       if (key === 'g') {
-        startScreenSequence();
+        startSequence();
         stop(event);
       } else if (key !== null && runCaptureKey(key, event)) {
         stop(event);
@@ -360,11 +401,11 @@ export function useKeyboardShortcuts({ onShowShortcuts, onOpenSettings }: UseKey
     }
 
     function handleKeyDown(event: KeyboardEvent) {
-      if (!event.defaultPrevented && closeDetailsOnKey(event)) {
+      const key = completed.get(event) ?? shortcutKey(event);
+      if (!event.defaultPrevented && closeDetailsOnKey(key)) {
         event.preventDefault();
         return;
       }
-      const key = shortcutKey(event);
       if (event.defaultPrevented || !hasListShortcuts() || !reachesApp(event, key)) {
         return;
       }
@@ -377,7 +418,7 @@ export function useKeyboardShortcuts({ onShowShortcuts, onOpenSettings }: UseKey
         }
         return;
       }
-      const action = key === null ? undefined : actionForKey(key);
+      const action = key === null ? undefined : actionFor(key);
       if (action === undefined || isCaptureAction(action) || !usePreferencesStore.getState().singleKeyShortcuts) {
         return;
       }
@@ -389,12 +430,12 @@ export function useKeyboardShortcuts({ onShowShortcuts, onOpenSettings }: UseKey
     // On `window`, so an open Primer tooltip, which listens on `document`, takes Escape first whichever listener was added first.
     window.addEventListener('keydown', handleKeyDown);
     // After a trip to another window, the user's next key is meant on its own, not as the end of `g`.
-    window.addEventListener('blur', clearScreenSequence);
+    window.addEventListener('blur', clearSequence);
     return () => {
-      clearScreenSequence();
+      clearSequence();
       document.removeEventListener('keydown', handleCaptureKey, { capture: true });
       window.removeEventListener('keydown', handleKeyDown);
-      window.removeEventListener('blur', clearScreenSequence);
+      window.removeEventListener('blur', clearSequence);
     };
   }, [onShowShortcuts, onOpenSettings]);
 }

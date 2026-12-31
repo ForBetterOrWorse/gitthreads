@@ -159,4 +159,43 @@ describe('usePreferencesStore', () => {
       expect(store.getState().sidebarRows).toEqual({ 'owner:mock-org': false });
     });
   });
+
+  describe('shortcutKeys', () => {
+    const KEYS_KEY = 'gitthreads:shortcut-keys';
+
+    it('should keep a batch of keys across a reload, drop one written back to its default, and reset them all', async () => {
+      const first = await loadStore();
+      first.getState().setShortcutKeys([
+        { action: 'done', key: 'r' },
+        { action: 'read', key: 'e' },
+        { action: 'search', key: null },
+      ]);
+
+      const second = await loadStore();
+      expect(second.getState().shortcutKeys).toEqual({ done: 'r', read: 'e', search: null });
+
+      second.getState().setShortcutKeys([
+        { action: 'done', key: 'e' },
+        { action: 'read', key: 'r' },
+      ]);
+      expect((await loadStore()).getState().shortcutKeys).toEqual({ search: null });
+
+      second.getState().resetShortcutKeys();
+      expect((await loadStore()).getState().shortcutKeys).toEqual({});
+    });
+
+    it('should drop what it cannot use from imported keys and keep the rest across a reload', async () => {
+      const store = await loadStore();
+
+      store.getState().replaceShortcutKeys({ done: 'g e', read: 'g' });
+
+      expect((await loadStore()).getState().shortcutKeys).toEqual({ done: 'g e' });
+    });
+
+    it.each(['{not json', '{"done":"g"}'])('should use the default keys for stored %s', async (stored) => {
+      localStorage.setItem(KEYS_KEY, stored);
+
+      expect((await loadStore()).getState().shortcutKeys).toEqual({});
+    });
+  });
 });

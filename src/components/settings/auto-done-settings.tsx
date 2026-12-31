@@ -18,6 +18,7 @@ import { describeAutoDoneRule, sentenceText, type SentencePart } from './auto-do
 import styles from './auto-done-settings.module.css';
 import { RuleSentence } from './rule-sentence';
 import { SectionIntro } from './section-intro';
+import { SettingSection } from './setting-section';
 import { SettingSaveError } from './setting-save-error';
 
 const INTRO = [
@@ -384,7 +385,7 @@ export function AutoDoneSettings({ headingRef }: AutoDoneSettingsProps) {
               </Stack>
             </div>
           )}
-          {addingRule ? formElement : null}
+          {addingRule ? <SettingSection>{formElement}</SettingSection> : null}
           {form === null ? (
             <Stack direction="horizontal" gap="none">
               <Button

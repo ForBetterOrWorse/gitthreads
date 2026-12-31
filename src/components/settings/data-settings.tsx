@@ -12,6 +12,7 @@ import { Title } from '../title';
 import { exportBackup, type BackupResult } from './export-backup';
 import { SettingBox } from './setting-box';
 import { SettingRow } from './setting-row';
+import { SettingSection } from './setting-section';
 
 const OTHER_IMPORT_ERROR = "Couldn't import because something went wrong. Your current data is unchanged. Try importing again.";
 
@@ -59,11 +60,14 @@ export function DataSettings() {
       const outcome = await importData();
       if (outcome.kind === 'imported') {
         const { summary } = outcome;
-        const { setColorMode, setSingleKeyShortcuts, replaceSidebarRows } = usePreferencesStore.getState();
+        const { setColorMode, setSingleKeyShortcuts, replaceSidebarRows, replaceShortcutKeys } = usePreferencesStore.getState();
         setColorMode(summary.preferences.colorMode);
         setSingleKeyShortcuts(summary.preferences.singleKeyShortcuts);
         if (summary.preferences.sidebarRows) {
           replaceSidebarRows(summary.preferences.sidebarRows);
+        }
+        if (summary.preferences.shortcutKeys) {
+          replaceShortcutKeys(summary.preferences.shortcutKeys);
         }
         setResult({ row: 'import', variant: 'success', text: 'Backup imported.' });
       }
@@ -108,7 +112,7 @@ export function DataSettings() {
           message={resultFor('import')}
         />
       </SettingBox>
-      <Stack gap="condensed">
+      <SettingSection>
         <Title level="section" as="h3">
           Danger zone
         </Title>
@@ -129,7 +133,7 @@ export function DataSettings() {
             }
           />
         </SettingBox>
-      </Stack>
+      </SettingSection>
       {eraseOpen ? <EraseDataDialog returnFocusRef={eraseButtonRef} onClose={() => setEraseOpen(false)} /> : null}
     </Stack>
   );

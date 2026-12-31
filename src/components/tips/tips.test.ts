@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { dailyTip, type TipConditions } from './tips';
 
-const ALL_APPLY: TipConditions = { shortcutsOn: true, sidebarOpen: true, doneListOff: true, noAutoDoneRules: true };
+const ALL_APPLY: TipConditions = { shortcutsOn: true, shortcutKeys: {}, sidebarOpen: true, doneListOff: true, noAutoDoneRules: true };
 
 const ALL_TIPS = ['command-palette', 'reminder', 'collapse-sidebar', 'auto-done', 'all-shortcuts', 'select-range', 'pane-keys', 'done-list', 'close-thread', 'desktop-alerts'];
 
@@ -23,6 +23,7 @@ describe('dailyTip', () => {
 
   it.each<[string, Partial<TipConditions>, string[]]>([
     ['shortcuts are off', { shortcutsOn: false }, ['command-palette', 'collapse-sidebar', 'all-shortcuts', 'pane-keys']],
+    ['a key that a tip names is gone', { shortcutKeys: { secondPane: null } }, ['pane-keys']],
     ['the sidebar is collapsed', { sidebarOpen: false }, ['collapse-sidebar']],
     ['the Done list is on', { doneListOff: false }, ['done-list']],
     ['the user has an Auto-done rule', { noAutoDoneRules: false }, ['auto-done']],

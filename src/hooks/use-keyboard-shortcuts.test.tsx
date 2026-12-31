@@ -115,7 +115,7 @@ describe('useKeyboardShortcuts', () => {
       applyAction,
     });
     useSyncStore.setState({ syncStatus: null });
-    usePreferencesStore.setState({ singleKeyShortcuts: true });
+    usePreferencesStore.setState({ singleKeyShortcuts: true, shortcutKeys: {} });
     useViewStore.setState({ screen: 'inbox', nav: { kind: 'repo', repo: 'acme/frontend' }, filters: NO_FILTERS, query: '', scope: 'view', selection: new Set(), focusedId: null, openId: null, failure: null, reminderDialog: null });
   });
 
@@ -305,6 +305,45 @@ describe('useKeyboardShortcuts', () => {
       fireEvent.keyDown(document.body, { key: 'k', ctrlKey: true, repeat: true });
 
       expect(paletteOpen()).toBe(false);
+    });
+  });
+
+  it('should run a shortcut with Alt from the page but not from a text field, where it types a character', () => {
+    usePreferencesStore.setState({ shortcutKeys: { goToInbox: 'Alt+J', goToNews: 'Mod+Alt+J' } });
+    useViewStore.setState({ screen: 'settings' });
+    render(
+      <>
+        <Harness />
+        <input aria-label="Field" />
+      </>
+    );
+    const field = screen.getByRole('textbox', { name: 'Field' });
+
+    fireEvent.keyDown(field, { key: 'j', keyCode: 74, altKey: true });
+    fireEvent.keyDown(field, { key: 'j', keyCode: 74, altKey: true, ctrlKey: true });
+    expect(useViewStore.getState().screen).toBe('settings');
+
+    fireEvent.keyDown(document.body, { key: 'j', keyCode: 74, altKey: true });
+    expect(useViewStore.getState().screen).toBe('inbox');
+  });
+
+  describe('a field that records a shortcut', () => {
+    it.each([
+      { field: 'a text field', records: false, ends: 'inbox' },
+      { field: 'a field that records a shortcut', records: true, ends: 'settings' },
+    ])('should leave a Mod shortcut pressed in $field on screen: $ends', ({ records, ends }) => {
+      usePreferencesStore.setState({ shortcutKeys: { goToInbox: 'Mod+J' } });
+      useViewStore.setState({ screen: 'settings' });
+      render(
+        <>
+          <Harness />
+          <input aria-label="Field" data-records-keys={records ? '' : undefined} />
+        </>
+      );
+
+      fireEvent.keyDown(screen.getByRole('textbox', { name: 'Field' }), { key: 'j', ctrlKey: true });
+
+      expect(useViewStore.getState().screen).toBe(ends);
     });
   });
 
@@ -1005,6 +1044,57 @@ describe('useKeyboardShortcuts', () => {
     });
   });
 
+  describe('keys the user chose', () => {
+    it.each<[string, string]>([
+      ['g Shift+N', 'g{Shift>}n{/Shift}'],
+      ['g ?', 'g{Shift>}?{/Shift}'],
+    ])('should run a navigation action on %s, with Shift pressed after g', async (key, presses) => {
+      const user = userEvent.setup();
+      installTauriMocks({ mark_news_seen: () => {} });
+      usePreferencesStore.setState({ shortcutKeys: { goToNews: key } });
+      render(<Harness />);
+
+      await user.keyboard(presses);
+
+      expect(useViewStore.getState().screen).toBe('news');
+    });
+
+    it('should run a thread action on a two-key shortcut, from a row and not on the second key alone', async () => {
+      const user = userEvent.setup();
+      usePreferencesStore.setState({ shortcutKeys: { done: 'g e' } });
+      render(<Harness />);
+      focusRow('Alpha');
+
+      await user.keyboard('e');
+      expect(actions()).toEqual([]);
+      await user.keyboard('ge');
+
+      expect(actions()).toEqual([['done', ['a']]]);
+    });
+
+    it('should treat a second key that completes no shortcut as a key of its own', async () => {
+      const user = userEvent.setup();
+      render(<Harness />);
+
+      await user.keyboard('g?');
+
+      expect(onShowShortcuts).toHaveBeenCalledOnce();
+    });
+
+    it('should run an action on its saved key and no longer on the default', async () => {
+      const user = userEvent.setup();
+      usePreferencesStore.setState({ shortcutKeys: { done: 'j' } });
+      render(<Harness />);
+      focusRow('Alpha');
+
+      await user.keyboard('e');
+      expect(actions()).toEqual([]);
+      await user.keyboard('j');
+
+      expect(actions()).toEqual([['done', ['a']]]);
+    });
+  });
+
   describe('the details drawer', () => {
     beforeEach(() => {
       useInboxStore.setState({ threads: [thread({ id: 'open', title: 'Open thread' }), thread({ id: 'other', title: 'Other thread' }), thread({ id: 'release', title: 'A release', subjectType: 'Release' })] });
@@ -1036,6 +1126,56 @@ describe('useKeyboardShortcuts', () => {
       await press('d');
 
       expect(useViewStore.getState()).toMatchObject({ openId: 'open', detailsOpen: false });
+    });
+
+    describe('with a two-key shortcut', () => {
+      beforeEach(() => usePreferencesStore.setState({ shortcutKeys: { toggleDetails: 'g d' } }));
+
+      /** The harness with a button in a dialog, which stands for the open drawer. */
+      function renderWithDrawer() {
+        render(
+          <>
+            <Harness />
+            <div role="dialog" aria-label="Details">
+              <button type="button">In the drawer</button>
+            </div>
+          </>
+        );
+      }
+
+      const focusDrawer = () => act(() => screen.getByRole('button', { name: 'In the drawer' }).focus());
+
+      it('should open from the conversation pane and close from the drawer', async () => {
+        renderWithDrawer();
+        focusConversation();
+
+        await press('gd');
+        expect(useViewStore.getState().detailsOpen).toBe(true);
+        focusDrawer();
+        await press('gd');
+
+        expect(useViewStore.getState().detailsOpen).toBe(false);
+      });
+
+      it('should run no other shortcut in the drawer', async () => {
+        installTauriMocks({ mark_news_seen: () => {} });
+        useViewStore.setState({ detailsOpen: true });
+        renderWithDrawer();
+        focusDrawer();
+
+        await press('gb');
+
+        expect(useViewStore.getState()).toMatchObject({ screen: 'inbox', detailsOpen: true });
+      });
+
+      it('should do nothing in the list', async () => {
+        render(<Harness />);
+        focusRow('Open thread');
+
+        await press('gd');
+
+        expect(useViewStore.getState().detailsOpen).toBe(false);
+      });
     });
 
     it('should ignore d while the open thread has no details', async () => {

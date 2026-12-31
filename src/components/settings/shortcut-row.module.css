@@ -1,0 +1,7 @@
+.line {
+  min-block-size: var(--control-small-size);
+}
+
+.none {
+  color: var(--fgColor-muted);
+}

@@ -122,7 +122,7 @@ Import merges a backup into the local data and deletes nothing:
 - A bookmark in either place stays a bookmark, on a thread or a news post, and an event read or cleared in either place stays that way.
 - A reminder is added to a thread that has none, and the local one wins when both exist. One the user already opened doesn't alert again.
 - For a thread's read state, Mark as unread, Done, and unsubscribe, the side with newer activity wins, and the local data wins a tie.
-- The backup's alert settings, sidebar choices, theme, and shortcuts setting replace the local ones. Read project changes comes back On only while the current sign-in has the scope.
+- The backup's alert settings, sidebar choices, theme, shortcuts setting, and keyboard shortcuts replace the local ones. A backup without keyboard shortcuts leaves the current ones alone, and a key the app can't use is dropped. Read project changes comes back On only while the current sign-in has the scope.
 - An Auto-done rule the user doesn't have is added. For a rule with equal conditions, the backup's On or Off state wins. A rule that Import adds or turns On counts activity from the import time. The On switches of an older backup become rules.
 
 ## Accounts and sign-out
@@ -139,6 +139,26 @@ Closing the window hides it. The app continues syncing notifications and sending
 ## Showing details
 
 `d` shows or hides the details of the open issue or pull request while focus is in the conversation, where the Details button is. In the list it does nothing, because a letter key there acts on the cursor's row, and a row has no Details button. [GitHub's documented shortcuts](https://docs.github.com/en/get-started/accessibility/keyboard-shortcuts) list no use of `d` (checked 2026-12-31). The drawer is a dialog, so it holds back every other shortcut while it is open, and `Esc` or a click outside closes it.
+
+## Keyboard shortcuts
+
+Shortcuts run the thread actions and move around the app without the mouse, on keys the user can change.
+
+The app keeps its own default keys: one key does something, and `Shift` with that key undoes it. Matching GitHub would break that for read and unread, and leave Subscribe with no key. There is no preset of GitHub's keys, because GitHub has no key for Details, reminders, or bookmarks. Where the two differ ([GitHub's documented shortcuts](https://docs.github.com/en/get-started/accessibility/keyboard-shortcuts), checked 2026-12-31):
+
+| Action         | GitHub    | GitThreads default |
+| -------------- | --------- | ------------------ |
+| Mark as done   | `E`       | `e`                |
+| Mark as read   | `Shift+I` | `r`                |
+| Mark as unread | `Shift+U` | `Shift+R`          |
+| Unsubscribe    | `Shift+M` | `m`                |
+| Subscribe      | None      | `Shift+M`          |
+
+- **Every action can be changed on its own.** An action has one key or none, and a key belongs to one action on every screen, so taking a key from another action swaps the two.
+- **A key the user chose wins over a default,** so a new action whose default is taken starts with no key.
+- **Some keys can't be chosen.** `g` alone starts the two-key shortcuts. Some keys with `Cmd` on macOS, or `Ctrl` elsewhere, belong to the system and text editing. Space presses buttons. `Alt` (Option on macOS) takes only letters and numbers, because it turns a symbol key into another character.
+- **Some keys are fixed:** the arrows, `Enter`, `Tab`, `Esc`, and Back.
+- **Shortcuts with `Cmd` on macOS, or `Ctrl` elsewhere, also work while typing in a field.** This follows from the key, not the action. The others don't, because there they type a character or move the text cursor: Option+A types "å" and Ctrl+A goes to the start of the line on macOS, and Ctrl+Alt types characters on many Windows keyboard layouts.
 
 ## Opening Settings
 

@@ -1,3 +1,4 @@
+import { platform } from '@tauri-apps/plugin-os';
 import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -76,6 +77,7 @@ function hold(count: number) {
 describe('FooterUpdates', () => {
   beforeEach(() => {
     useSidebarCollapseStore.setState({ collapsed: false });
+    usePreferencesStore.setState({ shortcutKeys: {} });
     useInboxStore.setState({ threads: [thread('old', 'Old')], incoming: null, pending: new Map() });
     useViewStore.setState({ screen: 'inbox', nav: { kind: 'repo', repo: 'acme/web' }, query: 'old', focusedId: null, openId: null, selection: new Set() });
   });
@@ -117,6 +119,19 @@ describe('FooterUpdates', () => {
     // A hint left on the tooltip would open an empty one beside the key the button already shows.
     expect(button).toHaveAccessibleDescription('');
     expect(button).toHaveAttribute('aria-keyshortcuts', 'n');
+  });
+
+  it.each<[string, 'macos' | 'linux', string | null]>([
+    ['Mod+J', 'macos', 'Meta+J'],
+    ['Mod+J', 'linux', 'Control+J'],
+    ['g j', 'linux', null],
+  ])('should give the key %s on %s to assistive technology as %s', (key, os, expected) => {
+    vi.mocked(platform).mockReturnValue(os);
+    hold(1);
+    usePreferencesStore.setState({ singleKeyShortcuts: true, shortcutKeys: { loadNew: key } });
+    render(<FooterUpdates />);
+
+    expect(screen.getByRole('button', { name: 'Load 1 new notification' }).getAttribute('aria-keyshortcuts')).toBe(expected);
   });
 
   it('should show the Inbox with the search cleared and focus the first new row', async () => {

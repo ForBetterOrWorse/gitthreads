@@ -12,6 +12,7 @@ import { dailyTip } from './tips';
 export function DailyTip() {
   const today = useStartOfToday();
   const shortcutsOn = usePreferencesStore((state) => state.singleKeyShortcuts);
+  const shortcutKeys = usePreferencesStore((state) => state.shortcutKeys);
   const doneListOff = usePreferencesStore((state) => !isSidebarRowOn(state.sidebarRows, 'group:done'));
   const sidebarOpen = useSidebarCollapseStore((state) => !state.collapsed);
   const inSettings = useViewStore((state) => state.screen === 'settings');
@@ -38,5 +39,5 @@ export function DailyTip() {
     return null;
   }
 
-  return <Tip>{dailyTip(new Date(today), { shortcutsOn, sidebarOpen, doneListOff, noAutoDoneRules }).content}</Tip>;
+  return <Tip>{dailyTip(new Date(today), { shortcutsOn, shortcutKeys, sidebarOpen, doneListOff, noAutoDoneRules }).content}</Tip>;
 }

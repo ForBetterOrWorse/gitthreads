@@ -362,7 +362,7 @@ describe('App', () => {
     await user.click(screen.getByRole('menuitem', { name: 'Keyboard shortcuts' }));
     await user.click((await screen.findAllByRole('button', { name: 'Go to Settings' }))[0]);
 
-    expect(await screen.findByRole('heading', { level: 1, name: 'Settings' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 2, name: 'Keyboard shortcuts' })).toBeInTheDocument();
     expect(screen.queryByRole('dialog', { name: 'Keyboard shortcuts' })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Back to inbox' }));

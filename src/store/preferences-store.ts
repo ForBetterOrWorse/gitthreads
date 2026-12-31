@@ -1,8 +1,11 @@
 import { create } from 'zustand';
+import type { ShortcutAction } from '../keyboard/shortcut-actions';
+import { cleanShortcutKeys, withoutDefaultKeys, type ShortcutKeys } from '../keyboard/shortcut-keys';
 
 const SINGLE_KEY_SHORTCUTS_KEY = 'gitthreads:single-key-shortcuts';
 const COLOR_MODE_KEY = 'gitthreads:color-mode';
 const SIDEBAR_ROWS_KEY = 'gitthreads:sidebar-rows';
+const SHORTCUT_KEYS_KEY = 'gitthreads:shortcut-keys';
 
 /** Sidebar rows that are Off until the user turns them On. Every other row is On by default. */
 export const SIDEBAR_ROWS_OFF_BY_DEFAULT: readonly string[] = ['category:team-review-requested', 'group:done'];
@@ -28,6 +31,13 @@ type PreferencesState = {
   setSidebarRows: (writes: { id: string; on: boolean }[]) => void;
   /** Replaces every choice, for an import. */
   replaceSidebarRows: (rows: SidebarRows) => void;
+  /** The keys that differ from the defaults. */
+  shortcutKeys: ShortcutKeys;
+  /** Applies a batch of changes and persists once. A write equal to the default removes the entry. An unavailable storage keeps the keys for this session only. */
+  setShortcutKeys: (writes: { action: ShortcutAction; key: string | null }[]) => void;
+  resetShortcutKeys: () => void;
+  /** Replaces every key, for an import. Drops what the app can't use. */
+  replaceShortcutKeys: (keys: unknown) => void;
 };
 
 export function isSidebarRowOn(rows: SidebarRows, id: string): boolean {
@@ -69,6 +79,27 @@ function writeSidebarRows(rows: SidebarRows): void {
     }
   } catch {
     // Storage is unavailable, so the choices reset on the next launch.
+  }
+}
+
+function readShortcutKeys(): ShortcutKeys {
+  try {
+    const stored = localStorage.getItem(SHORTCUT_KEYS_KEY);
+    return stored === null ? {} : cleanShortcutKeys(JSON.parse(stored));
+  } catch {
+    return {};
+  }
+}
+
+function writeShortcutKeys(keys: ShortcutKeys): void {
+  try {
+    if (Object.keys(keys).length === 0) {
+      localStorage.removeItem(SHORTCUT_KEYS_KEY);
+    } else {
+      localStorage.setItem(SHORTCUT_KEYS_KEY, JSON.stringify(keys));
+    }
+  } catch {
+    // Storage is unavailable, so the keys reset on the next launch.
   }
 }
 
@@ -134,5 +165,24 @@ export const usePreferencesStore = create<PreferencesState>()((set, get) => ({
     const next = withoutDefaults(withRepositoriesGroup(rows));
     writeSidebarRows(next);
     set({ sidebarRows: next });
+  },
+  shortcutKeys: readShortcutKeys(),
+  setShortcutKeys: (writes) => {
+    const keys = { ...get().shortcutKeys };
+    for (const { action, key } of writes) {
+      keys[action] = key;
+    }
+    const next = withoutDefaultKeys(keys);
+    writeShortcutKeys(next);
+    set({ shortcutKeys: next });
+  },
+  resetShortcutKeys: () => {
+    writeShortcutKeys({});
+    set({ shortcutKeys: {} });
+  },
+  replaceShortcutKeys: (keys) => {
+    const next = cleanShortcutKeys(keys);
+    writeShortcutKeys(next);
+    set({ shortcutKeys: next });
   },
 }));

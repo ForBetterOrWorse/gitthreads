@@ -585,6 +585,7 @@ mod tests {
             color_mode: ColorMode::DarkDimmed,
             single_key_shortcuts: false,
             sidebar_rows: None,
+            shortcut_keys: None,
         }
     }
 
@@ -752,6 +753,7 @@ mod tests {
                     ("category:team-review-requested".to_owned(), true),
                     ("repo:octo/repo".to_owned(), false),
                 ])),
+                shortcut_keys: None,
             },
         ] {
             let (_a, source) = populated();
@@ -1606,6 +1608,32 @@ mod tests {
         let backup = validate_value(&value).unwrap();
 
         assert_eq!(backup.preferences.sidebar_rows, None);
+    }
+
+    #[test]
+    fn should_keep_shortcut_keys_and_import_a_backup_without_them_as_none() {
+        let (_a, conn) = populated();
+        let keys = BTreeMap::from([
+            ("done".to_owned(), Some("g e".to_owned())),
+            ("read".to_owned(), None),
+        ]);
+        let preferences = BackupPreferences {
+            shortcut_keys: Some(keys.clone()),
+            ..prefs()
+        };
+        let bytes = export_bytes(&conn, preferences);
+
+        let backup = validate(&bytes, &RULES).unwrap();
+        assert_eq!(backup.preferences.shortcut_keys, Some(keys));
+
+        let mut value = value_of(&conn);
+        value["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("shortcutKeys");
+
+        let backup = validate_value(&value).unwrap();
+        assert_eq!(backup.preferences.shortcut_keys, None);
     }
 
     #[test]

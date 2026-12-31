@@ -1,6 +1,5 @@
 import type { UnlistenFn } from '@tauri-apps/api/event';
 import { create } from 'zustand';
-import { keyForAction } from '../keyboard/shortcut-keys';
 import { announce } from '../components/live-region/announce';
 import type { Inbox } from '../ipc/bindings/Inbox';
 import type { ActionOutcome } from '../ipc/bindings/ActionOutcome';
@@ -20,6 +19,7 @@ import { useSessionStore } from './session-store';
 import { NO_FILTERS, useViewStore, type NavKey } from './view-store';
 import { useWindowFocusStore } from './window-focus-store';
 import { onInboxChanged } from '../ipc/events';
+import { heldItemsMessage } from './held-items-message';
 
 export type ThreadPatch = Partial<Thread>;
 
@@ -529,11 +529,6 @@ function heldNewItems(threads: Thread[], incoming: Thread[] | null): HeldNewItem
   return heldCache.held;
 }
 
-function newItemsMessage(count: number, loadNewKey: string | null): string {
-  const subject = `${count} new ${count === 1 ? 'notification' : 'notifications'}`;
-  return loadNewKey !== null ? `${subject}. Press ${loadNewKey.toUpperCase()} to load them.` : `${subject}. Go to Account and updates to load them.`;
-}
-
 type InboxState = {
   /** The rows the screen shows: a snapshot, plus the changes of `incoming` that bring nothing new to read. Sync status lives in `sync-store`. */
   threads: Thread[];
@@ -788,7 +783,7 @@ export const useInboxStore = create<InboxState>()((set, get) => ({
       const found = [...heldNewItems(get().threads, incoming).versions.values()];
       if (found.some((version) => !get().announcedNew.has(version))) {
         set({ announcedNew: new Set(found) });
-        announce(newItemsMessage(found.length, usePreferencesStore.getState().singleKeyShortcuts ? keyForAction('loadNew') : null));
+        announce(heldItemsMessage(`${found.length} new ${found.length === 1 ? 'notification' : 'notifications'}`));
       }
     });
     return () => {

@@ -5,11 +5,14 @@ import { announce } from '../live-region/announce';
 /** Long enough that typing a word announces once, after the last keystroke. */
 export const ANNOUNCE_DELAY_MS = 500;
 
+/** What a list holds. */
+type ResultNoun = ListNoun | 'post' | 'shortcut';
+
 function countLabel(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? '' : 's'}`;
 }
 
-export function resultsMessage(count: number, noun: ListNoun | 'post', query: string, scope: 'view' | 'all'): string {
+export function resultsMessage(count: number, noun: ResultNoun, query: string, scope: 'view' | 'all'): string {
   const trimmed = query.trim();
   const total = count === 0 ? `No ${noun}s` : countLabel(count, noun);
   if (trimmed === '') {
@@ -29,11 +32,11 @@ type Filters = {
 };
 
 /**
- * Announces how many entries the list shows after the user changes the search or a filter, for the inbox and the news screen.
+ * Announces how many entries the list shows after the user changes the search or a filter, for the inbox, the news screen, and the Keyboard shortcuts page of Settings.
  * A sync or a triage action that changes the count says nothing, and neither does opening another list.
  * Pass `null` for `count` while the list is still loading.
  */
-export function useAnnounceResults(count: number | null, noun: ListNoun | 'post', { nav, query, scope, filters }: Filters): void {
+export function useAnnounceResults(count: number | null, noun: ResultNoun, { nav, query, scope, filters }: Filters): void {
   const latest = useRef({ count, noun, query, scope });
   latest.current = { count, noun, query, scope };
   const trimmed = query.trim();
