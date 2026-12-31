@@ -7,6 +7,7 @@ use std::future::Future;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -595,6 +596,9 @@ pub struct AppUpdates {
     installs_on_quit: bool,
     /// `None` when the endpoint is off, so nothing looks for a version.
     checks: Option<Checks>,
+    /// Set once `restart_to_update` has installed the new version, so the exit that follows
+    /// reopens the app.
+    restarting: AtomicBool,
 }
 
 /// What `download_app_update` needs to look for a version, shared with the background loop.
@@ -617,6 +621,12 @@ impl AppUpdates {
 
     pub fn install_failed(&self) {
         lock(&self.state).install_failed();
+    }
+
+    /// Exits the app and opens the version just installed.
+    pub fn restart(&self, app: &AppHandle) {
+        self.restarting.store(true, Ordering::Relaxed);
+        app.request_restart();
     }
 
     /// The bytes of `ready`, downloaded again when its package file is gone.
@@ -745,6 +755,7 @@ pub fn start(
         state,
         installs_on_quit,
         checks,
+        restarting: AtomicBool::new(false),
     });
     Ok(())
 }
@@ -775,6 +786,39 @@ pub fn install_on_exit(app: &AppHandle) {
         .and_then(|bytes| install_package(ready.handle, bytes, false));
     if let Err(kind) = installed {
         record_failure(UpdateStep::Install, kind);
+    }
+}
+
+/// Opens the new version in front and ends this process, when the app exits to restart after an
+/// update. Tauri's own restart passes `-g` to `open`, which leaves the new window behind other
+/// apps, and macOS can ignore a background app's request to come forward. When `open` fails, this
+/// returns and Tauri's restart runs, which has a fallback that starts the binary directly.
+#[cfg(target_os = "macos")]
+pub fn reopen_in_front(app: &AppHandle) {
+    // Setup may have failed before the state was registered.
+    let Some(updates) = app.try_state::<AppUpdates>() else {
+        return;
+    };
+    if !updates.restarting.load(Ordering::Relaxed) {
+        return;
+    }
+    let Ok(binary) = tauri::process::current_binary(&app.env()) else {
+        return;
+    };
+    let bundle = binary
+        .ancestors()
+        .nth(3)
+        .expect("an installed update replaced the .app bundle that holds the binary");
+    // Releases the single-instance lock, which would make the new process quit at once.
+    app.cleanup_before_exit();
+    // `-n` because this process still runs, and `open` would otherwise only activate it.
+    let opened = std::process::Command::new("/usr/bin/open")
+        .arg("-n")
+        .arg(bundle)
+        .stdin(std::process::Stdio::null())
+        .output();
+    if opened.is_ok_and(|output| output.status.success()) {
+        std::process::exit(0);
     }
 }
 

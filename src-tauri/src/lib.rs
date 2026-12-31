@@ -350,8 +350,11 @@ pub fn run() {
                 if let Some(clipboard) = app.try_state::<clipboard::Clipboard>() {
                     clipboard.close();
                 }
-                // Last, because on Windows installing an update ends the process.
+                // These come last because each can end the process: installing an update does on
+                // Windows, and reopening the app does on macOS.
                 app_update::install_on_exit(app);
+                #[cfg(target_os = "macos")]
+                app_update::reopen_in_front(app);
             }
         });
 }
