@@ -36,6 +36,14 @@ export interface MockAuthor {
   isBot?: true;
 }
 
+/** The last edit of a post, comment, or review. */
+export interface MockEdit {
+  at: string;
+  by: string;
+  /** The author's versions before it, newest first, ending with the text as first posted. */
+  earlier: { at: string; body: string }[];
+}
+
 export interface MockComment {
   id: string;
   author: MockAuthor;
@@ -44,6 +52,8 @@ export interface MockComment {
   bodyHtml: string;
   /** Set when a maintainer minimized the comment. `reason` is GitHub's `minimizedReason` string, or `null` when GitHub gives none. Left out for a comment that is not minimized. */
   minimized?: { reason: string | null };
+  /** Left out for a comment that was never edited. */
+  edited?: MockEdit;
 }
 
 export interface MockReviewComment extends MockComment {
@@ -526,6 +536,8 @@ export interface MockIssueConversation {
   createdAt: string;
   timeline: MockTimelineItem[];
   details?: MockDetails;
+  /** Left out for a description that was never edited. */
+  edited?: MockEdit;
 }
 
 export interface MockCheckRun {
@@ -3142,6 +3154,8 @@ interface MockCase {
   stack?: MockStackCase;
   /** An issue or pull request whose details load without trouble. */
   details?: MockDetailsCase;
+  /** An issue whose description and comments were edited, by their author and by someone else. */
+  editedComments?: true;
 }
 
 type MockDetailsCase = 'reviewers' | 'linked' | 'empty';
@@ -3263,6 +3277,7 @@ const manyLabels = ['bug', ...repositoryLabels];
  * latest work is the first thing in the inbox. Each title names the request it is about and the case.
  */
 const mockCases: readonly MockCase[] = [
+  { number: 59, title: 'Conversation: edited comments', type: 'Issue', editedComments: true },
   { ...REVIEWERS_CASE, type: 'PullRequest', details: 'reviewers' },
   { ...LINKED_CASE, type: 'Issue', details: 'linked' },
   { number: 57, title: 'Details: nothing to show', type: 'Issue', details: 'empty' },
@@ -3335,7 +3350,10 @@ const protectionDescriptions: Record<MockBranchProtection, string> = {
   ruleset: "A ruleset forbids deleting this merged pull request's branch, so the app offers no Delete branch.",
 };
 
-function mockCaseDescription({ failure, branchChange, protection, unreadableReference, deletable, closedUnmerged, labels, codeBlocks: hasCodeBlocks, unreportedChecks, stack, details }: MockCase): string {
+function mockCaseDescription({ failure, branchChange, protection, unreadableReference, deletable, closedUnmerged, labels, codeBlocks: hasCodeBlocks, unreportedChecks, stack, details, editedComments }: MockCase): string {
+  if (editedComments) {
+    return 'This description was edited. So were two of the three comments, one by its author and one by someone else.';
+  }
   if (details) {
     return detailsCaseDescriptions[details];
   }
@@ -3462,6 +3480,22 @@ function mockCasePullRequest(mockCase: MockCase, { repo, self, other, createdAt,
   };
 }
 
+function editedCaseComments({ self, other, createdAt, updatedAt }: MockCaseContext): MockTimelineItem[] {
+  const comment = (name: string, author: MockAuthor, text: string, edited?: MockEdit): MockTimelineItem => ({ type: 'comment', id: `IC_mock_case_edited_${name}`, author, createdAt, ...paragraph(text), edited });
+  return [
+    comment('by_author', other, 'I can reproduce this on macOS 26.1 and Windows 11.', {
+      at: updatedAt,
+      by: other.login,
+      earlier: [
+        { at: createdAt, body: 'I can reproduce this on macOS 26.1.' },
+        { at: createdAt, body: 'I can reproduce this.' },
+      ],
+    }),
+    comment('never', self, 'Thanks, that narrows it down.'),
+    comment('by_someone_else', other, 'The steps are in the description.', { at: updatedAt, by: self.login, earlier: [{ at: createdAt, body: 'The steps are in teh description.' }] }),
+  ];
+}
+
 /** The conversation of a case and its notification's subject URL, as GitHub gives each type. */
 function mockCaseSubject(mockCase: MockCase, context: MockCaseContext): { conversation: MockConversation; subjectUrl: string | null } {
   const { number, title, type, labels = [] } = mockCase;
@@ -3489,8 +3523,13 @@ function mockCaseSubject(mockCase: MockCase, context: MockCaseContext): { conver
           bodyHtml,
           author: other,
           createdAt,
-          timeline: [...labels.map((label, index): MockTimelineItem => ({ type: 'labeled', id: `LE_mock_case_${number}_${index}`, actor: other.login, label, createdAt })), ...projectEvents],
+          timeline: [
+            ...labels.map((label, index): MockTimelineItem => ({ type: 'labeled', id: `LE_mock_case_${number}_${index}`, actor: other.login, label, createdAt })),
+            ...projectEvents,
+            ...(mockCase.editedComments ? editedCaseComments(context) : []),
+          ],
           details,
+          edited: mockCase.editedComments && { at: updatedAt, by: other.login, earlier: [{ at: createdAt, body: 'This description was edited.' }] },
         },
         subjectUrl: `${api}/issues/${number}`,
       };

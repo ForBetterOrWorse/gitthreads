@@ -5,12 +5,12 @@ use tauri::{AppHandle, Emitter, Manager};
 use crate::alerts;
 use crate::conversation::delete_branch::DELETE_BRANCHES_PROGRESS_EVENT;
 use crate::conversation::fetch::{self, ConversationFetches, FetchEnv};
-use crate::conversation::{checks, delete_branch, details};
+use crate::conversation::{checks, delete_branch, details, revisions};
 use crate::db::permissions;
 use crate::dto::{
-    Conversation, ConversationAnswer, ConversationError, DeleteBranchError, DeleteBranchFailure,
-    DeleteBranchesSummary, InboxChanged, PullRequestChecks, ReadProjectChangesSettings,
-    ThreadDetails,
+    CommentRevisions, Conversation, ConversationAnswer, ConversationError, DeleteBranchError,
+    DeleteBranchFailure, DeleteBranchesSummary, InboxChanged, PullRequestChecks,
+    ReadProjectChangesSettings, ThreadDetails,
 };
 use crate::error::AppError;
 use crate::state::{AppState, ClosableDb, lock_db};
@@ -129,6 +129,24 @@ pub async fn fetch_thread_details(
         details::fetch_thread_details(&env, &thread_id),
     )
     .await;
+    report_unreadable(&state, result)
+}
+
+/// The past versions of one comment of a thread, always from GitHub and never stored.
+#[tauri::command]
+pub async fn fetch_comment_revisions(
+    app: AppHandle,
+    thread_id: String,
+    comment_id: String,
+) -> Result<CommentRevisions, ConversationError> {
+    let state = app.state::<AppState>();
+    let env = FetchEnv {
+        github: &state.github,
+        auth: &state.auth,
+        db: &state.db,
+        sleeper: &TokioSleeper,
+    };
+    let result = revisions::fetch_comment_revisions(&env, &thread_id, &comment_id).await;
     report_unreadable(&state, result)
 }
 

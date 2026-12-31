@@ -2030,7 +2030,6 @@ pub enum EventTag {
     Event,
 }
 
-/// A post, comment, or review. `children` holds a review's comments (or a discussion comment's replies).
 /// How GitHub describes a minimized comment.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -2040,6 +2039,19 @@ pub struct Minimized {
     pub reason: Option<String>,
 }
 
+/// The last edit of a post, comment, or review.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct Edited {
+    /// GitHub's node id of the post, comment, or review, which its past versions are fetched by.
+    pub comment_id: String,
+    pub at: String,
+    /// The editor's login. `None` when GitHub no longer returns that account.
+    pub by: Option<String>,
+}
+
+/// A post, comment, or review. `children` holds a review's comments (or a discussion comment's replies).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "../../src/ipc/bindings/")]
@@ -2063,6 +2075,8 @@ pub struct ConversationEntry {
     pub previous_review_state: Option<String>,
     /// Set when a maintainer minimized the comment or review on GitHub. `None` for an entry that is not minimized.
     pub minimized: Option<Minimized>,
+    /// `None` for an entry whose text was never edited, and for a release or a commit message.
+    pub edited: Option<Edited>,
     /// True when GitHub held more nested items than the query fetched.
     pub truncated: bool,
     pub children: Vec<ConversationItem>,
@@ -2459,6 +2473,29 @@ pub struct LinkedItem {
     #[ts(type = "number")]
     pub number: i64,
     pub url: String,
+}
+
+/// One version of a post, comment, or review.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct CommentRevision {
+    pub edited_at: String,
+    /// The login of who wrote this version. `None` when GitHub no longer returns that account.
+    pub editor: Option<String>,
+    /// The whole text of this version, as Markdown. `None` when someone deleted the version on GitHub.
+    pub text: Option<String>,
+}
+
+/// The versions of a post, comment, or review, fetched on every call and never stored.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct CommentRevisions {
+    /// Newest first.
+    pub revisions: Vec<CommentRevision>,
+    /// Whether the last revision is the text as first posted. GitHub may not have kept it, and only the newest 100 versions are read.
+    pub has_original: bool,
 }
 
 /// The branches of a pull request.

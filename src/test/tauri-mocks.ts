@@ -27,6 +27,7 @@ const DEFAULT_HANDLERS: Partial<CommandTableImpl> = {
   set_zoom: () => undefined,
   fetch_pr_checks: () => ({ state: null, headRefOid: '0000000000000000000000000000000000000000', mergeConflicts: false, autoMerge: false, checks: [], totalCount: 0, checksUrl: '', conversationOutdated: false, stack: null }),
   fetch_thread_details: () => ({ reviewers: [], assignees: [], projects: null, milestone: null, linkedItems: [], branches: null }),
+  fetch_comment_revisions: () => ({ revisions: [], hasOriginal: false }),
   get_app_update: () => ({ currentVersion: '0.1.0', ready: null }),
   get_auto_done_rules: () => [],
   check_auto_done_overlaps: () => [],

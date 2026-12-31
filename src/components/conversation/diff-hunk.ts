@@ -163,3 +163,25 @@ export function parseDiffHunk(hunk: string): DiffLine[] {
   });
   return lines;
 }
+
+/** The lines of `newer`, with what changed since `older`. */
+export function diffTexts(older: string, newer: string): DiffLine[] {
+  const oldLines = older.split(/\r?\n/);
+  const newLines = newer.split(/\r?\n/);
+  const [removed, added] = diffTokens(oldLines, newLines);
+  const hunk = ['@@ -1 +1 @@'];
+  for (let i = 0, j = 0; i < oldLines.length || j < newLines.length;) {
+    if (i < oldLines.length && removed[i]) {
+      hunk.push(`-${oldLines[i]}`);
+      i += 1;
+    } else if (j < newLines.length && added[j]) {
+      hunk.push(`+${newLines[j]}`);
+      j += 1;
+    } else {
+      hunk.push(` ${newLines[j]}`);
+      i += 1;
+      j += 1;
+    }
+  }
+  return parseDiffHunk(hunk.join('\n')).slice(1);
+}

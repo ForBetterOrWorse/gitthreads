@@ -41,6 +41,7 @@ const APP_COMMANDS: &[&str] = &[
     "fetch_conversation",
     "fetch_pr_checks",
     "fetch_thread_details",
+    "fetch_comment_revisions",
     "delete_branch",
     "delete_merged_branches",
     "open_link",

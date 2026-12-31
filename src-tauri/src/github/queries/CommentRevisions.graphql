@@ -1,0 +1,21 @@
+query CommentRevisions($id: ID!) {
+  rateLimit {
+    cost
+    remaining
+  }
+  node(id: $id) {
+    ... on Comment {
+      includesCreatedEdit
+      userContentEdits(first: 100) {
+        totalCount
+        nodes {
+          editedAt
+          diff
+          editor {
+            login
+          }
+        }
+      }
+    }
+  }
+}

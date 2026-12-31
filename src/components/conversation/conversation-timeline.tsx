@@ -40,7 +40,7 @@ import {
   TrashIcon,
   XCircleFillIcon,
 } from '@primer/octicons-react';
-import { Avatar, BranchName, Label, RelativeTime, Stack, Timeline, VisuallyHidden } from '@primer/react';
+import { Avatar, BranchName, Label, RelativeTime, Stack, Timeline } from '@primer/react';
 import '@primer/css/dist/markdown.css';
 import { Fragment, type ReactNode, memo, useEffect, useMemo, useRef, useState } from 'react';
 import { useSessionStore } from '../../store/session-store';
@@ -71,6 +71,8 @@ import { LinkDelegation } from '../link-delegation';
 import { SanitizedHtml } from '../sanitized-html';
 import { collapseToEvents, condenseLongThread, expandRuns, foldEnd, isEntry, SHOWN_AT_EACH_END, type Segment } from './collapse-to-events';
 import { CommitCheckMark } from './commit-check-mark';
+import { DiffView } from './diff-view';
+import { EditedMark, EditHistoryContext } from './edit-history';
 import { groupTimeline, type LabelSegment, type TimelineUnit } from './group-timeline';
 import { markMentions } from './mark-mentions';
 import { initialExpandedRuns, rememberExpandedRuns } from './expanded-runs';
@@ -79,7 +81,7 @@ import { RepositoryLabel } from './repository-label';
 import { SubjectStateLabel } from './subject-state-label';
 import { Link } from '../link';
 import { sizedAvatarUrl } from '../sized-avatar-url';
-import { type DiffLine, parseDiffHunk } from './diff-hunk';
+import { parseDiffHunk } from './diff-hunk';
 import styles from './conversation-timeline.module.css';
 
 const GHOST: ConversationAuthor = { login: 'ghost', avatarUrl: 'https://github.com/ghost.png', isBot: false, association: null };
@@ -858,49 +860,6 @@ function HiddenRun({ items, onExpand }: { items: ConversationItem[]; onExpand: (
   );
 }
 
-const DIFF_LINE_CLASS = { hunk: styles.diffHunk, added: styles.diffAdded, removed: styles.diffRemoved, context: styles.diffLine } as const;
-
-function DiffLineText({ line }: { line: DiffLine }) {
-  let cursor = line.marker.length;
-  const parts: ReactNode[] = [];
-  line.changed.forEach(([start, end]) => {
-    parts.push(line.text.slice(cursor, start));
-    parts.push(
-      <span key={start} className={line.kind === 'added' ? styles.diffWordAdded : styles.diffWordRemoved}>
-        {line.text.slice(start, end)}
-      </span>
-    );
-    cursor = end;
-  });
-  parts.push(line.text.slice(cursor));
-  return <>{parts}</>;
-}
-
-function ReviewDiff({ hunk }: { hunk: string }) {
-  return (
-    <pre className={styles.diff} role="region" aria-label="Diff">
-      <code>
-        {parseDiffHunk(hunk).map((line, index) => (
-          <span key={index} className={DIFF_LINE_CLASS[line.kind]}>
-            <span className={styles.diffGutter} data-diff-gutter>
-              <span aria-hidden="true" className={styles.diffNumber}>
-                {line.oldNumber}
-              </span>
-              <span aria-hidden="true" className={styles.diffNumber}>
-                {line.newNumber}
-              </span>
-              {line.label && <VisuallyHidden>{line.label}, </VisuallyHidden>}
-            </span>
-            <span className={styles.diffMarker}>{line.marker}</span>
-            <DiffLineText line={line} />
-            {'\n'}
-          </span>
-        ))}
-      </code>
-    </pre>
-  );
-}
-
 /** The login of whoever wrote a post or caused an event, with GitHub's bot label after a GitHub App account. */
 function AccountName({ login, isBot }: Pick<ConversationAuthor, 'login' | 'isBot'>) {
   return (
@@ -948,6 +907,7 @@ function CommentBox({ entry, childSegments, htmlUrl, firstNewId, expansion, revi
               {headerAvatar && <Avatar loading="lazy" className={styles.headerAvatar} src={sizedAvatarUrl(author.avatarUrl)} size={24} alt="" />}
               <AccountName login={author.login} isBot={author.isBot} />
               {reviewCommentHeader ? <span>left a comment</span> : <RelativeTime date={new Date(entry.createdAt)} />}
+              <EditedMark entry={entry} />
               {state && (
                 <Label variant={state.variant}>
                   <span className={styles.stateLabel}>
@@ -1050,7 +1010,11 @@ function ReviewThread({ entry, replies, firstNewId, expansion }: { entry: Conver
   return (
     <div className={styles.threadCard}>
       {entry.path && <code className={styles.path}>{entry.path}</code>}
-      {entry.diffHunk && <ReviewDiff hunk={entry.diffHunk} />}
+      {entry.diffHunk && (
+        <div className={styles.threadDiff}>
+          <DiffView lines={parseDiffHunk(entry.diffHunk)} />
+        </div>
+      )}
       <ul className={styles.threadComments} aria-label="Thread">
         <ThreadComment entry={entry} />
         {replies.map((segment) => {
@@ -1086,6 +1050,7 @@ function ThreadComment({ entry, focusId = null, isFirstNew = false }: { entry: C
             <div className={styles.threadHeader}>
               <Avatar loading="lazy" className={styles.threadHeaderAvatar} src={sizedAvatarUrl(author.avatarUrl)} size={24} alt="" />
               <AccountName login={author.login} isBot={author.isBot} /> <RelativeTime date={new Date(entry.createdAt)} />
+              <EditedMark entry={entry} />
               <HeaderTag author={author} />
             </div>
           }
@@ -1334,94 +1299,97 @@ export const ConversationTimeline = memo(function ConversationTimeline({ itemKey
     focusId,
   };
 
+  const editHistory = useMemo(() => ({ threadId: conversation.threadId, kind: conversation.kind, htmlUrl: conversation.htmlUrl }), [conversation.threadId, conversation.kind, conversation.htmlUrl]);
   const units = groupTimeline(segments, firstNewId, expanded);
 
   return (
-    <LinkDelegation ref={rootRef}>
-      <Timeline className={styles.timeline}>
-        {(conversation.branch !== null || events !== undefined) && segments.length > 0 && <Timeline.Break className={styles.timelineBreak} aria-hidden="true" />}
-        {units.map((unit, index) => {
-          if (unit.kind === 'commits') {
-            const [first] = unit.commits;
-            return (
-              <Fragment key={`commits:${first.item.id}`}>
-                {index > 0 && first.item.id === firstNewId && <NewDivider />}
-                {unit.commits.length > 1 && <CommitsHeading author={unit.author} avatarUrl={first.item.author?.avatarUrl ?? null} count={unit.commits.length} />}
-                {unit.commits.map(({ item }, position) => (
-                  <CommitRow key={item.id} commit={item} headCommit={headCommit} focusId={focusId} condensed={position > 0} />
-                ))}
-              </Fragment>
-            );
-          }
-          if (unit.kind === 'labels') {
-            const [{ item: first }] = unit.changes;
-            return (
-              <Fragment key={first.id}>
-                {index > 0 && first.id === firstNewId && <NewDivider />}
-                <Timeline.Item {...focusProps(first.id, focusId)} className={styles.eventItem}>
-                  <Timeline.Badge>
-                    <TagIcon />
-                  </Timeline.Badge>
-                  <Timeline.Body>
-                    <LabelsLine changes={unit.changes} />
-                  </Timeline.Body>
-                </Timeline.Item>
-              </Fragment>
-            );
-          }
-          const { segment } = unit;
-          if (segment.kind === 'hidden') {
-            return <HiddenRun key={segmentKey(segment)} items={segment.items} onExpand={expansion.onExpand} />;
-          }
-          if (segment.kind === 'unavailable') {
-            return (
-              <Timeline.Item key={segmentKey(segment)} className={styles.eventItem}>
-                <Timeline.Badge>
-                  <CircleSlashIcon />
-                </Timeline.Badge>
-                <Timeline.Body>
-                  <span className={styles.eventText}>{UNAVAILABLE_TEXT}</span>
-                </Timeline.Body>
-              </Timeline.Item>
-            );
-          }
-          const { item } = segment;
-          if (item.type === 'commit') {
-            throw new Error('A commit always belongs to a commit run');
-          }
-          const activity = isEntry(item) ? reviewActivity(item) : null;
-          return (
-            <Fragment key={item.id}>
-              {index > 0 && item.id === firstNewId && <NewDivider />}
-              {isEntry(item) ? (
-                activity !== null ? (
-                  <ReviewActivity entry={item} childSegments={segment.children} htmlUrl={conversation.htmlUrl} firstNewId={firstNewId} expansion={expansion} focusId={focusId} activity={activity} />
-                ) : (
-                  <Timeline.Item {...focusProps(item.id, focusId)} className={styles.avatarItem}>
-                    <Timeline.Badge className={styles.avatarBadge}>
-                      <Avatar loading="lazy" src={sizedAvatarUrl((item.author ?? GHOST).avatarUrl)} size={40} alt={(item.author ?? GHOST).login} />
+    <EditHistoryContext value={editHistory}>
+      <LinkDelegation ref={rootRef}>
+        <Timeline className={styles.timeline}>
+          {(conversation.branch !== null || events !== undefined) && segments.length > 0 && <Timeline.Break className={styles.timelineBreak} aria-hidden="true" />}
+          {units.map((unit, index) => {
+            if (unit.kind === 'commits') {
+              const [first] = unit.commits;
+              return (
+                <Fragment key={`commits:${first.item.id}`}>
+                  {index > 0 && first.item.id === firstNewId && <NewDivider />}
+                  {unit.commits.length > 1 && <CommitsHeading author={unit.author} avatarUrl={first.item.author?.avatarUrl ?? null} count={unit.commits.length} />}
+                  {unit.commits.map(({ item }, position) => (
+                    <CommitRow key={item.id} commit={item} headCommit={headCommit} focusId={focusId} condensed={position > 0} />
+                  ))}
+                </Fragment>
+              );
+            }
+            if (unit.kind === 'labels') {
+              const [{ item: first }] = unit.changes;
+              return (
+                <Fragment key={first.id}>
+                  {index > 0 && first.id === firstNewId && <NewDivider />}
+                  <Timeline.Item {...focusProps(first.id, focusId)} className={styles.eventItem}>
+                    <Timeline.Badge>
+                      <TagIcon />
                     </Timeline.Badge>
-                    <Timeline.Body className={styles.avatarBody}>
-                      <div className={styles.avatarPointer}>
-                        <CommentBox entry={item} childSegments={segment.children} htmlUrl={conversation.htmlUrl} firstNewId={firstNewId} expansion={expansion} headerAvatar />
-                      </div>
+                    <Timeline.Body>
+                      <LabelsLine changes={unit.changes} />
                     </Timeline.Body>
                   </Timeline.Item>
-                )
-              ) : (
-                <Timeline.Item {...focusProps(item.id, focusId)} className={styles.eventItem}>
-                  <EventBadge kind={conversation.kind} event={item} />
+                </Fragment>
+              );
+            }
+            const { segment } = unit;
+            if (segment.kind === 'hidden') {
+              return <HiddenRun key={segmentKey(segment)} items={segment.items} onExpand={expansion.onExpand} />;
+            }
+            if (segment.kind === 'unavailable') {
+              return (
+                <Timeline.Item key={segmentKey(segment)} className={styles.eventItem}>
+                  <Timeline.Badge>
+                    <CircleSlashIcon />
+                  </Timeline.Badge>
                   <Timeline.Body>
-                    <EventLine event={item} kind={conversation.kind} htmlUrl={conversation.htmlUrl} />
+                    <span className={styles.eventText}>{UNAVAILABLE_TEXT}</span>
                   </Timeline.Body>
                 </Timeline.Item>
-              )}
-              {hasBreakAfter(conversation.kind, unit, units[index + 1] as TimelineUnit | undefined, firstNewId) && <Timeline.Break className={styles.timelineBreak} aria-hidden="true" />}
-            </Fragment>
-          );
-        })}
-        {endBreak && segments.length > 0 && <Timeline.Break className={styles.timelineBreak} aria-hidden="true" />}
-      </Timeline>
-    </LinkDelegation>
+              );
+            }
+            const { item } = segment;
+            if (item.type === 'commit') {
+              throw new Error('A commit always belongs to a commit run');
+            }
+            const activity = isEntry(item) ? reviewActivity(item) : null;
+            return (
+              <Fragment key={item.id}>
+                {index > 0 && item.id === firstNewId && <NewDivider />}
+                {isEntry(item) ? (
+                  activity !== null ? (
+                    <ReviewActivity entry={item} childSegments={segment.children} htmlUrl={conversation.htmlUrl} firstNewId={firstNewId} expansion={expansion} focusId={focusId} activity={activity} />
+                  ) : (
+                    <Timeline.Item {...focusProps(item.id, focusId)} className={styles.avatarItem}>
+                      <Timeline.Badge className={styles.avatarBadge}>
+                        <Avatar loading="lazy" src={sizedAvatarUrl((item.author ?? GHOST).avatarUrl)} size={40} alt={(item.author ?? GHOST).login} />
+                      </Timeline.Badge>
+                      <Timeline.Body className={styles.avatarBody}>
+                        <div className={styles.avatarPointer}>
+                          <CommentBox entry={item} childSegments={segment.children} htmlUrl={conversation.htmlUrl} firstNewId={firstNewId} expansion={expansion} headerAvatar />
+                        </div>
+                      </Timeline.Body>
+                    </Timeline.Item>
+                  )
+                ) : (
+                  <Timeline.Item {...focusProps(item.id, focusId)} className={styles.eventItem}>
+                    <EventBadge kind={conversation.kind} event={item} />
+                    <Timeline.Body>
+                      <EventLine event={item} kind={conversation.kind} htmlUrl={conversation.htmlUrl} />
+                    </Timeline.Body>
+                  </Timeline.Item>
+                )}
+                {hasBreakAfter(conversation.kind, unit, units[index + 1] as TimelineUnit | undefined, firstNewId) && <Timeline.Break className={styles.timelineBreak} aria-hidden="true" />}
+              </Fragment>
+            );
+          })}
+          {endBreak && segments.length > 0 && <Timeline.Break className={styles.timelineBreak} aria-hidden="true" />}
+        </Timeline>
+      </LinkDelegation>
+    </EditHistoryContext>
   );
 });

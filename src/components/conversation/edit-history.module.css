@@ -1,0 +1,25 @@
+/* The dot stays beside a long name that wraps. The gap and the button's border and padding add up to the header's 8px gap on the dot's other side. */
+.edited {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--base-size-4);
+}
+
+/* Reads as part of the header's muted line. The negative margin lets the button's hover background reach into the header's padding without making the header taller. */
+.mark.mark {
+  margin-block: calc(var(--base-size-4) * -1);
+  padding-block: 0;
+  padding-inline: calc(var(--base-size-4) - var(--borderWidth-thin));
+  color: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.text {
+  inline-size: 100%;
+  overflow: hidden;
+  border: var(--borderWidth-thin) solid var(--borderColor-default);
+  border-radius: var(--borderRadius-medium);
+}

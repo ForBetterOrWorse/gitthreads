@@ -8,13 +8,15 @@ The conversation pane mirrors GitHub's timeline: comments, reviews and their dif
 
 An uploaded video opens on GitHub in the browser, from a link. The address GitHub gives for it expires within minutes of the fetch, so a player in the app could stop working while the thread is open, and some recordings are in formats that don't play on every system. An uploaded image does show in the app. Its address expires the same way, so the app asks for a fresh one when the image fails, and shows a short message in its place if that doesn't help.
 
+Opening a conversation shows its saved copy at once and brings the latest from GitHub, because an edited comment sends no notification and an old copy would look current. Edited text says so after its time, and names the editor when that isn't the author, because a maintainer can change what someone else wrote. Clicking it opens the edit history: each version, newest first, compared with the one before it. The history shows the text as it was typed, not rendered, because that is what GitHub keeps and what an edit changes. The app asks for it only on that click and never saves it.
+
 Known gaps:
 
 - A security advisory shows its `GHSA-...` ID in the header but no other details, only a way to open its page on GitHub. The app finds the ID by title, because the notification doesn't name it. When no advisory the user can see has that title, or several do, no ID shows and Open on GitHub opens the repository's list of advisories (`docs/adr/2026-12-27-advisory-id-by-title.md`).
 - A deployment review request leads with its environment, as in "Deploy to production: octo-dev requested your review", because a narrow list cuts the end of a title and the environment decides how careful the user must be. The header also shows the workflow and run number, and Open on GitHub opens the run. GitHub's notification names none of these, so the app finds the run by who asked and when. When several runs fit, it picks the only one that began to wait as long before the notification as GitHub usually takes to send one. When it isn't sure of one environment, the request keeps GitHub's title, because a wrong name could lead the user to approve the wrong deployment (`docs/adr/2026-12-28-deployment-by-time.md`, `docs/adr/2026-12-30-deployment-usual-delay.md`).
 - A row the user's token cannot read, such as a cross-reference from a private repository, is hidden, as on GitHub. The saved conversation keeps it hidden until the thread next updates, even after the user gains access (`docs/adr/2026-12-07-hide-unreadable-rows.md`).
 - A mention from another issue or pull request says when that one is merged or closed, but not when it is open. Its state comes with the conversation, and merging it doesn't update this thread, so a saved "Open" could stay wrong. For the same reason, the label can be missing until the thread next updates.
-- When the user loses access to an issue or discussion, its saved conversation shows no error until the thread updates, because opening a current copy sends no request. A pull request shows it on open, through its checks request.
+- An edit made while a conversation is open shows when the user next opens it, or when the thread updates.
 
 ### Read project changes
 

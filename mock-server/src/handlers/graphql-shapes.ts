@@ -12,6 +12,7 @@ import {
   type MockDetailsReviewRequest,
   type MockDiscussionComment,
   type MockDiscussionConversation,
+  type MockEdit,
   type MockIssueConversation,
   type MockIssueFieldChange,
   type MockLinked,
@@ -102,12 +103,30 @@ function minimizedFields(comment: MockComment) {
   return { isMinimized: comment.minimized !== undefined, minimizedReason: comment.minimized?.reason ?? null };
 }
 
+/** GitHub's `lastEditedAt` and `editor` fields. Both are `null` for text that was never edited. */
+function editFields({ edited }: { edited?: MockEdit }) {
+  return { lastEditedAt: edited?.at ?? null, editor: edited === undefined ? null : { login: edited.by } };
+}
+
+/** The versions of an edited text, newest first, as GitHub's `userContentEdits` gives them. */
+export function revisionsShape({ body, author, createdAt, edited }: Pick<MockComment, 'body' | 'author' | 'createdAt' | 'edited'>) {
+  if (edited === undefined) {
+    return { includesCreatedEdit: false, userContentEdits: null };
+  }
+  const versions = [
+    { editedAt: edited.at, editor: { login: edited.by }, diff: body },
+    ...edited.earlier.map((version, index) => ({ editedAt: index === edited.earlier.length - 1 ? createdAt : version.at, editor: { login: author.login }, diff: version.body })),
+  ];
+  return { includesCreatedEdit: true, userContentEdits: { totalCount: versions.length, nodes: versions } };
+}
+
 function commentNode(comment: MockComment, repo: string) {
   return {
     __typename: 'IssueComment',
     id: comment.id,
     bodyHTML: comment.bodyHtml,
     ...minimizedFields(comment),
+    ...editFields(comment),
     createdAt: comment.createdAt,
     ...authored(comment.author, repo),
   };
@@ -119,6 +138,7 @@ function reviewCommentNode(comment: MockReviewComment, repo: string) {
     state: 'SUBMITTED',
     bodyHTML: comment.bodyHtml,
     ...minimizedFields(comment),
+    ...editFields(comment),
     ...authored(comment.author, repo),
     path: comment.path,
     diffHunk: comment.diffHunk,
@@ -135,6 +155,7 @@ function reviewNode(review: MockReview, repo: string) {
     state: review.dismissed === true ? 'DISMISSED' : review.state,
     bodyHTML: review.bodyHtml,
     ...minimizedFields(review),
+    ...editFields(review),
     createdAt: review.createdAt,
     ...authored(review.author, repo),
     onBehalfOf: { nodes: (review.onBehalfOf ?? []).map((combinedSlug) => ({ id: `T_${combinedSlug}`, combinedSlug })) },
@@ -196,7 +217,7 @@ function assignedNode(item: MockAssignment) {
 }
 
 /** A mock conversation's node id. Mock conversations have none of their own, and their URL is unique. */
-function nodeId(conversation: { htmlUrl: string }): string {
+export function nodeId(conversation: { htmlUrl: string }): string {
   return `NODE_${conversation.htmlUrl}`;
 }
 
@@ -567,6 +588,7 @@ export function issueShape(issue: MockIssueConversation, after: string | null | 
     status: issueStatusShape(issue),
     url: issue.htmlUrl,
     bodyHTML: issue.bodyHtml,
+    ...editFields(issue),
     createdAt: issue.createdAt,
     ...authored(issue.author, repoOfUrl(issue.htmlUrl)),
     labels: labelsShape(issue),
@@ -607,6 +629,7 @@ export function pullRequestShape(pullRequest: MockPullRequestConversation, after
     merged: pullRequest.merged,
     url: pullRequest.htmlUrl,
     bodyHTML: pullRequest.bodyHtml,
+    ...editFields({}),
     createdAt: pullRequest.createdAt,
     ...authored(pullRequest.author, repoOfUrl(pullRequest.htmlUrl)),
     labels: labelsShape(pullRequest),
@@ -714,6 +737,7 @@ function discussionCommentNode(comment: MockDiscussionComment, repo: string) {
     id: comment.id,
     bodyHTML: comment.bodyHtml,
     ...minimizedFields(comment),
+    ...editFields(comment),
     createdAt: comment.createdAt,
     ...authored(comment.author, repo),
     replies: {
@@ -721,6 +745,7 @@ function discussionCommentNode(comment: MockDiscussionComment, repo: string) {
         id: reply.id,
         bodyHTML: reply.bodyHtml,
         ...minimizedFields(reply),
+        ...editFields(reply),
         createdAt: reply.createdAt,
         ...authored(reply.author, repo),
       })),
@@ -730,10 +755,12 @@ function discussionCommentNode(comment: MockDiscussionComment, repo: string) {
 
 export function discussionShape(discussion: MockDiscussionConversation, after: string | null | undefined) {
   return {
+    id: nodeId(discussion),
     title: discussion.title,
     number: discussion.number,
     url: discussion.htmlUrl,
     bodyHTML: discussion.bodyHtml,
+    ...editFields({}),
     createdAt: discussion.createdAt,
     closed: discussion.closed,
     ...authored(discussion.author, repoOfUrl(discussion.htmlUrl)),
@@ -758,6 +785,7 @@ export function commitShape(commit: MockCommitConversation) {
       nodes: commit.comments.slice(0, PAGE_SIZE).map((comment) => ({
         bodyHTML: comment.bodyHtml,
         ...minimizedFields(comment),
+        ...editFields(comment),
         ...authored(comment.author, repoOfUrl(commit.htmlUrl)),
         createdAt: comment.createdAt,
       })),

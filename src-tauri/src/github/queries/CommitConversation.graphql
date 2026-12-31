@@ -23,6 +23,10 @@ query CommitConversation($owner: String!, $name: String!, $oid: GitObjectID!) {
             isMinimized
             minimizedReason
             createdAt
+            lastEditedAt
+            editor {
+              login
+            }
             authorAssociation
             author {
               __typename

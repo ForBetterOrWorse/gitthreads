@@ -793,6 +793,7 @@ mod tests {
             diff_hunk: None,
             previous_review_state: None,
             minimized: None,
+            edited: None,
             truncated: false,
             children,
         })

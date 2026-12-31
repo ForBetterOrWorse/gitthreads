@@ -5,12 +5,17 @@ query DiscussionConversation($owner: String!, $name: String!, $number: Int!, $af
   }
   repository(owner: $owner, name: $name) {
     discussion(number: $number) {
+      id
       title
       number
       url
       bodyHTML
       createdAt
       closed
+      lastEditedAt
+      editor {
+        login
+      }
       authorAssociation
       author {
         __typename
@@ -34,6 +39,10 @@ query DiscussionConversation($owner: String!, $name: String!, $number: Int!, $af
           isMinimized
           minimizedReason
           createdAt
+          lastEditedAt
+          editor {
+            login
+          }
           authorAssociation
           author {
             __typename
@@ -48,6 +57,10 @@ query DiscussionConversation($owner: String!, $name: String!, $number: Int!, $af
               isMinimized
               minimizedReason
               createdAt
+              lastEditedAt
+              editor {
+                login
+              }
               authorAssociation
               author {
                 __typename

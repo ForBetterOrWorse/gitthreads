@@ -12,6 +12,7 @@ import type { BackupPreferences } from './bindings/BackupPreferences';
 import type { BotLookup } from './bindings/BotLookup';
 import type { GithubStatusCheck } from './bindings/GithubStatusCheck';
 import type { News } from './bindings/News';
+import type { CommentRevisions } from './bindings/CommentRevisions';
 import type { Conversation } from './bindings/Conversation';
 import type { ConversationAnswer } from './bindings/ConversationAnswer';
 import type { ConversationError } from './bindings/ConversationError';
@@ -85,6 +86,7 @@ export type CommandTable = {
   fetch_conversation: { args: { threadId: string; heldUpdatedAt: string | null; imageExpired: boolean }; result: ConversationAnswer };
   fetch_pr_checks: { args: { threadId: string }; result: PullRequestChecks };
   fetch_thread_details: { args: { threadId: string }; result: ThreadDetails };
+  fetch_comment_revisions: { args: { threadId: string; commentId: string }; result: CommentRevisions };
   delete_branch: { args: { threadId: string }; result: void };
   delete_merged_branches: { args: { threadIds: string[] }; result: DeleteBranchesSummary };
   open_link: { args: { url: string }; result: void };
@@ -455,6 +457,11 @@ export function fetchPrChecks(threadId: string): Promise<PullRequestChecks> {
 /** Asks GitHub on every call and stores nothing. Rejects with a `ConversationError`. */
 export function fetchThreadDetails(threadId: string): Promise<ThreadDetails> {
   return call('fetch_thread_details', { threadId });
+}
+
+/** The past versions of a comment, by the `commentId` of its last edit. Asks GitHub on every call and stores nothing. Rejects with a `ConversationError`. */
+export function fetchCommentRevisions(threadId: string, commentId: string): Promise<CommentRevisions> {
+  return call('fetch_comment_revisions', { threadId, commentId });
 }
 
 /** Deletes a merged pull request's head branch after Rust re-checks it. Rejects with a `DeleteBranchError`. */

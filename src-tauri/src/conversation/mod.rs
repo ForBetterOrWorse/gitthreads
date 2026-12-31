@@ -8,4 +8,5 @@ pub mod delete_branch;
 pub mod details;
 pub mod fetch;
 pub mod normalize;
+pub mod revisions;
 pub mod sanitize;
