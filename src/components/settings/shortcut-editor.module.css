@@ -1,0 +1,19 @@
+/* Room under the last line, so it doesn't crowd the next row's divider. */
+.editor {
+  padding-block-end: var(--base-size-4);
+}
+
+/* Wide enough for the longest shortcut and the placeholder, without stretching across the row. */
+.field {
+  inline-size: 16rem;
+  max-inline-size: 100%;
+}
+
+.muted {
+  color: var(--fgColor-muted);
+}
+
+/* Sets the buttons apart from the message, which belongs to the field. */
+.buttons {
+  margin-block-start: var(--base-size-4);
+}

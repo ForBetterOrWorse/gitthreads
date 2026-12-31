@@ -308,6 +308,45 @@ describe('useKeyboardShortcuts', () => {
     });
   });
 
+  it('should run a shortcut with Alt from the page but not from a text field, where it types a character', () => {
+    usePreferencesStore.setState({ shortcutKeys: { goToInbox: 'Alt+J', goToNews: 'Mod+Alt+J' } });
+    useViewStore.setState({ screen: 'settings' });
+    render(
+      <>
+        <Harness />
+        <input aria-label="Field" />
+      </>
+    );
+    const field = screen.getByRole('textbox', { name: 'Field' });
+
+    fireEvent.keyDown(field, { key: 'j', keyCode: 74, altKey: true });
+    fireEvent.keyDown(field, { key: 'j', keyCode: 74, altKey: true, ctrlKey: true });
+    expect(useViewStore.getState().screen).toBe('settings');
+
+    fireEvent.keyDown(document.body, { key: 'j', keyCode: 74, altKey: true });
+    expect(useViewStore.getState().screen).toBe('inbox');
+  });
+
+  describe('a field that records a shortcut', () => {
+    it.each([
+      { field: 'a text field', records: false, ends: 'inbox' },
+      { field: 'a field that records a shortcut', records: true, ends: 'settings' },
+    ])('should leave a Mod shortcut pressed in $field on screen: $ends', ({ records, ends }) => {
+      usePreferencesStore.setState({ shortcutKeys: { goToInbox: 'Mod+J' } });
+      useViewStore.setState({ screen: 'settings' });
+      render(
+        <>
+          <Harness />
+          <input aria-label="Field" data-records-keys={records ? '' : undefined} />
+        </>
+      );
+
+      fireEvent.keyDown(screen.getByRole('textbox', { name: 'Field' }), { key: 'j', ctrlKey: true });
+
+      expect(useViewStore.getState().screen).toBe(ends);
+    });
+  });
+
   describe('the Settings chord', () => {
     it.each([
       { from: 'the inbox', screen: 'inbox' as const, singleKeyShortcuts: true, opens: 1 },

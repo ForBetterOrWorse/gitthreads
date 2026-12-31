@@ -1,7 +1,7 @@
 import { platform } from '@tauri-apps/plugin-os';
 import { SHORTCUT_ACTIONS, type ShortcutAction } from './shortcut-actions';
 
-/** Whether `Mod` (Cmd on macOS, Ctrl elsewhere) is held. Null when the press can't be a shortcut: Alt, the system's other modifier, or an IME composition. */
+/** Whether `Mod` (Cmd on macOS, Ctrl elsewhere) is the only modifier held, apart from Shift. Null when Alt or the system's other modifier is held, or during an IME composition. */
 export function heldMod(event: KeyboardEvent): boolean | null {
   const isMac = platform() === 'macos';
   if (event.altKey || event.isComposing || (isMac ? event.ctrlKey : event.metaKey)) {
@@ -10,37 +10,57 @@ export function heldMod(event: KeyboardEvent): boolean | null {
   return isMac ? event.metaKey : event.ctrlKey;
 }
 
-/** The press as a key string such as `e`, `Shift+E`, `Mod+Shift+C`, `?`, or `Plus`. Null when it can't be a shortcut, as with Space and named keys like Enter. */
+/** The letter or digit on the pressed key, for a press with Alt, where `event.key` can be another character, such as "å" for Option+A. Null for any other key. */
+export function letterOrDigit(event: KeyboardEvent): string | null {
+  // `keyCode` follows the keyboard layout and ignores Option. `code` names a place on a US keyboard, so it only stands in when Option types a symbol with a `keyCode` of its own.
+  const typed = String.fromCharCode(event.keyCode);
+  return /^[A-Z0-9]$/.test(typed) ? typed : (/^(?:Key|Digit)(.)$/.exec(event.code)?.[1] ?? null);
+}
+
+/** The press as a key string such as `e`, `Shift+E`, `Mod+K`, `Control+E` (macOS only), `Alt+Shift+E`, `?`, or `Plus`. Null when it can't be a shortcut, as with Space, named keys like Enter, and the Windows key. */
 export function shortcutKey(event: KeyboardEvent): string | null {
-  const mod = heldMod(event);
+  const isMac = platform() === 'macos';
   // Space presses buttons and scrolls.
-  if (mod === null || event.key.length !== 1 || event.key === ' ') {
+  if (event.isComposing || (!isMac && event.metaKey) || event.key === ' ') {
     return null;
   }
-  const prefix = mod ? 'Mod+' : '';
+  const mod = isMac ? event.metaKey : event.ctrlKey;
+  const prefix = `${mod ? 'Mod+' : ''}${isMac && event.ctrlKey ? 'Control+' : ''}${event.altKey ? 'Alt+' : ''}`;
+  if (event.altKey) {
+    const name = letterOrDigit(event);
+    return name === null ? null : `${prefix}${event.shiftKey ? 'Shift+' : ''}${name}`;
+  }
+  if (event.key.length !== 1) {
+    return null;
+  }
   // Shift is already part of any other character, and which keys type it differs between layouts.
   if (!/\p{L}/u.test(event.key)) {
     // Primer's `KeybindingHint` splits a key string on `+`, and draws `Plus` as "+".
     return `${prefix}${event.key === '+' ? 'Plus' : event.key}`;
   }
   // Caps Lock changes the case of `event.key`, so only Shift decides it.
-  const letter = mod || event.shiftKey ? event.key.toUpperCase() : event.key.toLowerCase();
+  const letter = prefix !== '' || event.shiftKey ? event.key.toUpperCase() : event.key.toLowerCase();
   return `${prefix}${event.shiftKey ? 'Shift+' : ''}${letter}`;
 }
 
-/** Whether the key is held with `Mod`, so it types nothing in a text field. */
-export function hasMod(key: string): boolean {
-  return key.startsWith('Mod+');
+/** Whether the key works while the user types in a text field. Without `Mod`, it types a character or moves the text cursor. Ctrl+Alt types characters on many Windows and Linux layouts. */
+export function worksInTextFields(key: string): boolean {
+  return key.startsWith('Mod+') && (platform() === 'macos' || !key.includes('Alt+'));
 }
 
-/** A key or a chord. A symbol is the character typed, so only a letter is written with `Shift`. */
-const CHORD = /^(Mod\+)?(Shift\+)?(Plus|[^\s+])$/u;
-const RESERVED_KEYS: ReadonlySet<string> = new Set([...['A', 'C', 'V', 'X', 'Y', 'Z', 'Q', 'W', 'H', 'M'].map((letter) => `Mod+${letter}`), 'Mod+Shift+Z']);
+/** Whether the key can be the second one after `g`: a character, or `Shift` with a letter. */
+export function canFollowG(key: string): boolean {
+  return !/^(?:Mod|Control|Alt)\+/.test(key);
+}
+
+/** A key or a chord. */
+const CHORD = /^(Mod\+)?(Control\+)?(Alt\+)?(Shift\+)?(Plus|[^\s+])$/u;
+const RESERVED_KEYS: ReadonlySet<string> = new Set([...['A', 'C', 'V', 'X', 'Y', 'Z', 'Q', 'W', 'H', 'M'].map((letter) => `Mod+${letter}`), 'Mod+Shift+Z', 'Mod+Control+F', 'Mod+Control+Q', 'Mod+Alt+H']);
 
 export type KeyProblem = 'startsSequence' | 'reserved' | 'notAllowed';
 
 /**
- * Why a key string can't be a shortcut, or null when it can. A shortcut is a character, `Shift` with a letter, `Mod` with a character, `Mod+Shift` with a letter, or `g ` followed by a character or `Shift` with a letter.
+ * Why a key string can't be a shortcut, or null when it can. A shortcut is a character, or a character with any of `Mod`, `Control` (macOS only), and `Alt`, or `g ` followed by a character. `Shift` is written only with a letter, or with a digit held with `Alt`, because any other character already includes it. `Alt` takes only letters and digits.
  * A string not written as `shortcutKey` writes it is not allowed.
  */
 export function keyProblem(key: string): KeyProblem | null {
@@ -49,16 +69,21 @@ export function keyProblem(key: string): KeyProblem | null {
   if (match === null) {
     return 'notAllowed';
   }
-  const [, mod, shift, name] = match;
+  const [, mod, control, alt, shift, name] = match;
+  const held = mod ?? control ?? alt;
+  // Elsewhere Ctrl is `Mod`, so a key from a macOS backup could never be pressed.
+  if ((inSequence && held) || (control && platform() !== 'macos') || (alt && !/^[A-Z0-9]$/.test(name))) {
+    return 'notAllowed';
+  }
   if (/^\p{L}$/u.test(name)) {
-    if (name !== (mod || shift ? name.toUpperCase() : name.toLowerCase())) {
+    if (name !== (held || shift ? name.toUpperCase() : name.toLowerCase())) {
       return 'notAllowed';
     }
-  } else if (shift) {
+  } else if (shift && !alt) {
     return 'notAllowed';
   }
   if (inSequence) {
-    return mod ? 'notAllowed' : null;
+    return null;
   }
   if (key === 'g' || key === 'Shift+G') {
     return 'startsSequence';

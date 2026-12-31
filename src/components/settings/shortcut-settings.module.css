@@ -21,14 +21,10 @@
 }
 
 .rows > li {
-  padding: var(--base-size-12) var(--base-size-16);
+  padding: var(--base-size-8) var(--base-size-16);
 }
 
 .rows + .group,
 .rows > li {
   border-block-start: 1px solid var(--borderColor-default);
-}
-
-.none {
-  color: var(--fgColor-muted);
 }

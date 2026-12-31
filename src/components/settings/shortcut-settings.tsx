@@ -1,6 +1,5 @@
 import { SearchIcon } from '@primer/octicons-react';
 import { Banner, Button, Dialog, Stack, Text, TextInput } from '@primer/react';
-import { KeybindingHint } from '@primer/react/experimental';
 import { platform } from '@tauri-apps/plugin-os';
 import { Fragment, useId, useRef, useState, type RefObject } from 'react';
 import { SHORTCUT_ACTIONS, type ShortcutAction } from '../../keyboard/shortcut-actions';
@@ -11,8 +10,9 @@ import { announce } from '../live-region/announce';
 import { useAnnounceResults } from '../thread-list/use-announce-results';
 import { Title } from '../title';
 import { SettingBox } from './setting-box';
-import { SettingRow } from './setting-row';
 import { SettingSwitchRow } from './setting-switch-row';
+import type { EditorStart } from './shortcut-editor';
+import { ShortcutRow } from './shortcut-row';
 import styles from './shortcut-settings.module.css';
 
 const GROUPS = [
@@ -53,6 +53,8 @@ export function ShortcutSettings() {
   const shortcutKeys = usePreferencesStore((state) => state.shortcutKeys);
   const [query, setQuery] = useState('');
   const [resetOpen, setResetOpen] = useState(false);
+  // The row last changed, open or not. It stays listed until the search changes, though its new key may no longer match, so that focus has a place to return to.
+  const [changed, setChanged] = useState<{ action: ShortcutAction; editing: EditorStart | null } | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
   const headingId = useId();
@@ -60,7 +62,7 @@ export function ShortcutSettings() {
   const groups = GROUPS.map(({ group, title }) => ({
     group,
     title,
-    actions: ACTIONS.filter((action) => SHORTCUT_ACTIONS[action].group === group && matchesShortcut(query, SHORTCUT_ACTIONS[action].label, keyForAction(action, shortcutKeys), isMac)),
+    actions: ACTIONS.filter((action) => SHORTCUT_ACTIONS[action].group === group && (action === changed?.action || matchesShortcut(query, SHORTCUT_ACTIONS[action].label, keyForAction(action, shortcutKeys), isMac))),
   })).filter(({ actions }) => actions.length > 0);
   const count = groups.reduce((sum, { actions }) => sum + actions.length, 0);
   useAnnounceResults(count, 'shortcut', { nav: null, query, scope: 'view', filters: null });
@@ -97,7 +99,18 @@ export function ShortcutSettings() {
         </Stack>
         <Stack gap="normal">
           {singleKeyShortcuts ? null : <Banner variant="info" title="Keyboard shortcuts are off." description="You can still change the mapping, but the shortcuts won't work until you turn them on." />}
-          <TextInput ref={searchRef} block leadingVisual={SearchIcon} aria-label={SEARCH_LABEL} placeholder={SEARCH_LABEL} value={query} onChange={(event) => setQuery(event.target.value)} />
+          <TextInput
+            ref={searchRef}
+            block
+            leadingVisual={SearchIcon}
+            aria-label={SEARCH_LABEL}
+            placeholder={SEARCH_LABEL}
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setChanged(null);
+            }}
+          />
           <div className={styles.list}>
             {groups.length === 0 ? (
               <Stack align="center" padding="normal">
@@ -112,10 +125,9 @@ export function ShortcutSettings() {
                     </Title>
                   </Stack>
                   <ul aria-labelledby={`${headingId}${group}`} className={styles.rows}>
-                    {actions.map((action) => {
-                      const key = keyForAction(action, shortcutKeys);
-                      return <SettingRow key={action} label={SHORTCUT_ACTIONS[action].label} control={key === null ? <Text className={styles.none}>None</Text> : <KeybindingHint keys={key} />} />;
-                    })}
+                    {actions.map((action) => (
+                      <ShortcutRow key={action} action={action} editing={changed?.action === action ? changed.editing : null} onEdit={(start) => setChanged({ action, editing: start })} onClose={() => setChanged({ action, editing: null })} />
+                    ))}
                   </ul>
                 </Fragment>
               ))

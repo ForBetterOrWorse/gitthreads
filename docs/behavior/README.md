@@ -140,6 +140,26 @@ Closing the window hides it. The app continues syncing notifications and sending
 
 `d` shows or hides the details of the open issue or pull request while focus is in the conversation, where the Details button is. In the list it does nothing, because a letter key there acts on the cursor's row, and a row has no Details button. [GitHub's documented shortcuts](https://docs.github.com/en/get-started/accessibility/keyboard-shortcuts) list no use of `d` (checked 2026-12-31). The drawer is a dialog, so it holds back every other shortcut while it is open, and `Esc` or a click outside closes it.
 
+## Keyboard shortcuts
+
+Shortcuts run the thread actions and move around the app without the mouse, on keys the user can change.
+
+The app keeps its own default keys: one key does something, and `Shift` with that key undoes it. Matching GitHub would break that for read and unread, and leave Subscribe with no key. There is no preset of GitHub's keys, because GitHub has no key for Details, reminders, or bookmarks. Where the two differ ([GitHub's documented shortcuts](https://docs.github.com/en/get-started/accessibility/keyboard-shortcuts), checked 2026-12-31):
+
+| Action         | GitHub    | GitThreads default |
+| -------------- | --------- | ------------------ |
+| Mark as done   | `E`       | `e`                |
+| Mark as read   | `Shift+I` | `r`                |
+| Mark as unread | `Shift+U` | `Shift+R`          |
+| Unsubscribe    | `Shift+M` | `m`                |
+| Subscribe      | None      | `Shift+M`          |
+
+- **Every action can be changed on its own.** An action has one key or none, and a key belongs to one action on every screen, so taking a key from another action swaps the two.
+- **A key the user chose wins over a default,** so a new action whose default is taken starts with no key.
+- **Some keys can't be chosen.** `g` alone starts the two-key shortcuts. Some keys with `Cmd` on macOS, or `Ctrl` elsewhere, belong to the system and text editing. Space presses buttons. `Alt` (Option on macOS) takes only letters and numbers, because it turns a symbol key into another character.
+- **Some keys are fixed:** the arrows, `Enter`, `Tab`, `Esc`, and Back.
+- **Shortcuts with `Cmd` on macOS, or `Ctrl` elsewhere, also work while typing in a field.** This follows from the key, not the action. The others don't, because there they type a character or move the text cursor: Option+A types "å" and Ctrl+A goes to the start of the line on macOS, and Ctrl+Alt types characters on many Windows keyboard layouts.
+
 ## Opening Settings
 
 `Cmd+,`, or `Ctrl+,` on Windows and Linux, opens Settings from the inbox and the news screen. It is the usual desktop key for an app's settings, and [GitHub's documented shortcuts](https://docs.github.com/en/get-started/accessibility/keyboard-shortcuts) don't use it (checked 2026-12-26). It follows the Keyboard shortcuts setting, and the account menu opens Settings either way.

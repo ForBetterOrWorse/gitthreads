@@ -8,7 +8,7 @@ import { areAllDone, keysOffering, runTriageAction } from '../inbox/run-triage-a
 import { resolveItem } from '../inbox/select-items';
 import { copyLink, openLink } from '../ipc/commands';
 import { SHORTCUT_ACTIONS, type ShortcutAction } from '../keyboard/shortcut-actions';
-import { actionForKey, hasMod, heldMod, keyForAction, shortcutKey } from '../keyboard/shortcut-keys';
+import { actionForKey, canFollowG, heldMod, keyForAction, shortcutKey, worksInTextFields } from '../keyboard/shortcut-keys';
 import { loadHeldPosts } from '../news/load-held-posts';
 import { hasDetails } from '../components/conversation/details-drawer';
 import { copyItemLink, openItemsOnGithub } from '../components/conversation/open-on-github';
@@ -29,8 +29,8 @@ import { navigateToListScreen } from './navigate-to-list-screen';
 
 const CONVERSATION_PANE_SELECTOR = '#conversation-pane';
 const NEWS_POST_PANE_SELECTOR = '#news-post-pane';
-// Dialogs and menus handle their own keys.
-export const OWN_KEYS_SELECTOR = '[role="dialog"], [role="alertdialog"], [role="menu"]';
+// Dialogs and menus handle their own keys, and a field that records a shortcut takes even the `Mod` chords.
+export const OWN_KEYS_SELECTOR = '[role="dialog"], [role="alertdialog"], [role="menu"], [data-records-keys]';
 
 type UseKeyboardShortcutsOptions = {
   /** Receives the element that had focus, which gets focus back when the dialog closes. */
@@ -50,14 +50,14 @@ export function isClearChord(event: KeyboardEvent): boolean {
   return heldMod(event) === true && !event.shiftKey && event.key === 'Backspace';
 }
 
-/** Whether the app may take the press where it happened. Dialogs and menus keep every key, and a text field keeps all but `Mod` chords. `key` is null for a press that names no shortcut, such as Escape. */
+/** Whether the app may take the press where it happened. The places in `OWN_KEYS_SELECTOR` keep every key, and a text field keeps all but those `worksInTextFields` allows. `key` is null for a press that names no shortcut, such as Escape. */
 function reachesApp(event: KeyboardEvent, key: string | null): boolean {
   const target = event.target instanceof Element ? event.target : null;
   if (target?.closest(OWN_KEYS_SELECTOR) != null) {
     return false;
   }
-  if (key !== null && hasMod(key)) {
-    return true;
+  if (key !== null) {
+    return worksInTextFields(key) || !isEditableElement(target);
   }
   return !event.metaKey && !event.ctrlKey && !event.altKey && !event.isComposing && !isEditableElement(target);
 }
@@ -355,7 +355,7 @@ export function useKeyboardShortcuts({ onShowShortcuts, onOpenSettings }: UseKey
       if (!singleKeyShortcuts) {
         return;
       }
-      const sequence = waitingForSecondKey && key !== null && !hasMod(key) ? `g ${key}` : null;
+      const sequence = waitingForSecondKey && key !== null && canFollowG(key) ? `g ${key}` : null;
       // The details drawer takes no other shortcut, so `g` starts a wait in it only for a details key that begins with it.
       const detailsKey = keyForAction('toggleDetails', shortcutKeys);
       if (useViewStore.getState().detailsOpen && detailsKey?.startsWith('g ')) {

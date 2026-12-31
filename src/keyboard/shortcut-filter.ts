@@ -3,6 +3,12 @@ function partSpellings(part: string, isMac: boolean): string[] {
   if (part === 'Mod') {
     return isMac ? ['cmd', 'command', '⌘'] : ['ctrl', '⌃'];
   }
+  if (part === 'Control') {
+    return ['ctrl', 'control', '⌃'];
+  }
+  if (part === 'Alt') {
+    return isMac ? ['option', 'alt', '⌥'] : ['alt'];
+  }
   if (part === 'Shift') {
     return ['shift', '⇧'];
   }

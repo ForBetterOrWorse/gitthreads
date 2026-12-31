@@ -13,10 +13,16 @@ describe('shortcutKey', () => {
     ['Cmd on macOS', 'macos', { key: 'k', metaKey: true }, 'Mod+K'],
     ['Cmd and Shift on macOS', 'macos', { key: 'c', metaKey: true, shiftKey: true }, 'Mod+Shift+C'],
     ['Ctrl on Windows', 'windows', { key: ',', ctrlKey: true }, 'Mod+,'],
-    ['Ctrl on macOS', 'macos', { key: 'k', ctrlKey: true }, null],
+    ['Ctrl on macOS', 'macos', { key: 'k', ctrlKey: true }, 'Control+K'],
+    ['Cmd and Ctrl on macOS', 'macos', { key: 'k', ctrlKey: true, metaKey: true }, 'Mod+Control+K'],
     ['the Windows key on Windows', 'windows', { key: 'k', metaKey: true }, null],
-    ['Alt on macOS', 'macos', { key: 'e', altKey: true }, null],
-    ['Ctrl and Alt on Windows', 'windows', { key: 'e', ctrlKey: true, altKey: true }, null],
+    ['Option, which types another character', 'macos', { key: 'å', code: 'KeyA', keyCode: 65, altKey: true }, 'Alt+A'],
+    ['Option on a French keyboard, where A is in the place of Q', 'macos', { key: 'æ', code: 'KeyQ', keyCode: 65, altKey: true }, 'Alt+A'],
+    ['Option with a digit that types a symbol on a German keyboard', 'macos', { key: '[', code: 'Digit5', keyCode: 219, altKey: true }, 'Alt+5'],
+    ['Option and Shift with a digit', 'macos', { key: '⁄', code: 'Digit1', keyCode: 49, altKey: true, shiftKey: true }, 'Alt+Shift+1'],
+    ['Option with a symbol', 'macos', { key: '÷', code: 'Slash', keyCode: 191, altKey: true }, null],
+    ['Alt on Windows', 'windows', { key: 'e', keyCode: 69, altKey: true }, 'Alt+E'],
+    ['Ctrl and Alt on Windows', 'windows', { key: 'e', keyCode: 69, ctrlKey: true, altKey: true }, 'Mod+Alt+E'],
     ['an IME composition', 'macos', { key: 'e', isComposing: true }, null],
     ['a named key', 'macos', { key: 'Enter' }, null],
     ['the plus key', 'macos', { key: '+', shiftKey: true }, 'Plus'],
@@ -39,8 +45,7 @@ describe('keyProblem', () => {
     ['Escape', 'macos', { key: 'Escape' }],
     ['Back on macOS', 'macos', { key: 'ArrowLeft', metaKey: true }],
     ['Back on Windows', 'windows', { key: 'ArrowLeft', altKey: true }],
-    ['a key with Alt', 'windows', { key: 'e', altKey: true }],
-    ['a key with Ctrl on macOS', 'macos', { key: 'e', ctrlKey: true }],
+    ['Alt and Space', 'windows', { key: ' ', altKey: true }],
     ['Space', 'macos', { key: ' ' }],
     ['Shift and Space', 'macos', { key: ' ', shiftKey: true }],
     ['Cmd and Space', 'macos', { key: ' ', metaKey: true }],
@@ -50,18 +55,34 @@ describe('keyProblem', () => {
     expect(shortcutKey(new KeyboardEvent('keydown', init))).toBeNull();
   });
 
-  it.each(['e', '/', '?', '1', 'Plus', 'Shift+E', 'Mod+K', 'Mod+,', 'Mod+Plus', 'Mod+G', 'Mod+Shift+G', 'Mod+Shift+C', 'Mod+Shift+A', 'g n', 'g g', 'g ?', 'g Plus', 'g Shift+N'])('should accept %s', (key) => {
-    expect(keyProblem(key)).toBeNull();
-  });
+  it.each(['e', '/', '?', '1', 'Plus', 'Shift+E', 'Mod+K', 'Mod+,', 'Mod+Plus', 'Mod+G', 'Mod+Shift+G', 'Mod+Shift+C', 'Mod+Shift+A', 'Alt+E', 'Alt+1', 'Alt+Shift+1', 'Mod+Alt+Shift+E', 'g n', 'g g', 'g ?', 'g Plus', 'g Shift+N'])(
+    'should accept %s',
+    (key) => {
+      expect(keyProblem(key)).toBeNull();
+    }
+  );
 
   it.each<[string, KeyProblem]>([
     ['g', 'startsSequence'],
     ['Shift+G', 'startsSequence'],
     ...['A', 'C', 'V', 'X', 'Y', 'Z', 'Q', 'W', 'H', 'M'].map((letter): [string, KeyProblem] => [`Mod+${letter}`, 'reserved']),
     ['Mod+Shift+Z', 'reserved'],
-    ...['', ' ', 'g ', 'g  ', 'Mod+ ', 'Space', 'Enter', 'Meta+ArrowLeft', 'Alt+E', 'E', 'Shift+e', 'Mod+k', 'Shift+/', '+', 'Mod++', 'Mod+Shift+1', 'g g n', 'g Mod+K', 'G n'].map((key): [string, KeyProblem] => [key, 'notAllowed']),
+    ['Mod+Alt+H', 'reserved'],
+    ...['', ' ', 'g ', 'g  ', 'Mod+ ', 'Space', 'Enter', 'Meta+ArrowLeft', 'Alt+e', 'Alt+/', 'Alt+Mod+E', 'g Alt+E', 'E', 'Shift+e', 'Mod+k', 'Shift+/', '+', 'Mod++', 'Mod+Shift+1', 'g g n', 'g Mod+K', 'G n'].map((key): [string, KeyProblem] => [
+      key,
+      'notAllowed',
+    ]),
   ])('should refuse %j as %s', (key, problem) => {
     expect(keyProblem(key)).toBe(problem);
+  });
+
+  it('should accept Control only on macOS', () => {
+    vi.mocked(platform).mockReturnValue('macos');
+    expect(keyProblem('Control+E')).toBeNull();
+    expect(keyProblem('Mod+Control+F')).toBe('reserved');
+
+    vi.mocked(platform).mockReturnValue('windows');
+    expect(keyProblem('Control+E')).toBe('notAllowed');
   });
 
   it('should accept every default key, and give no two actions one key', () => {
