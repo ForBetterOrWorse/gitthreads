@@ -1,7 +1,7 @@
 // Sample data for the README screenshots. The people, owners, repositories, and threads are made up.
 // Load it after `scripts/browser-stub.js`, with `page.addInitScript({ path })` for each.
 // GitHub's status is all operational. `__stub.showIncident()` in the page switches to an open incident.
-// The news posts and the incident text are GitHub's, copied word for word. Never write or reword one.
+// The news posts and the incident text are GitHub's, copied word for word. Never write or reword one. A post keeps its publish date.
 (() => {
   const stub = window.__stub;
   const { state, overrides } = stub;
@@ -16,17 +16,15 @@
     return date.toISOString();
   };
 
-  const avatar = (initials, color) =>
-    `data:image/svg+xml,${encodeURIComponent(
-      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><rect width="40" height="40" fill="${color}"/><text x="20" y="21" font-family="system-ui, sans-serif" font-size="17" font-weight="600" fill="#fff" text-anchor="middle" dominant-baseline="middle">${initials}</text></svg>`
-    )}`;
-  const person = (login, initials, color) => ({ login, avatarUrl: avatar(initials, color), isBot: false, association: 'member' });
-  const me = person('rhale', 'RH', '#8250df');
-  const theo = person('theo-marsh', 'TM', '#0969da');
-  const ines = person('ines-calder', 'IC', '#bf3989');
-  const jonah = person('jonah-pike', 'JP', '#1a7f37');
-  const lena = person('lena-orlo', 'LO', '#bc4c00');
-  const orgs = { larkmoor: avatar('L', '#116329'), quillstone: avatar('Q', '#3b49a8') };
+  // Identicons from the mock server's generator, by login. `docs/readme-screenshots.md` shows how the page gets them.
+  const avatar = (login) => window.__avatars[login];
+  const person = (login) => ({ login, avatarUrl: avatar(login), isBot: false, association: 'member' });
+  const me = person('rhale');
+  const theo = person('theo-marsh');
+  const ines = person('ines-calder');
+  const jonah = person('jonah-pike');
+  const lena = person('lena-orlo');
+  const orgs = { larkmoor: avatar('larkmoor'), quillstone: avatar('quillstone') };
   const mention = (login) => `<a class="user-mention" href="https://github.com/${login}">@${login}</a>`;
   const teamMention = (org, team) => `<a class="user-mention team-mention" href="https://github.com/orgs/${org}/teams/${team}">@${org}/${team}</a>`;
 
@@ -328,7 +326,6 @@
     thread('settings-redesign', 'larkmoor/web-app', 468, 'New settings layout', me, [post(6 * DAY, me, '<p>An early draft of the new settings layout.</p>')], { isDraft: true, runs: [check('build', 45, running)] }),
     thread('upload-path', 'larkmoor/api', null, 'Path traversal in uploads', null, [post(8 * DAY, jonah, '<p>A crafted file name can write outside the upload folder.</p>')], {
       subjectType: 'RepositoryAdvisory',
-      unread: true,
       advisoryId: 'GHSA-7q4m-2xvr-9c5h',
       attention: [{ category: 'security-alert', at: [0] }],
     }),
@@ -340,6 +337,16 @@
     }),
   ];
   state.hidden = [thread('docs-links', 'larkmoor/docs', 44, 'Fix broken links in the docs', me, [post(12 * DAY, me, '<p>Updates the links that moved with the new site.</p>')], { subjectState: 'merged', isDone: true, canUnsubscribe: false })];
+  const rule = (id, enabled, ...conditions) => ({ id, enabled, conditions: { match: 'all', conditions } });
+  const is = (field, ...values) => ({ field, op: 'any', values });
+  state.autoDoneRules = [
+    rule(1, true, is('author', { group: 'bots' }), is('type', 'pull-request'), is('status', 'merged', 'closed')),
+    rule(2, true, is('author', { group: 'people' }), is('type', 'pull-request'), is('status', 'merged', 'closed')),
+    rule(3, true, is('author', { group: 'you' }), is('type', 'pull-request'), is('status', 'merged')),
+    rule(4, true, is('repository', { repo: 'larkmoor/docs' }), is('author', { group: 'people' }), is('type', 'issue'), is('status', 'closed')),
+    rule(5, false, is('label', 'dependencies'), is('author', { group: 'bots' }), is('type', 'issue'), is('status', 'closed')),
+  ];
+  overrides.get_auto_done_choices = () => ({ labels: ['dependencies'], repositories: ['larkmoor/api', 'larkmoor/docs', 'larkmoor/web-app'], authors: [] });
   const groups = ['bookmarked', 'need-attention', 'your-prs', 'your-issues', 'repositories', 'reminders'];
   const categories = ['mention', 'team-mention', 'review-requested', 'team-review-requested', 'assign', 'approval-requested', 'security-alert'];
   state.alertRules = [...groups.map((key) => ({ scope: 'group', key, enabled: true })), ...categories.map((key) => ({ scope: 'category', key, enabled: key !== 'team-review-requested' }))];
@@ -355,11 +362,11 @@
   };
 
   // A changelog post's `url` is its link in the feed, and a blog post's `kind` is its section.
-  const changelog = (minutes, read, kind, labels, title, guid, url, body) => ({ source: 'changelog', minutes, read, kind, labels, title, guid, url, body });
-  const blog = (minutes, read, kind, title, guid, url, body) => ({ source: 'blog', minutes, read, kind, labels: [], title, guid, url, body });
+  const changelog = (date, read, kind, labels, title, guid, url, body) => ({ source: 'changelog', date, read, kind, labels, title, guid, url, body });
+  const blog = (date, read, kind, title, guid, url, body) => ({ source: 'blog', date, read, kind, labels: [], title, guid, url, body });
   const news = [
     changelog(
-      2880,
+      '2026-11-18',
       true,
       'Release',
       ['Copilot'],
@@ -369,7 +376,7 @@
       '<p>You can now share the GitHub Copilot plugins your team relies on without asking every member to repeat the same setup. Team customizations are generally available for organization teams.</p>'
     ),
     changelog(
-      120,
+      '2026-12-12',
       false,
       'Release',
       ['Copilot', 'CLI', 'Models'],
@@ -379,7 +386,7 @@
       '<p>You can now programmatically use decision models in public preview in the Copilot SDK and noninteractive GitHub Copilot CLI.</p>\n<p>Agents and automation workflows often need fast classification or routing calls (e.g., checking whether an issue needs escalation, picking a tool or workflow, scoring an output) without spending a full chat turn. Decision models answer structured yes-no, multiple-choice, and scoring questions with probabilities for each answer in a single pass.</p>\n<h2 id="how-to-use-decision-models" tabindex="-1"><span id="h-how-to-use-decision-models"></span><a class="heading-link" href="https://blog.github.com/changelog/2026-12-12-decision-models-in-github-copilot-cli-and-sdk/#how-to-use-decision-models">How to use decision models<span class="heading-link-symbol" aria-hidden="true"></span></a></h2>\n<ul>\n<li><strong>Copilot SDK:</strong> Use the <code>decisions.ask</code> RPC across any Copilot SDK to ask up to 32 structured questions over shared context in one request, and discover available decision models (including <code>gpt-6-luna-decisions</code> and <code>microsoft-decision-1-1</code>) with <code>models.list</code>.</li>\n<li><strong>GitHub Copilot CLI (noninteractive):</strong> Invoke decision models headlessly through <code>copilot -p</code> using the <code>--decision</code> option (boolean or multiple-choice) with piped standard input as shared context, returning concise text or JSONL output for scripts, skills, and workflows.</li>\n</ul>\n<h2 id="availability" tabindex="-1"><span id="h-availability"></span><a class="heading-link" href="https://blog.github.com/changelog/2026-12-12-decision-models-in-github-copilot-cli-and-sdk/#availability">Availability<span class="heading-link-symbol" aria-hidden="true"></span></a></h2>\n<p>Decision models are available in public preview across all GitHub Copilot plans in the Copilot SDK and noninteractive Copilot CLI. They are not available in interactive clients or model pickers.</p>\n<p>Get started with the <a href="https://github.com/microsoft/copilot-sdk">Copilot SDK documentation</a>.</p>'
     ),
     changelog(
-      360,
+      '2026-12-21',
       true,
       'Improvement',
       ['Community Engagement'],
@@ -389,7 +396,7 @@
       '<p>We’ve fixed several issues affecting notification emails on github.com, including updating email headers and the "Pull Request pushes" email setting.</p>'
     ),
     changelog(
-      12960,
+      '2026-12-14',
       true,
       'Retired',
       ['Supply Chain Security'],
@@ -399,7 +406,7 @@
       '<p>npm is targeting <strong>February 28, 2027</strong>, to end direct publishing with granular access tokens (GATs) that bypass two-factor authentication (2FA). When the change takes effect, npm will automatically expire all bypass-2FA GATs with direct-publishing access.</p>\n<p>If your workflow uses one of these tokens, switch to <a href="https://docs.npmjs.com/trusted-publishers">trusted publishing</a> to keep publishing directly from CI. Alternatively, your workflow can use a new bypass-2FA GAT for <a href="https://docs.npmjs.com/staged-publishing">staged publishing</a>, where a maintainer approves each release with 2FA. Direct publishing with 2FA remains available.</p>\n<p>See the <a href="https://github.com/orgs/community/discussions/215216">npm migration roadmap in GitHub Community</a> for planned improvements to staged and trusted publishing and to share migration blockers.</p>'
     ),
     changelog(
-      17280,
+      '2026-12-02',
       true,
       'Announcement',
       ['Account Management', 'Enterprise Management Tools'],
@@ -409,7 +416,7 @@
       '<p>Starting January 1, 2027, the <a href="https://docs.github.com/rest/billing/usage">Get billing usage report</a> REST API endpoints return only data from the past 24 months. This matches the retention of the other billing usage report endpoints, such as the AI credit and premium request usage reports.</p>'
     ),
     changelog(
-      1200,
+      '2026-12-01',
       false,
       'Release',
       ['Ecosystem and Accessibility'],
@@ -419,7 +426,7 @@
       "<p>GitHub's command palette has been rebuilt from the ground up, and it's now generally available. After five years in feature preview, the rebuilt palette brings keyboard-first navigation and search to everyone, along with fixes for long-standing accessibility barriers.</p>"
     ),
     blog(
-      240,
+      '2026-12-21',
       false,
       'Open Source',
       'Highlights from Git 2.98',
@@ -428,7 +435,7 @@
       '<p>Git 2.98 speeds up pushes into large repositories and improves performance for repositories sharing objects through alternates, while the project prepares for Git 3.0.</p>\n<p><strong>Share a Git config across machines without sharing every setting.</strong> <code>includeIf</code> can now match the machine\'s hostname with a glob, so you can keep a shared <code>.gitconfig</code> and load extra settings only on particular machines:</p>\n<pre data-scroll-label="Code example"><code class="hljs language-ini"><span class="hljs-section">[includeIf "hostname:work-*"]</span>\n    <span class="hljs-attr">path</span> = ~/.gitconfig-work\n</code></pre>'
     ),
     blog(
-      1560,
+      '2026-11-25',
       true,
       'News & insights',
       'Art of play in the age of AI',
@@ -437,7 +444,7 @@
       '<p>Now that code ships faster than ever, you have more time to spend on projects just for the fun of it. Here’s what we can learn through that process as developers.</p>'
     ),
   ];
-  state.posts = news.sort((a, b) => a.minutes - b.minutes).map(({ source, guid, title, url, kind, labels, read, minutes }) => ({ source, guid, title, url, kind, labels, read, publishedAt: ago(minutes), bookmarked: false, done: false }));
+  state.posts = news.sort((a, b) => b.date.localeCompare(a.date)).map(({ source, guid, title, url, kind, labels, read, date }) => ({ source, guid, title, url, kind, labels, read, publishedAt: `${date}T12:00:00Z`, bookmarked: false, done: false }));
   overrides.get_news_post_body = ({ guid }) => news.find((item) => item.guid === guid).body;
 
   const service = (id, name, description) => ({ id, name, description, state: 'operational' });
