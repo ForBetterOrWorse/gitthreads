@@ -2,9 +2,11 @@ import { ActionList, ActionMenu, Avatar, Stack, Tooltip, VisuallyHidden } from '
 import { GearIcon, InboxIcon, MegaphoneIcon, SignOutIcon, UploadIcon, XCircleIcon } from '@primer/octicons-react';
 import { platform } from '@tauri-apps/plugin-os';
 import { useEffect, useRef, useState } from 'react';
+import { isThreadUnread } from '../../inbox/home-of';
 import type { Account } from '../../ipc/bindings/Account';
 import { queuedActionCount, quitApp } from '../../ipc/commands';
 import { useAppUpdateStore } from '../../store/app-update-store';
+import { applyPending, useInboxStore } from '../../store/inbox-store';
 import { useNewsStore } from '../../store/news-store';
 import { useSessionStore } from '../../store/session-store';
 import { useSidebarCollapseStore } from '../../store/sidebar-collapse-store';
@@ -62,6 +64,8 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
   const triggerRef = useRef<HTMLButtonElement>(null);
   const signOut = useSessionStore((state) => state.signOut);
   const hasUnseenNews = useNewsStore((state) => state.hasUnseen);
+  // Held notifications count too: opening the news screen leaves them held, and Inbox offers them on return.
+  const hasUnreadInbox = useInboxStore((state) => applyPending(state.incoming ?? state.threads, state.pending).some((thread) => !thread.isDone && isThreadUnread(thread)));
   const inNews = useViewStore((state) => state.screen === 'news');
   const ready = useAppUpdateStore((state) => state.appUpdate?.ready ?? null);
   const level = useUpdateLevel(ready?.waitingSince ?? null);
@@ -147,6 +151,7 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
               <ActionList.LeadingVisual>{inNews ? <InboxIcon /> : <MegaphoneIcon />}</ActionList.LeadingVisual>
               <Stack as="span" direction="horizontal" align="center" gap="condensed">
                 {inNews ? 'Inbox' : 'GitHub news'}
+                {inNews && hasUnreadInbox ? <UpdateDot label="Unread notifications" /> : null}
                 {!inNews && hasUnseenNews ? <UpdateDot label="New posts are available" /> : null}
               </Stack>
             </ShortcutMenuItem>
