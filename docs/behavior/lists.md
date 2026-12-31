@@ -32,7 +32,7 @@ Filters narrow the open list, so the user can work through one kind of thread at
 - **An attention item filters by its thread's facts and its own read state.** A thread can be read while one of its attention items is not.
 - **Opening another list clears every filter but the read state.** A type or author picked in Inbox could otherwise empty Your issues, where those groups are hidden. Unread is a reading mode the user keeps across lists.
 - **Reminders filters only by reminder and type.** The list is about when to come back to a thread, and the other filters are about the state of the work. An Unread choice carried over from another list doesn't apply there, because the user couldn't see or clear it. Past due covers due and opened reminders alike, so opening a thread doesn't drop it from the filtered list.
-- **Done filters only by type, status, and author.** A Done thread is read and shows no check status, so an Unread or Checks choice carried over from another list doesn't apply there.
+- **Done filters only by type, status, and author.** A Done thread asks nothing of the user, read or not, and shows no check status, so an Unread or Checks choice carried over from another list doesn't apply there.
 - **Counts ignore filters.** A badge counts the list, not the current view of it.
 
 Known gap: a bot is a GitHub App account, such as Dependabot or Renovate. A machine user, a normal account run by a script, is a person to GitHub, so its threads count as People.
@@ -44,6 +44,7 @@ The Done list shows where a thread went after the user or an Auto-done rule mark
 - **It lists every Done thread the app holds,** those also in Bookmarked or Reminders included.
 - **Newest activity first,** because GitHub's done listing doesn't say when a thread was marked Done (checked 2026-12-04).
 - **A thread can't be moved back to Inbox.** GitHub's documented API marks a thread Done and can't undo it (checked 2026-12-26). New activity still brings the thread back. A Done thread therefore offers only Open on GitHub, the reminder, Bookmark, and Copy link, and the keys for Done, Read, and Subscribe do nothing on it.
+- **Marking a thread Done doesn't mark it read.** An Auto-done rule can do it before the user has seen the thread, and the unread mark shows that. Opening the thread marks it read, as in every other list. The app stores that read and sends GitHub nothing.
 - **The app reads it only while it is open,** apart from the other lists, so months of Done threads don't slow every update and can't enter another list or count.
 - **An info button above the list says what it holds and how long threads stay.** Threads leave on their own (see "Data" in `README.md`), and nothing on a row says so or that a bookmark keeps one. Reminders has the same button for its own cleanup.
 
