@@ -1,5 +1,6 @@
 import { Button, Tooltip } from '@primer/react';
 import { KeybindingHint } from '@primer/react/experimental';
+import { platform } from '@tauri-apps/plugin-os';
 import { useShortcutKey } from '../../hooks/use-shortcut-key';
 import { loadHeldItems } from '../../inbox/load-held-items';
 import { loadHeldPosts } from '../../news/load-held-posts';
@@ -10,6 +11,11 @@ import { useViewStore } from '../../store/view-store';
 import styles from './footer-updates.module.css';
 
 const MAX_COUNTED = 10;
+
+/** The key in the form `aria-keyshortcuts` takes, which has no `Mod` and can't express a two-key shortcut. */
+function ariaKeyShortcuts(key: string): string | undefined {
+  return key.includes(' ') ? undefined : key.replace('Mod+', platform() === 'macos' ? 'Meta+' : 'Control+');
+}
 
 function Dot() {
   return <span aria-hidden="true" className={styles.dot} />;
@@ -43,7 +49,7 @@ export function FooterUpdates() {
         leadingVisual={Dot}
         trailingVisual={!collapsed && shortcut !== null ? <KeybindingHint keys={shortcut} /> : undefined}
         aria-label={collapsed ? undefined : name}
-        aria-keyshortcuts={collapsed ? undefined : (shortcut ?? undefined)}
+        aria-keyshortcuts={collapsed || shortcut === null ? undefined : ariaKeyShortcuts(shortcut)}
         className={collapsed ? `${styles.button} ${styles.compact}` : styles.button}
         onClick={inNews ? loadHeldPosts : loadHeldItems}
       >

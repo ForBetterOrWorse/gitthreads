@@ -1,7 +1,7 @@
 import { KeybindingHint } from '@primer/react/experimental';
 import type { ReactNode } from 'react';
 import type { ShortcutAction } from '../../keyboard/shortcut-actions';
-import { keyForAction } from '../../keyboard/shortcut-keys';
+import { keyForAction, type ShortcutKeys } from '../../keyboard/shortcut-keys';
 import { useViewStore, type SettingsSection } from '../../store/view-store';
 import { Link } from '../link';
 import { ShortcutKeyHint } from '../shortcut-key-hint';
@@ -10,6 +10,7 @@ const DAY_MS = 86_400_000;
 
 export type TipConditions = {
   shortcutsOn: boolean;
+  shortcutKeys: ShortcutKeys;
   sidebarOpen: boolean;
   doneListOff: boolean;
   /** A rule that is Off counts as a rule, because its user already knows the feature. */
@@ -125,7 +126,7 @@ function dayNumber(day: Date): number {
 /** The same local day and conditions always give the same tip, so nothing needs to be stored. */
 export function dailyTip(day: Date, conditions: TipConditions): Tip {
   const tips = DAILY_TIPS.filter(({ actions, appliesWhen }) => {
-    const keysShown = actions === undefined || (conditions.shortcutsOn && actions.every((action) => keyForAction(action) !== null));
+    const keysShown = actions === undefined || (conditions.shortcutsOn && actions.every((action) => keyForAction(action, conditions.shortcutKeys) !== null));
     return keysShown && (appliesWhen === undefined || appliesWhen(conditions));
   });
   return tips[dayNumber(day) % tips.length];

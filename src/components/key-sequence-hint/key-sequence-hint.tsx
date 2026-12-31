@@ -11,7 +11,7 @@ const SHOW_DELAY_MS = 150;
 
 /** Shows that `g` was pressed while the app waits for the second key. */
 export function KeySequenceHint() {
-  const waiting = useKeySequenceStore((state) => state.waitingForScreenKey);
+  const waiting = useKeySequenceStore((state) => state.waitingForSecondKey);
   const shown = useDelayedShow(waiting, SHOW_DELAY_MS);
   useAnnounceOnShow(shown ? 'G was pressed. Waiting for the next key. Press Escape to cancel.' : null);
 

@@ -434,7 +434,7 @@ describe('inbox store', () => {
     });
 
     it.each([
-      [true, '1 new notification. Press N to load them.'],
+      [true, '1 new notification. Press n to load them.'],
       [false, '1 new notification. Go to Account and updates to load them.'],
     ])('should announce a held item with single-key shortcuts %j as "%s"', async (singleKeyShortcuts, message) => {
       usePreferencesStore.setState({ singleKeyShortcuts });

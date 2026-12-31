@@ -9,6 +9,7 @@ import type { SearchLevel } from '../../ipc/bindings/SearchLevel';
 import type { Thread } from '../../ipc/bindings/Thread';
 import { searchThreads } from '../../ipc/commands';
 import { actionForKey, hasMod, shortcutKey } from '../../keyboard/shortcut-keys';
+import { usePreferencesStore } from '../../store/preferences-store';
 import { useViewStore } from '../../store/view-store';
 import { OPENS_BROWSER_ICON } from '../external-button';
 import { InlineCode } from '../inline-code';
@@ -123,7 +124,7 @@ function Palette() {
     function closeOnChord(event: globalThis.KeyboardEvent) {
       const key = shortcutKey(event);
       // Without `Mod`, the key is text typed into the palette's field.
-      if (key === null || !hasMod(key) || actionForKey(key) !== 'commandPalette') {
+      if (key === null || !hasMod(key) || actionForKey(key, usePreferencesStore.getState().shortcutKeys) !== 'commandPalette') {
         return;
       }
       event.preventDefault();

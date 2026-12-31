@@ -10,7 +10,7 @@ import { setAnnouncer } from '../live-region/announce';
 import { DataSettings } from './data-settings';
 
 const SAVED: ExportResult = { kind: 'saved' };
-const preferences = { colorMode: 'dark', singleKeyShortcuts: true, sidebarRows: null } as const;
+const preferences = { colorMode: 'dark', singleKeyShortcuts: true, sidebarRows: null, shortcutKeys: null } as const;
 const IMPORTED: ImportOutcome = { kind: 'imported', summary: { preferences } };
 
 function fail(error: unknown): () => never {
@@ -29,7 +29,7 @@ describe('DataSettings', () => {
   beforeEach(() => {
     messages.length = 0;
     setAnnouncer((message) => messages.push(message));
-    usePreferencesStore.setState({ colorMode: 'auto', singleKeyShortcuts: false, sidebarRows: {} });
+    usePreferencesStore.setState({ colorMode: 'auto', singleKeyShortcuts: false, sidebarRows: {}, shortcutKeys: {} });
     useSessionStore.setState({ session: { status: 'signedIn', account: { id: 1, login: 'octocat', avatarUrl: '' }, authMethod: 'pat', tokenExpiresAt: null, mockMode: true } });
   });
 
@@ -38,14 +38,14 @@ describe('DataSettings', () => {
   });
 
   it('should send the current preferences when exporting', async () => {
-    usePreferencesStore.setState({ colorMode: 'dark_dimmed', singleKeyShortcuts: true });
+    usePreferencesStore.setState({ colorMode: 'dark_dimmed', singleKeyShortcuts: true, shortcutKeys: { done: 'g e' } });
     const exportData = vi.fn(() => SAVED);
     installTauriMocks({ export_data: exportData });
     render(<DataSettings />);
 
     await click('Export');
 
-    await waitFor(() => expect(exportData).toHaveBeenCalledWith({ preferences: { colorMode: 'dark_dimmed', singleKeyShortcuts: true, sidebarRows: {} } }));
+    await waitFor(() => expect(exportData).toHaveBeenCalledWith({ preferences: { colorMode: 'dark_dimmed', singleKeyShortcuts: true, sidebarRows: {}, shortcutKeys: { done: 'g e' } } }));
   });
 
   it.each<[string, Partial<CommandTableImpl>, string, string]>([
@@ -122,6 +122,20 @@ describe('DataSettings', () => {
     await click('Import');
     await waitFor(() => expect(usePreferencesStore.getState().colorMode).toBe('dark'));
     expect(usePreferencesStore.getState().sidebarRows).toEqual({ 'repo:mock-org/frontend': false });
+  });
+
+  it('should replace the keyboard shortcuts from a backup that has them and keep them when it has none', async () => {
+    usePreferencesStore.setState({ shortcutKeys: { done: 'g e' } });
+    installTauriMocks({ import_data: () => ({ kind: 'imported', summary: { preferences: { ...preferences, shortcutKeys: { read: 'j' } } } }) });
+    render(<DataSettings />);
+    await click('Import');
+    await screen.findByText('Backup imported.');
+    expect(usePreferencesStore.getState().shortcutKeys).toEqual({ read: 'j' });
+
+    installTauriMocks({ import_data: () => IMPORTED });
+    await click('Import');
+    await waitFor(() => expect(usePreferencesStore.getState().colorMode).toBe('dark'));
+    expect(usePreferencesStore.getState().shortcutKeys).toEqual({ read: 'j' });
   });
 
   it('should open the erase dialog from the danger zone, erase nothing on Cancel, and return focus to the button', async () => {

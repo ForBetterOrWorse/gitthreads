@@ -3,7 +3,7 @@ import { KeybindingHint } from '@primer/react/experimental';
 import { useId, useRef, type ReactNode, type RefObject } from 'react';
 import { backShortcut } from '../../hooks/use-back-shortcut';
 import { SHORTCUT_ACTIONS, type ShortcutAction } from '../../keyboard/shortcut-actions';
-import { keyForAction } from '../../keyboard/shortcut-keys';
+import { keyForAction, type ShortcutKeys } from '../../keyboard/shortcut-keys';
 import { usePreferencesStore } from '../../store/preferences-store';
 import { Title } from '../title';
 import styles from './shortcuts-dialog.module.css';
@@ -26,13 +26,15 @@ const SLASHED_LABELS: Partial<Record<ShortcutAction, ReactNode>> = {
   select: either('Select', 'deselect the focused thread'),
 };
 
-function actionShortcuts(group: (typeof SHORTCUT_ACTIONS)[ShortcutAction]['group']): Shortcut[] {
-  return (Object.keys(SHORTCUT_ACTIONS) as ShortcutAction[]).filter((action) => SHORTCUT_ACTIONS[action].group === group).map((action) => ({ id: action, key: keyForAction(action), action: SLASHED_LABELS[action] ?? SHORTCUT_ACTIONS[action].label }));
+function actionShortcuts(group: (typeof SHORTCUT_ACTIONS)[ShortcutAction]['group'], saved: ShortcutKeys): Shortcut[] {
+  return (Object.keys(SHORTCUT_ACTIONS) as ShortcutAction[])
+    .filter((action) => SHORTCUT_ACTIONS[action].group === group)
+    .map((action) => ({ id: action, key: keyForAction(action, saved), action: SLASHED_LABELS[action] ?? SHORTCUT_ACTIONS[action].label }));
 }
 
 /** The navigation actions, with the fixed keys listed after Go to Settings. */
-function navigationShortcuts(): Shortcut[] {
-  const shortcuts = actionShortcuts('navigation');
+function navigationShortcuts(saved: ShortcutKeys): Shortcut[] {
+  const shortcuts = actionShortcuts('navigation', saved);
   const fixedAt = shortcuts.findIndex(({ id }) => id === 'openSettings') + 1;
   return [
     ...shortcuts.slice(0, fixedAt),
@@ -98,6 +100,7 @@ function ShortcutTable({ labelledBy, shortcuts }: { labelledBy: string; shortcut
 
 export function ShortcutsDialog({ onClose, onOpenSettings, returnFocusRef }: ShortcutsDialogProps) {
   const singleKeyShortcuts = usePreferencesStore((state) => state.singleKeyShortcuts);
+  const shortcutKeys = usePreferencesStore((state) => state.shortcutKeys);
   // Focus starts on the content, not on a button, so the arrow keys scroll it right away.
   const contentRef = useRef<HTMLDivElement>(null);
 
@@ -106,8 +109,8 @@ export function ShortcutsDialog({ onClose, onOpenSettings, returnFocusRef }: Sho
       <Dialog.Body ref={contentRef} role="region" aria-label="Shortcut list" tabIndex={0} className={styles.content}>
         {singleKeyShortcuts ? null : <Banner variant="info" title="Keyboard shortcuts are off." primaryAction={<Banner.PrimaryAction onClick={onOpenSettings}>Go to Settings</Banner.PrimaryAction>} className={styles.banner} />}
         <Stack gap="spacious">
-          <ShortcutSection label="Navigation" shortcuts={navigationShortcuts()} />
-          <ShortcutSection label="Thread actions" shortcuts={actionShortcuts('thread')} />
+          <ShortcutSection label="Navigation" shortcuts={navigationShortcuts(shortcutKeys)} />
+          <ShortcutSection label="Thread actions" shortcuts={actionShortcuts('thread', shortcutKeys)} />
         </Stack>
       </Dialog.Body>
     </Dialog>

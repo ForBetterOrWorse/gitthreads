@@ -1,5 +1,4 @@
 import { create } from 'zustand';
-import { keyForAction } from '../keyboard/shortcut-keys';
 import { getNews, markNewsDone, markNewsSeen, setNewsBookmarked, setNewsRead } from '../ipc/commands';
 import type { NewsCheck } from '../ipc/bindings/NewsCheck';
 import type { NewsPost } from '../ipc/bindings/NewsPost';
@@ -8,14 +7,9 @@ import type { UnlistenFn } from '@tauri-apps/api/event';
 import { describeLocalFailure } from '../components/feedback/github-errors';
 import { announce } from '../components/live-region/announce';
 import { postsInScope } from '../news/select-posts';
-import { usePreferencesStore } from './preferences-store';
 import { useViewStore } from './view-store';
 import { useWindowFocusStore } from './window-focus-store';
-
-function newPostsMessage(count: number, loadNewKey: string | null): string {
-  const subject = `${count} new ${count === 1 ? 'post' : 'posts'}`;
-  return loadNewKey !== null ? `${subject}. Press ${loadNewKey.toUpperCase()} to load them.` : `${subject}. Go to Account and updates to load them.`;
-}
+import { heldItemsMessage } from './held-items-message';
 
 type NewsState = {
   /** The posts the screen shows. A Done post is in Bookmarked only. One that lost its bookmark is in no list, and stays here until the next load so the open post doesn't vanish. */
@@ -118,7 +112,7 @@ export const useNewsStore = create<NewsState>()((set, get) => ({
       const found = get().newPostGuids();
       if (found.some((guid) => !get().announcedNew.has(guid))) {
         set({ announcedNew: new Set(found) });
-        announce(newPostsMessage(found.length, usePreferencesStore.getState().singleKeyShortcuts ? keyForAction('loadNew') : null));
+        announce(heldItemsMessage(`${found.length} new ${found.length === 1 ? 'post' : 'posts'}`));
       }
     }),
   open: () => {

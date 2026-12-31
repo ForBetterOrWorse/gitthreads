@@ -42,16 +42,16 @@ Rust core, `src-tauri/src/`:
 
 UI, `src/`:
 
-| Path              | Owns                                                                                              |
-| ----------------- | ------------------------------------------------------------------------------------------------- |
-| `app.tsx`         | The launch and session gate, alert click handling                                                 |
-| `ipc/`            | Generated types (`bindings/`) and typed wrappers for commands and events                          |
-| `store/`          | Zustand stores (see "UI state")                                                                   |
-| `inbox/`, `news/` | Pure derivations from the stores' data, and the shared action runners                             |
-| `hooks/`          | Keyboard shortcuts, focus helpers, and `useGithubFetch`, the shared rules for reading from GitHub |
-| `components/`     | Screens and components. `feedback/` holds the message components and the error catalog            |
-| `keyboard/`       | The actions a key can run with their default keys, and the reading of a key press as a key string |
-| `release-page.ts` | The project's GitHub addresses, the only place they live                                          |
+| Path              | Owns                                                                                                                              |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `app.tsx`         | The launch and session gate, alert click handling                                                                                 |
+| `ipc/`            | Generated types (`bindings/`) and typed wrappers for commands and events                                                          |
+| `store/`          | Zustand stores (see "UI state")                                                                                                   |
+| `inbox/`, `news/` | Pure derivations from the stores' data, and the shared action runners                                                             |
+| `hooks/`          | Keyboard shortcuts, focus helpers, and `useGithubFetch`, the shared rules for reading from GitHub                                 |
+| `components/`     | Screens and components. `feedback/` holds the message components and the error catalog                                            |
+| `keyboard/`       | The actions a key can run with their default keys, which keys the user can choose, and the reading of a key press as a key string |
+| `release-page.ts` | The project's GitHub addresses, the only place they live                                                                          |
 
 `mock-server/` fakes the GitHub endpoints the app calls. `docs/development/mock-mode.md` explains how to use it.
 
@@ -377,7 +377,7 @@ The inbox sidebar, the news screen's left pane, and the Settings page's left pan
 `src/hooks/use-keyboard-shortcuts.ts` installs two listeners, which look up the action for a press in `src/keyboard/`. The action picks the listener, whatever its key is. The capture-phase one owns the navigation actions and Copy link, which work from anywhere, because `TreeView` type-ahead stops every printable key on a focused tree item. The bubble-phase one owns `Escape` and the other thread actions, and skips keys a component already handled, so type-ahead keeps working. It listens on `window`, after every `document` listener, so an open Primer tooltip takes `Escape` before the open thread does.
 
 - **The letter keys act on the selection, else the current row, else the open thread.** While focus is in the conversation pane, they act on the open thread only, so a key does what the pane header's button with that key hint does. The reminder key never acts on a selection, because the dialog is for one thread. The details key works only in the conversation pane, because a list row has no Details button.
-- **The two-key screen sequence has no time limit,** because a timed reply would need a setting to lift it under WCAG 2.2.1.
+- **The wait for the second key of a two-key shortcut has no time limit,** because a timed reply would need a setting to lift it under WCAG 2.2.1.
 - **Focus the app moves goes through `focusWithRing`** when the ring must show, because WebKit draws no focus ring for script focus after a mouse click (`docs/platform-notes.md`, "Keyboard").
 
 ### Screen reader announcements

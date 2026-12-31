@@ -59,11 +59,14 @@ export function DataSettings() {
       const outcome = await importData();
       if (outcome.kind === 'imported') {
         const { summary } = outcome;
-        const { setColorMode, setSingleKeyShortcuts, replaceSidebarRows } = usePreferencesStore.getState();
+        const { setColorMode, setSingleKeyShortcuts, replaceSidebarRows, replaceShortcutKeys } = usePreferencesStore.getState();
         setColorMode(summary.preferences.colorMode);
         setSingleKeyShortcuts(summary.preferences.singleKeyShortcuts);
         if (summary.preferences.sidebarRows) {
           replaceSidebarRows(summary.preferences.sidebarRows);
+        }
+        if (summary.preferences.shortcutKeys) {
+          replaceShortcutKeys(summary.preferences.shortcutKeys);
         }
         setResult({ row: 'import', variant: 'success', text: 'Backup imported.' });
       }

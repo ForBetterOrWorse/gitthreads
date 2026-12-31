@@ -47,6 +47,11 @@ pub struct BackupPreferences {
     /// Sidebar rows whose On/Off state differs from the default, keyed by rule id (`scope:key`).
     /// Export always writes it. A backup without it leaves the current choices alone.
     pub sidebar_rows: Option<BTreeMap<String, bool>>,
+    /// Keyboard shortcuts that differ from the defaults, keyed by action, with `None` for no key.
+    /// Export always writes it. A backup without it leaves the current keys alone. Rust doesn't
+    /// check it, because only the webview knows the actions and keys, and it drops bad ones on
+    /// import.
+    pub shortcut_keys: Option<BTreeMap<String, Option<String>>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
