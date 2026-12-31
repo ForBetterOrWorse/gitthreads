@@ -113,6 +113,7 @@ From one page of 50:
   - `Release`: `subject.url` is always `https://api.github.com/repos/{owner}/{repo}/releases/{id}`.
   - `Commit`: `subject.url` is `https://api.github.com/repos/{owner}/{repo}/commits/{sha}`, and `latest_comment_url` is `null` or a commit comment at `https://api.github.com/repos/{owner}/{repo}/comments/{id}`.
 - A user's own merge moves the pull request's `updated_at` but not the `updated_at` of its notification (one pull request, observed 2026-12-24: unchanged more than 3 minutes after the merge).
+- Editing a comment on an issue or pull request moves its `updatedAt`. Editing an inline review comment or a discussion comment can leave the `updatedAt` of the pull request or discussion as it was (public repositories, observed 2027-01-01: 11 of 12 discussions had an edit newer than their `updatedAt`).
 
 ### CI notifications (`CheckSuite`)
 

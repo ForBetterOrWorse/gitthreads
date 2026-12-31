@@ -35,6 +35,7 @@ function entry(overrides: Partial<ConversationEntry> = {}): ConversationEntry {
     diffHunk: null,
     previousReviewState: null,
     minimized: null,
+    edited: null,
     truncated: false,
     children: [],
     ...overrides,
@@ -717,6 +718,16 @@ describe('ConversationTimeline', () => {
     await userEvent.click(screen.getByText('More on GitHub'));
 
     await vi.waitFor(() => expect(openLink).toHaveBeenCalledWith({ url: 'https://github.com/acme/frontend/pull/42' }));
+  });
+
+  it.each([
+    { by: 'octocat', text: '• edited' },
+    { by: null, text: '• edited' },
+    { by: 'hubot', text: '• edited by hubot' },
+  ])('should say "$text" on a comment last edited by $by', ({ by, text }) => {
+    render(<ConversationTimeline conversation={makeConversation({ items: [entry({ edited: { at: '2026-06-01T13:00:00Z', by } })] })} />);
+
+    expect(screen.getByText(text)).toBeInTheDocument();
   });
 
   describe('minimized entries', () => {

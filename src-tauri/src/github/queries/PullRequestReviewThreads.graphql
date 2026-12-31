@@ -19,6 +19,10 @@ query PullRequestReviewThreads($owner: String!, $name: String!, $number: Int!, $
               isMinimized
               minimizedReason
               createdAt
+              lastEditedAt
+              editor {
+                login
+              }
               authorAssociation
               author {
                 __typename

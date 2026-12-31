@@ -12,9 +12,9 @@ use crate::dto::{
     AuthorAssociation, AutoMergeMethod, BlockDuration, CloseReason, Closer, CommitTag,
     Conversation, ConversationAuthor, ConversationBranch, ConversationCommit, ConversationEntry,
     ConversationEvent, ConversationItem, ConversationKind, ConversationLabel, ConversationState,
-    DuplicateSide, EntryKind, EventKind, EventTag, LinkedCommit, LinkedDiscussion, LinkedProject,
-    LinkedSubject, LinkedSubjectKind, LockReason, Minimized, ProjectEvents, SanitizedHtml,
-    SubjectState,
+    DuplicateSide, Edited, EntryKind, EventKind, EventTag, LinkedCommit, LinkedDiscussion,
+    LinkedProject, LinkedSubject, LinkedSubjectKind, LockReason, Minimized, ProjectEvents,
+    SanitizedHtml, SubjectState,
 };
 use crate::github::graphql::{IssueStatus, close_reason, drop_close_of_merge, subject_state};
 use crate::github::head_branch::{HeadBranchFacts, HeadRef, can_push};
@@ -26,7 +26,7 @@ pub const REVIEW_COMMENT_LIMIT: i64 = 50;
 /// The output format of the normalizers. A cached conversation written in another format is fetched
 /// again, so bump this whenever an old cached payload would show less than a fresh fetch, or
 /// something wrong.
-pub const CONVERSATION_FORMAT: i64 = 24;
+pub const CONVERSATION_FORMAT: i64 = 25;
 /// The reply count the discussion query fetches per comment. A comment with more shows "More on
 /// GitHub".
 pub const DISCUSSION_REPLY_LIMIT: i64 = 50;
@@ -56,6 +56,20 @@ pub struct RawAuthor {
     /// The REST API reports `"Bot"` or `"User"` here.
     #[serde(rename = "type")]
     pub kind: Option<String>,
+}
+
+/// Who last changed the text of a post, comment, or review, and when. Both are `None` for one never edited.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RawEdit {
+    pub last_edited_at: Option<String>,
+    /// `None` for a deleted account too.
+    pub editor: Option<RawEditor>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RawEditor {
+    pub login: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -109,6 +123,8 @@ pub struct RawReviewComment {
     pub created_at: Option<String>,
     pub author: Option<RawAuthor>,
     pub author_association: Option<String>,
+    #[serde(flatten)]
+    pub edit: RawEdit,
 }
 
 /// A review thread: its first comment, then the replies to it, oldest first.
@@ -219,6 +235,8 @@ pub struct RawNode {
     pub created_at: Option<String>,
     pub author: Option<RawAuthor>,
     pub author_association: Option<String>,
+    #[serde(flatten)]
+    pub edit: RawEdit,
     pub actor: Option<RawActor>,
     pub requested_reviewer: Option<RawSubject>,
     pub assignee: Option<RawSubject>,
@@ -399,6 +417,8 @@ pub struct RawIssue {
     pub created_at: Option<String>,
     pub author: Option<RawAuthor>,
     pub author_association: Option<String>,
+    #[serde(flatten)]
+    pub edit: RawEdit,
     pub labels: Option<RawSubjectLabels>,
     pub project_events: RawProjectEventCount,
     pub timeline_items: Timeline,
@@ -453,6 +473,8 @@ pub struct RawPullRequest {
     pub updated_at: String,
     pub author: Option<RawAuthor>,
     pub author_association: Option<String>,
+    #[serde(flatten)]
+    pub edit: RawEdit,
     pub head_ref_oid: Option<String>,
     pub head_ref: Option<HeadRef>,
     pub head_repository: Option<RawHeadRepository>,
@@ -481,6 +503,8 @@ pub struct RawDiscussionNode {
     pub created_at: Option<String>,
     pub author: Option<RawAuthor>,
     pub author_association: Option<String>,
+    #[serde(flatten)]
+    pub edit: RawEdit,
     pub replies: Option<RawReplies>,
 }
 
@@ -497,6 +521,8 @@ pub struct RawDiscussion {
     pub closed: bool,
     pub author: Option<RawAuthor>,
     pub author_association: Option<String>,
+    #[serde(flatten)]
+    pub edit: RawEdit,
     pub labels: Option<RawSubjectLabels>,
     pub comments: Connection<RawDiscussionNode>,
 }
@@ -574,6 +600,13 @@ fn minimized(is_minimized: Option<bool>, reason: Option<String>) -> Option<Minim
         .then_some(Minimized { reason })
 }
 
+fn edited(raw: RawEdit) -> Option<Edited> {
+    Some(Edited {
+        at: raw.last_edited_at?,
+        by: raw.editor.map(|editor| editor.login),
+    })
+}
+
 fn entry(kind: EntryKind, id: String, body: Option<String>) -> ConversationEntry {
     ConversationEntry {
         kind,
@@ -587,6 +620,7 @@ fn entry(kind: EntryKind, id: String, body: Option<String>) -> ConversationEntry
         diff_hunk: None,
         previous_review_state: None,
         minimized: None,
+        edited: None,
         truncated: false,
         children: Vec::new(),
     }
@@ -598,10 +632,12 @@ fn post(
     created_at: Option<String>,
     raw_author: Option<RawAuthor>,
     association: Option<String>,
+    edit: RawEdit,
 ) -> ConversationItem {
     ConversationItem::Entry(ConversationEntry {
         author: author(raw_author, association),
         created_at: created_at.unwrap_or_default(),
+        edited: edited(edit),
         ..entry(EntryKind::Post, id.to_owned(), body)
     })
 }
@@ -1074,6 +1110,7 @@ fn review_comment(id: String, raw: RawReviewComment) -> ConversationEntry {
         author: author(raw.author, raw.author_association),
         created_at: raw.created_at.unwrap_or_default(),
         minimized: minimized(raw.is_minimized, raw.minimized_reason),
+        edited: edited(raw.edit),
         path: raw.path,
         diff_hunk: raw.diff_hunk,
         ..entry(EntryKind::Comment, id, raw.body_html)
@@ -1256,6 +1293,7 @@ fn timeline_item(
             author: author(node.author, node.author_association),
             created_at,
             minimized: minimized(node.is_minimized, node.minimized_reason),
+            edited: edited(node.edit),
             ..entry(EntryKind::Comment, id, node.body_html)
         })),
         "PullRequestReview" => {
@@ -1268,6 +1306,7 @@ fn timeline_item(
                 created_at,
                 review_state: node.state,
                 minimized: minimized(node.is_minimized, node.minimized_reason),
+                edited: edited(node.edit),
                 previous_review_state: previous_review_states.get(&id).cloned(),
                 on_behalf_of: node
                     .on_behalf_of
@@ -1339,6 +1378,7 @@ pub fn normalize_issue_with_project_events(
         issue.created_at,
         issue.author,
         issue.author_association,
+        issue.edit,
     )];
     let of = TimelineOf {
         subject: TimelineSubject::Issue,
@@ -1425,6 +1465,7 @@ pub fn normalize_pull_request_with_project_events(
         pull_request.created_at,
         pull_request.author,
         pull_request.author_association,
+        pull_request.edit,
     )];
     let of = TimelineOf {
         subject: TimelineSubject::PullRequest,
@@ -1489,6 +1530,7 @@ fn comment_entries(
                 author: author(node.author, node.author_association),
                 created_at: node.created_at.unwrap_or_default(),
                 minimized: minimized(node.is_minimized, node.minimized_reason),
+                edited: edited(node.edit),
                 truncated,
                 children,
                 ..entry(EntryKind::Comment, id, node.body_html)
@@ -1509,6 +1551,7 @@ pub fn normalize_discussion(meta: &ThreadMeta, discussion: RawDiscussion) -> Con
         discussion.created_at,
         discussion.author,
         discussion.author_association,
+        discussion.edit,
     )];
     items.extend(comment_entries("discussion", discussion.comments.nodes));
     Conversation {
@@ -1538,6 +1581,7 @@ pub fn normalize_commit(meta: &ThreadMeta, commit: RawCommit) -> Option<Conversa
         commit.committed_date,
         commit.author.and_then(|author| author.user),
         None,
+        RawEdit::default(),
     )];
     items.extend(comment_entries(
         "commit",
@@ -1588,6 +1632,7 @@ pub fn normalize_release(
             published,
             release.author,
             None,
+            RawEdit::default(),
         )],
         branch: None,
         ci_run: None,

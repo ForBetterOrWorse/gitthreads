@@ -265,6 +265,7 @@
     diffHunk: null,
     previousReviewState: null,
     minimized: null,
+    edited: null,
     truncated: false,
     children: [],
   });

@@ -869,6 +869,15 @@ function AccountName({ login, isBot }: Pick<ConversationAuthor, 'login' | 'isBot
   );
 }
 
+/** Says that a comment's text changed after it was posted, and who changed it when that wasn't its author. */
+function EditedMark({ entry }: { entry: ConversationEntry }) {
+  if (entry.edited === null) {
+    return null;
+  }
+  const { by } = entry.edited;
+  return <span>• {by === null || by === entry.author?.login ? 'edited' : `edited by ${by}`}</span>;
+}
+
 /** The author tag closes a comment's header, as on GitHub. */
 function HeaderTag({ author }: { author: ConversationAuthor }) {
   return (
@@ -901,6 +910,7 @@ function CommentBox({ entry, childSegments, htmlUrl, firstNewId, expansion, revi
               {headerAvatar && <Avatar loading="lazy" className={styles.headerAvatar} src={sizedAvatarUrl(author.avatarUrl)} size={24} alt="" />}
               <AccountName login={author.login} isBot={author.isBot} />
               {reviewCommentHeader ? <span>left a comment</span> : <RelativeTime date={new Date(entry.createdAt)} />}
+              <EditedMark entry={entry} />
               {state && (
                 <Label variant={state.variant}>
                   <span className={styles.stateLabel}>
@@ -1039,6 +1049,7 @@ function ThreadComment({ entry, focusId = null, isFirstNew = false }: { entry: C
             <div className={styles.threadHeader}>
               <Avatar loading="lazy" className={styles.threadHeaderAvatar} src={sizedAvatarUrl(author.avatarUrl)} size={24} alt="" />
               <AccountName login={author.login} isBot={author.isBot} /> <RelativeTime date={new Date(entry.createdAt)} />
+              <EditedMark entry={entry} />
               <HeaderTag author={author} />
             </div>
           }

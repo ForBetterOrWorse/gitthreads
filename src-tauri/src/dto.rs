@@ -2030,7 +2030,6 @@ pub enum EventTag {
     Event,
 }
 
-/// A post, comment, or review. `children` holds a review's comments (or a discussion comment's replies).
 /// How GitHub describes a minimized comment.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -2040,6 +2039,17 @@ pub struct Minimized {
     pub reason: Option<String>,
 }
 
+/// The last edit of a post, comment, or review.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct Edited {
+    pub at: String,
+    /// The editor's login. `None` when GitHub no longer returns that account.
+    pub by: Option<String>,
+}
+
+/// A post, comment, or review. `children` holds a review's comments (or a discussion comment's replies).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "../../src/ipc/bindings/")]
@@ -2063,6 +2073,8 @@ pub struct ConversationEntry {
     pub previous_review_state: Option<String>,
     /// Set when a maintainer minimized the comment or review on GitHub. `None` for an entry that is not minimized.
     pub minimized: Option<Minimized>,
+    /// `None` for an entry whose text was never edited, and for a release or a commit message.
+    pub edited: Option<Edited>,
     /// True when GitHub held more nested items than the query fetched.
     pub truncated: bool,
     pub children: Vec<ConversationItem>,

@@ -65,6 +65,12 @@ const MAX_PAGES: usize = 200;
 /// again, which also ends the reloads for an image that is gone.
 const UPLOAD_LINK_LIFETIME_SECS: i64 = 5 * 60;
 
+/// How long a stored copy answers for GitHub, so going back and forth between threads doesn't send
+/// the same request again. After that GitHub is asked: an edit to a comment sends no notification,
+/// and an edit to an inline review comment or a discussion comment doesn't move the update time of
+/// the pull request or discussion either, so nothing tells that a copy is out of date.
+const REUSE_SECS: i64 = 60;
+
 const CI_JOBS_PER_PAGE: &str = "100";
 const RELEASE_ACCEPT: &str = "application/vnd.github.html+json";
 /// For failures the reader can only retry: a GitHub server error, unreadable data from GitHub, or
@@ -388,6 +394,12 @@ fn source(thread: &FetchThread) -> Option<Source> {
         SubjectType::CheckSuite => parse_title(&thread.subject_title).map(Source::CiRun),
         _ => None,
     }
+}
+
+/// Whether the conversation holds text that people can edit without a notification. A CI run holds
+/// the result of the attempt its notification named.
+fn can_change_unannounced(thread: &FetchThread) -> bool {
+    thread.subject_type != SubjectType::CheckSuite
 }
 
 fn thread_meta(
@@ -1056,12 +1068,12 @@ async fn fetch_from_github(
 }
 
 /// The conversation for a thread. `held_updated_at` is the `updated_at` the caller's copy was
-/// fetched for, if it has one. When the stored copy is current and equals it, the answer is
-/// `Unchanged` and the payload is never parsed. Otherwise the cache answers when it was fetched
-/// for the row's current `updated_at`, else GitHub is asked and the answer is stored. Callers
-/// that arrive while a fetch for the same thread and `updated_at` runs wait for it and share its
-/// result. `image_expired` says that an uploaded image's link no longer works, so a stored copy
-/// old enough for that is passed over and GitHub is asked.
+/// fetched for, if it has one. The stored copy answers when it was fetched for the row's current
+/// `updated_at` within the last `REUSE_SECS`, else GitHub is asked and the answer is stored. When
+/// the stored copy answers and the caller holds it, the answer is `Unchanged` and the payload is
+/// never parsed. Callers that arrive while a fetch for the same thread and `updated_at` runs wait
+/// for it and share its result. `image_expired` says that an uploaded image's link no longer works,
+/// so only a stored copy old enough for that is passed over.
 pub async fn fetch_conversation(
     env: &FetchEnv<'_>,
     fetches: &ConversationFetches,
@@ -1078,9 +1090,14 @@ pub async fn fetch_conversation(
         },
         CurrentCopy(current),
     ) = read_lookup(env.db, thread_id, true)?;
+    let reusable_secs = if image_expired {
+        UPLOAD_LINK_LIFETIME_SECS
+    } else {
+        REUSE_SECS
+    };
     let usable = current.filter(|stored| {
-        !image_expired
-            || Timestamp::now().as_second() - stored.fetched_at <= UPLOAD_LINK_LIFETIME_SECS
+        !can_change_unannounced(&thread)
+            || Timestamp::now().as_second() - stored.fetched_at <= reusable_secs
     });
     if let Some(stored) = usable {
         if held_updated_at == Some(thread.row_updated_at.as_str()) {
@@ -1511,12 +1528,8 @@ pub(super) mod tests {
             run_after_failed_image(&server, &db).await,
             ConversationAnswer::Unchanged
         );
-        age_stored_copy(&db, 6 * 60);
-        assert_eq!(
-            run_holding(&server, &db, Some(UPDATED)).await,
-            ConversationAnswer::Unchanged
-        );
         assert_eq!(request_count(&server).await, 1);
+        age_stored_copy(&db, 6 * 60);
 
         let reloaded = run_after_failed_image(&server, &db).await;
         assert!(
@@ -1563,6 +1576,39 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
+    async fn should_show_an_edit_that_brought_no_notification_when_opened_again() {
+        let server = MockServer::start().await;
+        let (_dir, db) = db_with_thread("Issue", UPDATED);
+        let body_of = |answer: ConversationAnswer| match answer {
+            ConversationAnswer::Full { conversation } => match &conversation.items[1] {
+                ConversationItem::Entry(entry) => entry.body_html.as_str().to_owned(),
+                item => panic!("not a comment: {item:?}"),
+            },
+            ConversationAnswer::Unchanged => panic!("the edit was missed"),
+        };
+        let with_body = |body: &str| {
+            let mut node = comment("IC_1");
+            node["bodyHTML"] = json!(body);
+            issue_page(vec![node], None)
+        };
+        let before = Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(with_body("<p>before</p>")))
+            .mount_as_scoped(&server)
+            .await;
+        run(&server, &db).await.unwrap();
+        drop(before);
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(with_body("<p>after</p>")))
+            .mount(&server)
+            .await;
+
+        age_stored_copy(&db, 2 * 60);
+        let answer = run_holding(&server, &db, Some(UPDATED)).await;
+
+        assert_eq!(body_of(answer), "<p>after</p>");
+    }
+
+    #[tokio::test]
     async fn should_not_parse_the_stored_payload_to_answer_unchanged() {
         let server = MockServer::start().await;
         let (_dir, db) = db_with_thread("Issue", UPDATED);
@@ -1575,6 +1621,7 @@ pub(super) mod tests {
             0,
         )
         .unwrap();
+        age_stored_copy(&db, 0);
 
         assert_eq!(
             run_holding(&server, &db, Some(UPDATED)).await,

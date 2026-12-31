@@ -16,6 +16,10 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
       url
       bodyHTML
       createdAt
+      lastEditedAt
+      editor {
+        login
+      }
       authorAssociation
       author {
         __typename
@@ -98,6 +102,10 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             isMinimized
             minimizedReason
             createdAt
+            lastEditedAt
+            editor {
+              login
+            }
             authorAssociation
             author {
               __typename

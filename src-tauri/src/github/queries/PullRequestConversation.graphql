@@ -15,6 +15,10 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
       bodyHTML
       createdAt
       updatedAt
+      lastEditedAt
+      editor {
+        login
+      }
       authorAssociation
       author {
         __typename
@@ -128,6 +132,10 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             isMinimized
             minimizedReason
             createdAt
+            lastEditedAt
+            editor {
+              login
+            }
             authorAssociation
             author {
               __typename
@@ -142,6 +150,10 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             isMinimized
             minimizedReason
             createdAt
+            lastEditedAt
+            editor {
+              login
+            }
             authorAssociation
             author {
               __typename
@@ -166,6 +178,10 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
                   id
                 }
                 createdAt
+                lastEditedAt
+                editor {
+                  login
+                }
                 authorAssociation
                 author {
                   __typename
