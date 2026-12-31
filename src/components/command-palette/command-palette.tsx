@@ -3,11 +3,12 @@ import { ActionList, Dialog, Label, Stack, TextInput } from '@primer/react';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { flushSync } from 'react-dom';
 import type { OpenInput } from '../../hooks/focus-pane';
-import { isClearChord, isPaletteChord } from '../../hooks/use-keyboard-shortcuts';
+import { isClearChord } from '../../hooks/use-keyboard-shortcuts';
 import { openSearchResult } from '../../inbox/open-search-result';
 import type { SearchLevel } from '../../ipc/bindings/SearchLevel';
 import type { Thread } from '../../ipc/bindings/Thread';
 import { searchThreads } from '../../ipc/commands';
+import { actionForKey, hasMod, shortcutKey } from '../../keyboard/shortcut-keys';
 import { useViewStore } from '../../store/view-store';
 import { OPENS_BROWSER_ICON } from '../external-button';
 import { InlineCode } from '../inline-code';
@@ -120,7 +121,9 @@ function Palette() {
 
   useEffect(() => {
     function closeOnChord(event: globalThis.KeyboardEvent) {
-      if (!isPaletteChord(event)) {
+      const key = shortcutKey(event);
+      // Without `Mod`, the key is text typed into the palette's field.
+      if (key === null || !hasMod(key) || actionForKey(key) !== 'commandPalette') {
         return;
       }
       event.preventDefault();
