@@ -8,7 +8,9 @@ import { useAppUpdateStore } from '../../store/app-update-store';
 import { usePreferencesStore } from '../../store/preferences-store';
 import { useSessionStore } from '../../store/session-store';
 import { useSidebarCollapseStore } from '../../store/sidebar-collapse-store';
+import { useInboxStore } from '../../store/inbox-store';
 import { installTauriMocks } from '../../test/tauri-mocks';
+import { UI_RULES_FIXTURE } from '../../test/ui-rules-fixture';
 import { LiveRegion } from '../live-region/live-region';
 import { AccountMenu } from './account-menu';
 
@@ -38,6 +40,7 @@ describe('AccountMenu', () => {
   beforeEach(() => {
     usePreferencesStore.setState({ singleKeyShortcuts: false });
     useAppUpdateStore.setState({ appUpdate: null, installing: false, installFailures: 0 });
+    useInboxStore.setState({ threads: [], incoming: null, pending: new Map() });
     useSessionStore.setState({ session: { status: 'signedIn', account, authMethod: 'pat', tokenExpiresAt: null, mockMode: true } });
   });
 
@@ -263,6 +266,45 @@ describe('AccountMenu', () => {
     await user.click(inboxItem);
     await openMenu(user);
     expect(within(screen.getByRole('menuitem', { name: /GitHub news/i })).queryByText('New posts are available')).not.toBeInTheDocument();
+  });
+
+  it('should show unread Inbox notifications in the menu on the news screen', async () => {
+    const user = userEvent.setup();
+    const thread = { ...UI_RULES_FIXTURE.threads[0], unread: false, attention: [], isDone: false };
+    useViewStore.setState({ screen: 'news' });
+    useInboxStore.setState({ threads: [thread] });
+    renderMenu();
+
+    await openMenu(user);
+    expect(screen.getByRole('menuitem', { name: 'Inbox' })).toBeInTheDocument();
+
+    act(() => useInboxStore.setState({ threads: [{ ...thread, unread: true }] }));
+    expect(screen.getByRole('menuitem', { name: 'Inbox Unread notifications' })).toBeInTheDocument();
+
+    act(() => useInboxStore.setState({ pending: new Map([[thread.rowKey, { unread: false }]]) }));
+    expect(screen.getByRole('menuitem', { name: 'Inbox' })).toBeInTheDocument();
+
+    act(() =>
+      useInboxStore.setState({
+        pending: new Map(),
+        threads: [{ ...thread, attention: [{ category: 'mention', events: [], latestEventAt: thread.updatedAt, unread: true, teams: [] }] }],
+      })
+    );
+    expect(screen.getByRole('menuitem', { name: 'Inbox Unread notifications' })).toBeInTheDocument();
+
+    act(() => useInboxStore.setState({ threads: [{ ...thread, unread: true, isDone: true }] }));
+    expect(screen.getByRole('menuitem', { name: 'Inbox' })).toBeInTheDocument();
+  });
+
+  it('should show unread Inbox notifications in the menu while they are held', async () => {
+    const user = userEvent.setup();
+    const thread = { ...UI_RULES_FIXTURE.threads[0], unread: false, attention: [], isDone: false };
+    useViewStore.setState({ screen: 'news' });
+    useInboxStore.setState({ threads: [thread], incoming: [{ ...thread, unread: true }] });
+    renderMenu();
+
+    await openMenu(user);
+    expect(screen.getByRole('menuitem', { name: 'Inbox Unread notifications' })).toBeInTheDocument();
   });
 
   it('should leave Quit GitThreads out of the menu on macOS', async () => {
