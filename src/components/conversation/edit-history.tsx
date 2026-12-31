@@ -1,4 +1,4 @@
-import { Dialog, Spinner, Stack } from '@primer/react';
+import { Button, Dialog, Spinner, Stack } from '@primer/react';
 import { createContext, use, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
 import { useGithubFetch } from '../../hooks/use-github-fetch';
@@ -15,7 +15,6 @@ import { ChoiceMenu } from '../choice-menu';
 import { describeGithubError, type ActionId } from '../feedback/github-errors';
 import type { MessageAction } from '../feedback/message';
 import { MessageBanner } from '../feedback/message-banner';
-import { Link } from '../link';
 import { ScrollContent } from '../scroll-content/scroll-content';
 import { diffTexts } from './diff-hunk';
 import { DiffView } from './diff-view';
@@ -44,9 +43,9 @@ export function EditedMark({ entry }: { entry: ConversationEntry }) {
   return (
     <span className={styles.edited}>
       <span aria-hidden="true">•</span>
-      <Link as="button" ref={buttonRef} underline className={styles.mark} aria-haspopup="dialog" onClick={() => setOpen(true)}>
+      <Button ref={buttonRef} variant="invisible" size="small" labelWrap className={styles.mark} aria-haspopup="dialog" onClick={() => setOpen(true)}>
         {by === null || by === entry.author?.login ? 'edited' : `edited by ${by}`}
-      </Link>
+      </Button>
       {open && <EditHistoryDialog conversation={conversation} commentId={commentId} returnFocusRef={buttonRef} onClose={() => setOpen(false)} />}
     </span>
   );
