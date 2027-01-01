@@ -52,6 +52,8 @@ The section shows current state, not history. The data comes from the pull reque
 
 A check that the base branch requires but that hasn't started, such as one whose workflow waits for a maintainer's approval, shows as expected on an open pull request. GitHub leaves these out of the rollup, so the app reads their names from the branch's rules. While one is missing, the section never says that all checks passed. In a stack, the names also come from the stack's base branch, because GitHub holds every pull request in a stack to that branch's rules. A pull request above the bottom targets another feature branch, whose own rules may require nothing.
 
+While the open pull request waits for workflow approval (see [Workflows that need approval](lists.md#workflows-that-need-approval)), the section says so, even when the head commit has no checks, because held workflows have none. The notice is part of the section, so when the checks can't load, only the error shows.
+
 The checks request also says when the pull request last changed, so a saved conversation that is behind loads again. That catches a change no notification announces.
 
 - **It sits at the bottom of the conversation, after the timeline.** The "New since you last read" divider marks everything below it as new. With the section last, a divider at a new comment covers the section too, so one divider serves both. GitHub is testing a layout with checks at the top (observed 2026-12-05). If it ships to everyone, reconsider this placement and how the divider marks the section.

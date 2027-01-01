@@ -60,6 +60,7 @@ A rule for newly opened threads marks one Done as soon as the app checks it, so 
 
 - **A personal mention that Need attention lists keeps any thread.** Team mentions don't, and neither does a bookmark. An Activity condition never overrides these protections.
 - **A reminder keeps any thread until it clears,** because the user made an explicit choice about that one thread.
+- **A [wait for workflow approval](lists.md#workflows-that-need-approval) keeps an open pull request,** because it still needs the user. A merged or closed one is not held back.
 - **On an open thread, a personal mention, review request, or assignment keeps it even when the user has read it,** because it may still wait for them. Clearing it in the app lets the thread go. Team requests don't count: code owners are usually teams, so otherwise every Dependabot pull request in a repository the user's team owns would stay listed.
 - **On a merged or closed thread, only a mention that Need attention lists counts.** The work is finished, and the user can see why the thread stays and clear it (`docs/adr/2026-12-25-rules-on-read-threads.md`).
 - **The user's own merged pull request waits for its branch.** A merged pull request whose branch still exists is unfinished work, and Your PRs is where Delete branch lives. Other authors' pull requests have no such wait, because the user rarely owns those branches.

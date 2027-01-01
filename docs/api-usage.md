@@ -9,13 +9,13 @@ Two things hold down the totals. Scheduled requests stop while the screen is loc
 
 ## A typical hour
 
-In an hour of ordinary use, GitThreads makes 235 requests that count toward GitHub's limits: 92 to the REST API and 143 to the GraphQL API.
+In an hour of ordinary use, GitThreads makes 247 requests that count toward GitHub's limits: 92 to the REST API and 155 to the GraphQL API.
 
 | API       | Counted requests | Limit per hour  | Share of that limit |
 | --------- | ---------------- | --------------- | ------------------- |
 | REST      | 92               | 5,000 requests  | 1.8%                |
-| GraphQL   | 143              | 5,000 points    | 2.9%                |
-| **Total** | **235**          | No shared limit |                     |
+| GraphQL   | 155              | 5,000 points    | 3.1%                |
+| **Total** | **247**          | No shared limit |                     |
 
 GitHub limits the two APIs separately, so using one leaves the other's allowance untouched, and the shares don't add up to a combined one. GraphQL is limited by points, and each GraphQL request in this example costs 1 point. The app also sends about 90 listing requests that GitHub doesn't count, because nothing changed.
 
@@ -29,6 +29,7 @@ The example user keeps the window visible for the whole hour. The inbox lists 50
 | The hourly full walk reads 10 main pages and 6 done pages, then rechecks the first page          | 17            | 0              |
 | Every poll asks for the check status of 30 pull requests                                         | 0             | 60             |
 | The branch check runs 4 times for 5 merged pull requests                                         | 0             | 4              |
+| The workflow wait check runs 12 times                                                            | 0             | 12             |
 | 30 threads get activity the user hasn't read, spread over 15 polls. Each poll sends 1 full check | 0             | 15             |
 | 5 other threads update, each in its own poll. Each gets a state check                            | 0             | 5              |
 | 4 CI threads arrive, each in its own poll and on its own pull request's branch                   | 4             | 4              |
@@ -38,7 +39,7 @@ The example user keeps the window visible for the whole hour. The inbox lists 50
 | An open pull request updates twice: 2 conversations with their review threads, and 2 PR checks   | 0             | 6              |
 | An expired image reloads 1 pull request conversation with its review threads                     | 0             | 2              |
 | 40 threads are marked read or Done, including those marked read on open                          | 40            | 0              |
-| **Total**                                                                                        | **92**        | **143**        |
+| **Total**                                                                                        | **92**        | **155**        |
 
 - **The largest cost is check status.** With the window hidden for the whole hour, GraphQL use drops by 60 points.
 - **Listing pages that did not change count as 0.** That is measured for the main listing. For the done listing it is GitHub's documented rule. If GitHub did charge for those, the hour would use about 50 more REST requests.
@@ -69,6 +70,7 @@ A launch sends `GET /user` (1 request) and reads the user's teams (1 request per
 | `FindDiscussion`                                                                                    | The number of a discussion, which its notification doesn't carry                                                               | 1 point per search, until the number is found                                         | Background, before its first check. User, when opened without a number                                                                                                                                                     |
 | `BranchBatch`                                                                                       | Whether the branch of each of the user's merged pull requests still exists, for Delete merged branches and Auto-done           | 1 point per 100 pull requests                                                         | Background, every 15 minutes while there is something to ask, and at once after a merge. A branch that still exists is asked about again only while an Auto-done rule that is On can match the user's merged pull requests |
 | `CheckStatusBatch`                                                                                  | The check mark and draft icon on rows, merges and closes that no notification reports, and which failed runs have since passed | 1 point per 100 pull requests                                                         | Background, every poll while the window is visible                                                                                                                                                                         |
+| `WorkflowWaits`                                                                                     | Which of the user's open pull requests wait for workflow approval                                                              | 1 point per run                                                                       | Background, every 5 minutes while Your PRs is On in the sidebar, with the window hidden too                                                                                                                                |
 | `BranchPullRequestsBatch`                                                                           | Which pull requests use a new CI thread's branch                                                                               | 1 point per 100 branches                                                              | Background, after a poll                                                                                                                                                                                                   |
 | `GET .../actions/runs`                                                                              | The run and commit of a new CI thread                                                                                          | 1 request per branch that a pull request uses                                         | Background, after the branch question                                                                                                                                                                                      |
 | `CommitPullRequests`                                                                                | Which pull request a run's commit belongs to, when its branch doesn't settle it                                                | 1 point per commit                                                                    | Background, after the runs request                                                                                                                                                                                         |
@@ -119,6 +121,7 @@ Per hour, with the constant that sets each number:
 - **Polls, REST:** 1 per changed listing page. Polls run at GitHub's poll interval, at most one per `MIN_POLL_INTERVAL_SECS`, so 60 scheduled polls an hour. Each Refresh adds one, with its check status request.
 - **Check status, GraphQL:** polls × 1 point per started 100 pull requests (`STATE_CHUNK`). Anything from 1 to 100 costs 60 points an hour, and 101 to 200 costs 120. A hidden window costs none.
 - **Branch check, GraphQL:** 4 runs (`CHECK_INTERVAL`) × 1 point per started 100 merged pull requests (`STATE_CHUNK`), plus a run at once when check status or a CI lookup learns that one of the user's was merged. A branch known to exist is asked about again only while an Auto-done rule that is On can match the user's merged pull requests. A run with nothing to ask sends nothing.
+- **Workflow wait check, GraphQL:** 12 runs an hour (`CHECK_INTERVAL`) × 1 point, whatever the size of the inbox. Each Refresh adds one. None while Your PRs is Off in the sidebar.
 - **Full checks, GraphQL:** per request of up to `QUERY_CHUNK` (10) threads, 1 point for up to 3 pull requests, 2 for up to 5, 3 for up to 7, 4 for 8 or 9, and 4 or 5 for 10. Updates that arrive in different polls cannot share a request, so each poll with any costs at least 1 point.
 - **Earlier pages, GraphQL:** up to `MAX_EARLIER_PAGES` more requests per batch, of `EARLIER_PAGE_ITEMS` items per thread, for busy or never-read threads.
 - **Full checks for Auto-done, GraphQL:** an open read thread that a rule may cover gets a full check after its state check, at the full check price, and earlier pages when it is busy. With no rule On there are none.
