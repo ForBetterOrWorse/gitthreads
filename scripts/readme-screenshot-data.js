@@ -16,7 +16,7 @@
     return date.toISOString();
   };
 
-  // Identicons from the mock server's generator, by login. `docs/readme-screenshots.md` shows how the page gets them.
+  // Identicons from the mock server's generator, by login. The capture config puts them on the page.
   const avatar = (login) => window.__avatars[login];
   const person = (login) => ({ login, avatarUrl: avatar(login), isBot: false, association: 'member' });
   const me = person('rhale');

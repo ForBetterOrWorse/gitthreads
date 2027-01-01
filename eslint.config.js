@@ -58,6 +58,13 @@ export default tseslint.config(
     },
   },
   {
+    // Functions passed to `page.evaluate` run in the browser.
+    files: ['scripts/readme-screenshots/capture.config.mjs'],
+    languageOptions: {
+      globals: { localStorage: 'readonly', window: 'readonly' },
+    },
+  },
+  {
     files: ['scripts/browser-stub.js', 'scripts/readme-screenshot-data.js'],
     languageOptions: {
       sourceType: 'script',

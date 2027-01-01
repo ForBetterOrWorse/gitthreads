@@ -2,7 +2,7 @@
 
 This doc says how GitThreads handles a failure: who started the work, what kind of failure it is, who retries, and where the user sees it. Read it before adding a request, an action, or an error message.
 
-Three things live elsewhere. The wording is in the copy catalog (`src/components/feedback/github-errors.ts`). Which component, color, and position a message gets is in `.claude/rules/ui.md`, under "Errors". Every wait, interval, and retry count is in `docs/fetch-strategy.md`.
+Two things live elsewhere. The wording is in the copy catalog (`src/components/feedback/github-errors.ts`). Every wait, interval, and retry count is in `docs/fetch-strategy.md`.
 
 ## The model
 
@@ -45,6 +45,25 @@ These hold across the app (`docs/adr/2026-12-05-retry-limits.md`, `docs/adr/2026
 - **The user's own action shows its result beside the control they pressed.** A triage press and Restart to update GitThreads have no control that stays on screen, so their results show in a dismissible app banner. Restart to update on the About page uses that same banner, so one failure never shows twice.
 - **The app never repeats an action the user started.** A failed Delete branch or Delete merged branches waits for the user. The action queue is the exception (see "Queued actions").
 - **Errors carry fixed text, never a response body** (`docs/architecture.md`, "GitHub access"). The exception is GitHub's own message when it refuses a branch delete, because that message names the rule that blocked it.
+
+## How a message looks
+
+What the user can still see picks the component:
+
+- **The pane's main content is missing: `MissingContent`.** A blankslate takes its place, so the user sees what is missing and why, not an alarm over an empty pane.
+- **One section is missing while the rest shows: a section banner (`MessageBanner`).** A bordered, non-flush banner takes the section's place. Its box marks what the error covers without making a secondary section, such as PR checks, look like the pane's subject. A centered blankslate there competes with the content that loaded, and a borderless inline message does not show which part failed.
+- **Content shown, refresh failed: one warning box at the top of the content (`MessageBanner`).** The box is bordered and sits inside the content it qualifies, below the pane's header, not flush across the pane.
+- **The user's own action failed: a message next to the control.** A button, form, or dialog keeps its own inline message or banner. A triage action has no one control to stand beside, because the press may come from a row button that disappears on hover-out, the bulk bar, the pane header, or a key. Its result is an app banner, except a refusal about the open thread alone, which the pane's new-updates banner states.
+
+These rules hold for every message:
+
+- **Copy, banner color, and action come from the catalog.** `describeGithubError` also covers a user's action that fails with a GitHub error kind. The component maps action ids to handlers and passes the result to `MissingContent` or `MessageBanner` (`src/components/feedback/`). Both are presentational and also serve states that are not errors.
+- **A failed read is a warning, not red.** This follows Primer's [degraded-experience pattern](https://primer.style/product/ui-patterns/degraded-experiences/) over its Banner guidelines. Red is only for missing content that waits on the user's Try again.
+- **Three banner levels.** An app banner spans the window and is about the whole app (`AppBanners`). A pane banner spans one pane flush at its top and is about that pane's content. A section banner is a bordered box in one section's place and is about that section only. No banner spans two panes, so a banner's extent tells the reader its scope.
+- **A pane shows one message at a time,** because a strip and a box stacked at once read as two banners. The conversation pane's only pane banner is new updates, and errors go in boxes inside the content. New updates win over the refresh error box: they already say the copy on screen isn't current, and loading them fetches again, so the box shows only if that fetch fails too. When the user's Done or Read on the open thread is refused because of those updates, the same banner turns into the warning instead of a second message appearing.
+- **One action at most, and only when it can help.** Two ways out make the reader choose, and the header already has Open on GitHub.
+- **An action the app never repeats, such as Delete branch, stays in place during a wait it can outlast** (offline, a rate limit, a server error), then gives way to a link when its presses run out. During the wait it is `aria-disabled`, and the message beside it says when it will work, linked by `aria-describedby`.
+- **Never put the reason a button is unavailable only in a tooltip,** which a screen reader user may not reach and a sighted user has to hover to find. The exception is offline and a rate limit, which the app banner already states for the whole window: a button that needs GitHub is unavailable before any press, with the reason in its tooltip alone.
 
 ## Offline or out of reach
 
