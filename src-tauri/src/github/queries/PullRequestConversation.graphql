@@ -116,6 +116,8 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
           DEPLOYMENT_ENVIRONMENT_CHANGED_EVENT
           ISSUE_COMMENT_PINNED_EVENT
           ISSUE_COMMENT_UNPINNED_EVENT
+          ARCHIVED_EVENT
+          UNARCHIVED_EVENT
           # PROJECT_EVENT_TYPES
         ]
       ) {
@@ -638,6 +640,24 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             lockReason
           }
           ... on UnlockedEvent {
+            id
+            createdAt
+            actor {
+              __typename
+              login
+              avatarUrl
+            }
+          }
+          ... on ArchivedEvent {
+            id
+            createdAt
+            actor {
+              __typename
+              login
+              avatarUrl
+            }
+          }
+          ... on UnarchivedEvent {
             id
             createdAt
             actor {

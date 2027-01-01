@@ -1,4 +1,5 @@
 import {
+  ArchiveIcon,
   ArrowRightIcon,
   BlockedIcon,
   CommentDiscussionIcon,
@@ -62,6 +63,8 @@ const EVENT_ICONS: Record<EventKind['event'], ReactNode> = {
   headRefRestored: <GitBranchIcon />,
   locked: <LockIcon />,
   unlocked: <KeyIcon />,
+  archived: <ArchiveIcon />,
+  unarchived: <ArchiveIcon />,
   autoMergeEnabled: <GitPullRequestIcon />,
   autoMergeDisabled: <GitPullRequestIcon />,
   transferred: <ArrowRightIcon />,

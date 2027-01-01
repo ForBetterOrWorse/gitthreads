@@ -1847,6 +1847,9 @@ pub enum EventKind {
         reason: Option<LockReason>,
     },
     Unlocked,
+    /// The pull request was archived.
+    Archived,
+    Unarchived,
     /// Auto-merge was turned on. The actor is the user who turned it on.
     AutoMergeEnabled {
         method: AutoMergeMethod,

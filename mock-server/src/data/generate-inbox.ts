@@ -366,7 +366,7 @@ export type MockConversationOnlyItem =
   | ({ type: 'referenced' } & MockCommitReference)
   | ({ type: 'head-ref-deleted' | 'head-ref-restored' } & MockHeadRefChange)
   | ({ type: 'locked' } & MockLock)
-  | ({ type: 'unlocked' | 'auto-merge-enabled' | 'auto-squash-enabled' | 'auto-rebase-enabled' | 'pinned' | 'unpinned' } & MockPlainEvent)
+  | ({ type: 'unlocked' | 'archived' | 'unarchived' | 'auto-merge-enabled' | 'auto-squash-enabled' | 'auto-rebase-enabled' | 'pinned' | 'unpinned' } & MockPlainEvent)
   | ({ type: 'auto-merge-disabled' } & MockAutoMergeDisabled)
   | ({ type: 'transferred' } & MockTransfer)
   | ({ type: 'marked-as-duplicate' | 'unmarked-as-duplicate' } & MockDuplicateMark)
@@ -411,6 +411,8 @@ const CONVERSATION_ONLY_TYPES: ReadonlySet<MockTimelineItem['type']> = new Set([
   'head-ref-restored',
   'locked',
   'unlocked',
+  'archived',
+  'unarchived',
   'auto-merge-enabled',
   'auto-squash-enabled',
   'auto-rebase-enabled',
@@ -2744,6 +2746,32 @@ function addDeploymentAndPinEvents(r: Random, threads: MockThread[]) {
   }
 }
 
+/** Offsets the seed of the stream `addArchiveEvents` draws from, so it never repeats another stream. */
+const ARCHIVE_SEED_OFFSET = 633_910_099;
+
+/**
+ * Adds an archive, sometimes undone, to some closed pull requests.
+ * It draws from its own random stream and its own ids, so every other part of the inbox stays the same for a seed.
+ */
+function addArchiveEvents(r: Random, threads: MockThread[]) {
+  let idCounter = 0;
+  const id = (prefix: string) => {
+    idCounter += 1;
+    return `${prefix}_kwDOar${String(idCounter).padStart(6, '0')}`;
+  };
+  for (const { conversation } of threads) {
+    if (conversation.kind !== 'pullRequest' || conversation.state === 'OPEN' || !r.chance(0.15)) {
+      continue;
+    }
+    const { timeline } = conversation;
+    const last = timeline.length > 0 ? timeline[timeline.length - 1].createdAt : conversation.createdAt;
+    const at = (step: number) => toIso(Date.parse(last) + step * SECOND_MS);
+    const actor = conversation.author.login;
+    const unarchived: MockConversationOnlyItem[] = r.chance(0.4) ? [{ type: 'unarchived', id: id('UA'), actor, createdAt: at(2) }] : [];
+    conversation.timeline = [...timeline, { type: 'archived', id: id('AR'), actor, createdAt: at(1) }, ...unarchived];
+  }
+}
+
 /** Offsets the seed of the stream `addLabelBursts` draws from, so it never repeats another stream. */
 const LABEL_BURST_SEED_OFFSET = 715_225_739;
 
@@ -4056,6 +4084,7 @@ export function generateInbox({ seed = 1, threadCount = 200, login, userId, team
   addBranchAndQueueEvents(createRandom(seed + BRANCH_AND_QUEUE_SEED_OFFSET), threads);
   addBlockingAndHousekeepingEvents(createRandom(seed + BLOCKING_SEED_OFFSET), threads);
   addDeploymentAndPinEvents(createRandom(seed + DEPLOYMENT_SEED_OFFSET), threads);
+  addArchiveEvents(createRandom(seed + ARCHIVE_SEED_OFFSET), threads);
   addLabelBursts(createRandom(seed + LABEL_BURST_SEED_OFFSET), threads);
   addRepositoryLabels(createRandom(seed + REPOSITORY_LABELS_SEED_OFFSET), threads);
   const failing = addPullRequestChecks(createRandom(seed + PULL_REQUEST_CHECKS_SEED_OFFSET), ctx, threads);

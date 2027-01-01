@@ -26,7 +26,7 @@ pub const REVIEW_COMMENT_LIMIT: i64 = 50;
 /// The output format of the normalizers. A cached conversation written in another format is fetched
 /// again, so bump this whenever an old cached payload would show less than a fresh fetch, or
 /// something wrong.
-pub const CONVERSATION_FORMAT: i64 = 26;
+pub const CONVERSATION_FORMAT: i64 = 27;
 /// The reply count the discussion query fetches per comment. A comment with more shows "More on
 /// GitHub".
 pub const DISCUSSION_REPLY_LIMIT: i64 = 50;
@@ -989,6 +989,8 @@ fn event_kind(timeline: &TimelineOf, node: &mut RawNode) -> Option<EventKind> {
             },
         },
         "UnlockedEvent" => EventKind::Unlocked,
+        "ArchivedEvent" => EventKind::Archived,
+        "UnarchivedEvent" => EventKind::Unarchived,
         "AutoMergeEnabledEvent" => EventKind::AutoMergeEnabled {
             method: AutoMergeMethod::Merge,
         },
