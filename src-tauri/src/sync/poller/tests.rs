@@ -309,6 +309,7 @@ struct Harness {
     sleeps: mpsc::UnboundedReceiver<Duration>,
     release: mpsc::UnboundedSender<()>,
     screen: watch::Sender<bool>,
+    your_prs: watch::Sender<Option<bool>>,
     clock: Arc<SkewedClock>,
 }
 
@@ -346,6 +347,7 @@ impl Harness {
             mock_mode: true,
         }));
         let screen = watch::Sender::new(false);
+        let your_prs = watch::Sender::new(None);
         let notify = Arc::clone(&recorder);
         let auth = Auth::new(
             &mock_config(api_url),
@@ -371,11 +373,13 @@ impl Harness {
             action_tick: SyncTick::default(),
             status_check_wake: Arc::new(Notify::new()),
             window_visible: watch::Sender::new(true).subscribe(),
+            your_prs_shown: your_prs.subscribe(),
             screen_locked: screen.subscribe(),
             clock: Arc::clone(&clock) as Arc<dyn Clock>,
         };
         Self {
             screen,
+            your_prs,
             clock,
             _tmp: tmp,
             credentials,
@@ -3056,6 +3060,167 @@ async fn should_keep_the_early_branch_check_until_a_request_goes_out() {
 
     assert_eq!(branch_requests(&server).await, 0);
     assert!(syncer.branch_check_due);
+}
+
+/// A `WorkflowWaits` answer with one pull request of the user's whose workflow waits.
+fn workflow_wait_answer() -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_json(
+        json!({"data": {"viewer": {"pullRequests": {"nodes": [{
+            "number": 7, "title": "Fix login", "isCrossRepository": true, "headRefName": "fix",
+            "headRefOid": "abc", "viewerDidAuthor": true,
+            "author": {"__typename": "User", "login": "mockuser", "avatarUrl": "https://a/m"},
+            "authorAssociation": "MEMBER", "state": "OPEN", "isDraft": false,
+            "baseRepository": {"viewerPermission": "WRITE"},
+            "waitRepository": {
+                "name": "r", "nameWithOwner": "o/r", "url": "https://github.com/o/r",
+                "isPrivate": false,
+                "owner": {"__typename": "Organization", "login": "o", "avatarUrl": "https://a/o"},
+            },
+            "commits": {"nodes": [{"commit": {"checkSuites": {"nodes": [
+                {"conclusion": "ACTION_REQUIRED", "createdAt": "2026-11-16T06:00:00Z"},
+            ]}}}]},
+        }]}}}}),
+    )
+}
+
+async fn mount_workflow_waits(server: &MockServer, respond: impl wiremock::Respond + 'static) {
+    Mock::given(method("POST"))
+        .and(path("/graphql"))
+        .and(body_partial_json(json!({"operationName": "WorkflowWaits"})))
+        .respond_with(respond)
+        .mount(server)
+        .await;
+}
+
+async fn workflow_wait_requests(server: &MockServer) -> usize {
+    server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|request| {
+            serde_json::from_slice::<Value>(&request.body)
+                .is_ok_and(|body| body["operationName"] == "WorkflowWaits")
+        })
+        .count()
+}
+
+fn report_your_prs(harness: &Harness, shown: bool) {
+    workflow_waits::set_your_prs_shown(&harness.your_prs, &harness.shared.db, shown).unwrap();
+}
+
+fn stored_waits(harness: &Harness) -> i64 {
+    harness.query("SELECT COUNT(*) FROM thread WHERE workflow_wait = 1 AND is_done = 0")
+}
+
+#[tokio::test]
+async fn should_check_workflow_waits_only_while_your_prs_is_on() {
+    let server = start_server().await;
+    mount_single_page_inbox(&server, &[], "\"e1\"").await;
+    mount_workflow_waits(&server, workflow_wait_answer()).await;
+    let mut harness = Harness::new(&server.uri());
+    harness.shared.window_visible = watch::Sender::new(false).subscribe();
+    let mut syncer = harness.syncer();
+
+    tick(&mut syncer).await;
+    assert_eq!(workflow_wait_requests(&server).await, 0, "no report yet");
+
+    report_your_prs(&harness, true);
+    tick(&mut syncer).await;
+    tick(&mut syncer).await;
+    assert_eq!(
+        workflow_wait_requests(&server).await,
+        1,
+        "inside the interval"
+    );
+    assert_eq!(stored_waits(&harness), 1);
+
+    report_your_prs(&harness, true);
+    tick(&mut syncer).await;
+    assert_eq!(workflow_wait_requests(&server).await, 1, "repeated report");
+
+    report_your_prs(&harness, false);
+    assert_eq!(stored_waits(&harness), 0);
+    tick(&mut syncer).await;
+    assert_eq!(workflow_wait_requests(&server).await, 1, "turned off");
+
+    report_your_prs(&harness, true);
+    tick(&mut syncer).await;
+    assert_eq!(workflow_wait_requests(&server).await, 2, "turned on again");
+    assert_eq!(stored_waits(&harness), 1);
+}
+
+#[tokio::test]
+async fn should_alert_once_for_a_workflow_wait_that_began_before_the_last_sync() {
+    let server = start_server().await;
+    mount_single_page_inbox(&server, &[], "\"e1\"").await;
+    mount_workflow_waits(&server, workflow_wait_answer()).await;
+    let harness = Harness::new(&server.uri());
+    harness.put_poll_state(&PollState {
+        last_success_at: Some("2026-11-16T07:00:00Z".to_owned()),
+        ..PollState::default()
+    });
+    harness.mark_first_sync_done();
+    {
+        let db = lock_db(&harness.shared.db);
+        let conn = db.as_ref().unwrap();
+        alert_rules::set(conn, AlertScope::Group, alert_rules::YOUR_PRS, true).unwrap();
+    }
+    report_your_prs(&harness, true);
+    let mut syncer = harness.syncer();
+
+    tick(&mut syncer).await;
+    syncer.last_workflow_wait_check = None;
+    tick(&mut syncer).await;
+
+    assert_eq!(workflow_wait_requests(&server).await, 2);
+    assert_eq!(
+        harness.recorder.alert_batches(),
+        vec![vec![AlertItem {
+            thread_id: "workflow-wait:o/r#7".to_owned(),
+            kind: AlertKind::WorkflowsNeedApproval,
+            title: "Fix login".to_owned(),
+        }]]
+    );
+}
+
+#[tokio::test]
+async fn should_check_workflow_waits_for_a_refresh_inside_the_interval() {
+    for work in [Work::RefreshCheck, Work::Reconcile] {
+        let server = start_server().await;
+        mount_single_page_inbox(&server, &[], "\"e1\"").await;
+        mount_workflow_waits(&server, workflow_wait_answer()).await;
+        let harness = Harness::new(&server.uri());
+        report_your_prs(&harness, true);
+        let mut syncer = harness.syncer();
+        tick(&mut syncer).await;
+
+        syncer.refresh_requested = true;
+        let result = syncer.run_work(work).await;
+        assert!(matches!(syncer.settle(result).await, Next::Continue(_)));
+
+        assert_eq!(workflow_wait_requests(&server).await, 2, "{work:?}");
+    }
+}
+
+#[tokio::test]
+async fn should_not_store_a_workflow_wait_answered_after_your_prs_was_turned_off() {
+    let server = start_server().await;
+    mount_single_page_inbox(&server, &[], "\"e1\"").await;
+    let harness = Harness::new(&server.uri());
+    report_your_prs(&harness, true);
+    let switch = harness.your_prs.clone();
+    mount_workflow_waits(&server, move |_: &wiremock::Request| {
+        switch.send_replace(Some(false));
+        workflow_wait_answer()
+    })
+    .await;
+    let mut syncer = harness.syncer();
+
+    tick(&mut syncer).await;
+
+    assert_eq!(workflow_wait_requests(&server).await, 1);
+    assert_eq!(stored_waits(&harness), 0);
 }
 
 #[tokio::test]

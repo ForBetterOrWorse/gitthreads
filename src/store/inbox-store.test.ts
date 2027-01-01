@@ -53,6 +53,7 @@ function makeThread(id: string, overrides: Partial<Thread> = {}): Thread {
     notificationIds: [id],
     canUnsubscribe: true,
     failedWorkflows: [],
+    workflowsNeedApproval: false,
     openedByBot: false,
     subjectState: null,
     isDraft: false,
@@ -234,6 +235,53 @@ describe('inbox store', () => {
 
         expect(await rowAfterSync(commented)).toEqual({ ...failed, checkStatus: 'passing' });
         expect(useInboxStore.getState().newItemCount()).toBe(1);
+      });
+    });
+
+    describe('with workflows that need approval', () => {
+      const pullRequest = makeThread('a', { subjectType: 'PullRequest', subjectState: 'open', unread: true });
+      const waiting = { ...pullRequest, workflowsNeedApproval: true };
+
+      async function syncOver(shownRow: Thread, incoming: Thread) {
+        await start(() => [incoming]);
+        useInboxStore.setState({ threads: [shownRow] });
+        await emitSync();
+        await vi.waitFor(() => expect(useInboxStore.getState().incoming).toEqual([incoming]));
+      }
+
+      it('should hold a new wait as new activity, even one older than the row', async () => {
+        await syncOver(pullRequest, waiting);
+
+        expect(useInboxStore.getState().threads).toEqual([pullRequest]);
+        expect(useInboxStore.getState().hasNewUpdates('a')).toBe(true);
+      });
+
+      it('should clear the wait at once when it ends', async () => {
+        await syncOver(waiting, pullRequest);
+
+        expect(useInboxStore.getState().threads).toEqual([pullRequest]);
+        expect(useInboxStore.getState().newItemCount()).toBe(0);
+      });
+
+      it('should keep the wait on screen while a new comment is held', async () => {
+        await syncOver(waiting, { ...pullRequest, updates: ['commented'], activityAt: '2026-02-01T00:00:00Z' });
+
+        expect(useInboxStore.getState().threads).toEqual([waiting]);
+      });
+
+      it('should announce a wait that joins a row whose update was already announced', async () => {
+        const announce = vi.spyOn(announcer, 'announce').mockImplementation(() => {});
+        const commented: Thread = { ...pullRequest, updates: ['commented'], activityAt: '2026-02-01T00:00:00Z' };
+        let next = commented;
+        await start(() => [next]);
+        useInboxStore.setState({ threads: [pullRequest] });
+        await emitSync();
+        await vi.waitFor(() => expect(announce).toHaveBeenCalledTimes(1));
+
+        next = { ...commented, workflowsNeedApproval: true };
+        await emitSync();
+
+        await vi.waitFor(() => expect(announce).toHaveBeenCalledTimes(2));
       });
     });
 

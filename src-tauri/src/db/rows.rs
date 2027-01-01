@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use crate::dto::{NewSince, Thread, UpdateKind};
+use crate::dto::{NewSince, SubjectState, Thread, UpdateKind};
 
 /// The key of the row the thread aliased `t` belongs to, as SQL: `owner/repo#number` for a pull
 /// request's own notification and the CI notifications of its runs, the thread id for every other.
@@ -90,6 +90,8 @@ pub(crate) struct Member {
     pub thread: Thread,
     pub standing: Standing,
     pub is_run: bool,
+    /// A row the app made for workflows that wait for approval.
+    pub is_workflow_wait: bool,
     /// Whether the checks of the run's pull request passed since, or the pull request is merged or
     /// closed.
     pub settled: bool,
@@ -340,6 +342,8 @@ fn row(mut members: Vec<Member>, listing: Listing) -> Option<Thread> {
     thread.branch_deletable = live.iter().any(|member| member.thread.branch_deletable);
     thread.is_from_viewer_pr = live.iter().any(|member| member.thread.is_from_viewer_pr);
     thread.failed_workflows = failed_workflows;
+    thread.workflows_need_approval = thread.subject_state == Some(SubjectState::Open)
+        && live.iter().any(|member| member.is_workflow_wait);
     thread.ci_outcome = None;
     Some(thread)
 }
@@ -445,6 +449,76 @@ mod tests {
     fn queue_done(conn: &Connection, id: &str) {
         action_queue::set_wanted(conn, id, Wanted::Done, Origin::User, Timestamp::UNIX_EPOCH)
             .unwrap();
+    }
+
+    /// A wait for workflow approval on the same pull request, as the app stores it.
+    fn wait(conn: &Connection) {
+        run(conn, "wait", "Build", "failure", "07:00");
+        set(
+            conn,
+            "wait",
+            "workflow_wait = 1, ci_outcome = NULL, ci_from_viewer_pr = 1,
+             subject_title = 'Own title'",
+        );
+    }
+
+    #[test]
+    fn should_say_a_row_needs_approval_while_its_open_pull_request_has_a_live_wait() {
+        type Setup = fn(&Connection);
+        // Name, setup, unread, and whether the workflows need approval.
+        let cases: [(&str, Setup, bool, bool); 5] = [
+            ("a wait alone", wait, true, true),
+            (
+                "a wait and the own notification",
+                |conn| {
+                    own(conn, "06:00");
+                    wait(conn);
+                },
+                true,
+                true,
+            ),
+            (
+                "a read wait",
+                |conn| {
+                    wait(conn);
+                    mark_read_local(conn, &["wait".to_owned()], &at("08:00")).unwrap();
+                },
+                false,
+                true,
+            ),
+            (
+                "a merged pull request",
+                |conn| {
+                    wait(conn);
+                    set(conn, "wait", "subject_state = 'merged'");
+                },
+                false,
+                false,
+            ),
+            (
+                "a bookmarked Done wait",
+                |conn| {
+                    wait(conn);
+                    bookmark(conn, "wait");
+                    done(conn, "wait");
+                },
+                true,
+                false,
+            ),
+        ];
+        for (name, setup, unread, needs_approval) in cases {
+            let (_dir, conn) = temp_db();
+            setup(&conn);
+
+            let rows = list_for_ui(&conn).unwrap();
+
+            assert_eq!(rows.len(), 1, "{name}");
+            let row = &rows[0];
+            assert_eq!(row.unread, unread, "{name}: unread");
+            assert!(row.is_from_viewer_pr, "{name}: from the viewer's PR");
+            assert_eq!(row.workflows_need_approval, needs_approval, "{name}");
+            assert!(!row.updates.contains(&UpdateKind::WorkflowFailed), "{name}");
+        }
     }
 
     struct Expected {

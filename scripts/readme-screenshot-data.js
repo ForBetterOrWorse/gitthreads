@@ -104,6 +104,7 @@
       notificationIds: [id],
       canUnsubscribe: true,
       failedWorkflows: [],
+      workflowsNeedApproval: false,
       repoFullName: fullName,
       orgLogin,
       orgAvatarUrl: orgs[orgLogin] ?? me.avatarUrl,

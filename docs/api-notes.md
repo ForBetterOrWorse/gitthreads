@@ -308,6 +308,15 @@ Probed on two repositories with GitHub Actions and a third-party app (observed 2
 - A GitHub Actions check's label on the PR page is `<workflow name> / <check name> (<event>)`. The workflow name is `checkSuite.workflowRun.workflow.name`, and the event is `checkSuite.workflowRun.event`.
 - Not captured: `QUEUED`, `WAITING`, `REQUESTED`, and `PENDING` statuses, the conclusions `TIMED_OUT`, `STARTUP_FAILURE`, `ACTION_REQUIRED`, and `STALE`, `StatusContext` states other than `SUCCESS`, a null rollup, and more than 100 contexts.
 
+### Workflow approval waits (`WorkflowWaits`)
+
+Observed 2027-01-01:
+
+- A run held for a maintainer's approval is a check suite with `status: COMPLETED`, `conclusion: ACTION_REQUIRED`, and no check runs.
+- When every workflow of a commit waits, its `statusCheckRollup` is `null`, so the combined check result can't show the wait.
+- `viewer.pullRequests(first: 50, states: OPEN)` with each head commit's check suites cost 1 point (`rateLimit { cost }`). With `first: 100` it cost 2.
+- Not observed: how soon GitHub reports a wait, or how soon an approval clears it.
+
 ### Issue and pull request details
 
 `CommentRevisions` reads the versions of an edited text through `userContentEdits`, newest first. `diff` is the whole Markdown text of a version, despite its name, and the last one is the text as first posted when `includesCreatedEdit` is true (public repositories, observed 2027-01-01).
@@ -487,6 +496,7 @@ The "Basis" column says where a price comes from:
 | `StateBatch`, up to 100 threads                                               | 1 or 2 points: 1 for up to 74 threads, 2 for 76 to 100                                                                                                                                                                          | Formula  |
 | `BranchBatch`, up to 100 pull requests                                        | 1 point                                                                                                                                                                                                                         | Formula  |
 | `CheckStatusBatch`, up to 100 pull requests                                   | 1 point                                                                                                                                                                                                                         | Formula  |
+| `WorkflowWaits`, 50 pull requests                                             | 1 point                                                                                                                                                                                                                         | Measured |
 | `BranchPullRequestsBatch`, up to 100 branches                                 | 1 point                                                                                                                                                                                                                         | Formula  |
 | `CommitPullRequests`                                                          | 1 point                                                                                                                                                                                                                         | Formula  |
 | `DeleteRef`                                                                   | Unknown: the mutation does not ask for `rateLimit`                                                                                                                                                                              | Unknown  |
@@ -508,6 +518,7 @@ GitHub prices a query by the number of requests needed to fill its connections, 
 | `StateBatch`               | `labels` and `rules`, per pull request                                                                                                                                  | Up to 200         | 1 or 2 |
 | `BranchBatch`              | `rules`, per pull request                                                                                                                                               | Up to 100         | 1      |
 | `CheckStatusBatch`         | `commits`, per pull request                                                                                                                                             | Up to 100         | 1      |
+| `WorkflowWaits`            | `pullRequests` (1), and `commits` and `checkSuites` for each of 50 pull requests (100)                                                                                  | 101               | 1      |
 | `BranchPullRequestsBatch`  | `pullRequests`, per branch                                                                                                                                              | Up to 100         | 1      |
 | `PullRequestChecks`        | `contexts` (1), `rules` of the base branch (1), `entries` of the stack (1), and `rules` on each of 100 entries (100)                                                    | 103               | 1      |
 | `PullRequestDetails`       | `assignedActors`, `reviewRequests`, `latestReviews`, `latestOpinionatedReviews`, `projectItems`, `closingIssuesReferences`                                              | 6                 | 1      |

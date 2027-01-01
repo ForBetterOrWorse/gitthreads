@@ -28,11 +28,13 @@ import {
   pullRequestShape,
   nodeId,
   revisionsShape,
+  workflowWaitShape,
 } from './graphql-shapes';
 
 export const SLOW_DELAY_MS = 3000;
 const INITIAL_RATE_LIMIT = 5000;
 const SEARCH_LIMIT = 5;
+const WAIT_PAGE_SIZE = 50;
 
 const PROJECT_ITEMS = 'projectItems(first: 20) {';
 /** The parts of a query that only a token with `read:project` may send: the project events of a conversation, and the project items of its details. */
@@ -495,6 +497,17 @@ function branchPullRequestsAnswer(state: MockState, inbox: MockInbox, query: str
   return { data, errors };
 }
 
+/** Answers `WorkflowWaits`: the signed-in user's open pull requests, most recently updated first. */
+function workflowWaitNodes(inbox: MockInbox) {
+  const { login } = inbox.user;
+  return pullRequestsOf(inbox)
+    .filter(({ conversation }) => conversation.state === 'OPEN' && conversation.author.login === login)
+    .map((entry) => ({ ...entry, updatedAt: entry.conversation.updatedAt ?? entry.thread?.notification.updated_at ?? entry.conversation.createdAt }))
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .slice(0, WAIT_PAGE_SIZE)
+    .map(({ repository, conversation }) => workflowWaitShape(repository, conversation, login));
+}
+
 function bearerToken(request: Request): string | null {
   const header = request.headers.get('authorization');
   if (!header) {
@@ -643,5 +656,7 @@ export function createGraphqlHandlers(state: MockState, { sleep = defaultSleep }
     registerBatch('BranchPullRequestsBatch', (inbox, query, variables) => branchPullRequestsAnswer(state, inbox, query, variables)),
   ];
 
-  return [...[...repositoryOperations, findDiscussion, deleteRef].map(handle), ...batches];
+  const workflowWaits = register('WorkflowWaits', 'query', (account, _query, _variables, extra) => HttpResponse.json({ data: { viewer: { pullRequests: { nodes: workflowWaitNodes(state.accounts[account].inbox) } }, ...extra } }));
+
+  return [...[...repositoryOperations, findDiscussion, deleteRef].map(handle), ...batches, workflowWaits];
 }

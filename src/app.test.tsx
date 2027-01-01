@@ -36,7 +36,7 @@ describe('App', () => {
     useSessionStore.setState({ session: null });
     useInboxStore.setState({ loaded: false, snapshot: null, threads: [] });
     useRestoreStore.setState(useRestoreStore.getInitialState(), true);
-    usePreferencesStore.setState({ singleKeyShortcuts: false, colorMode: 'auto' });
+    usePreferencesStore.setState({ singleKeyShortcuts: false, colorMode: 'auto', sidebarRows: {} });
     useViewStore.setState({ screen: 'inbox', settingsSection: 'general', openId: null });
   });
 
@@ -58,6 +58,17 @@ describe('App', () => {
     render(<App />);
 
     await waitFor(() => expect(setHidden).toHaveBeenCalledWith({ hidden: false }));
+  });
+
+  it('should report whether Your PRs is on when signed in, and again when it is turned off', async () => {
+    const report = vi.fn();
+    installTauriMocks({ get_launch_state: ready, get_session: () => signedIn, get_inbox: () => inbox, set_your_prs_shown: report });
+    render(<App />);
+    await waitFor(() => expect(report).toHaveBeenCalledWith({ shown: true }));
+
+    act(() => usePreferencesStore.getState().setSidebarRows([{ id: 'group:your-prs', on: false }]));
+
+    await waitFor(() => expect(report).toHaveBeenLastCalledWith({ shown: false }));
   });
 
   it('should show the GitHub sign-in when signed out', async () => {

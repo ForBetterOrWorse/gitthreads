@@ -1831,7 +1831,7 @@ mod tests {
                 None,
                 "PullRequest",
                 false,
-                Some(threads::mark_done_on_github_in_tx),
+                Some(|tx, ids| threads::mark_done_on_github_in_tx(tx, ids)),
             ),
         ];
         for case in cases {

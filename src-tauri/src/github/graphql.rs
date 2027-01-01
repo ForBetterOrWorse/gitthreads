@@ -16,7 +16,7 @@ use crate::classify::attention::is_after;
 use crate::classify::{ActivityEvent, ActivityFacts, HeadCommit, ReviewState, StateChange};
 use crate::diagnostics::event::{Api as LoggedApi, GqlErrorType};
 use crate::dto::{
-    AuthorAssociation, CloseReason, SubjectState, ThreadCheckStatus, normalize_bot_login,
+    AuthorAssociation, CloseReason, OwnerType, SubjectState, ThreadCheckStatus, normalize_bot_login,
 };
 
 /// The page fragments of an issue's and a pull request's timeline, shared by the first read and the
@@ -55,6 +55,11 @@ const PULL_REQUEST_CHECK_STATUS_FIELDS: &str =
 const COMMIT_PULL_REQUEST_FIELDS: &str = include_str!("queries/CommitPullRequestFields.graphql");
 const COMMIT_PULL_REQUESTS: &str = concat!(
     include_str!("queries/CommitPullRequests.graphql"),
+    "\n",
+    include_str!("queries/CommitPullRequestFields.graphql"),
+);
+const WORKFLOW_WAITS: &str = concat!(
+    include_str!("queries/WorkflowWaits.graphql"),
     "\n",
     include_str!("queries/CommitPullRequestFields.graphql"),
 );
@@ -1038,6 +1043,37 @@ impl GitHubClient {
             .await?;
         split_batch("CheckStatusBatch", items, response, alias_check_status)
     }
+
+    /// Finds the user's open pull requests, among the most recently updated, whose workflows wait
+    /// for a maintainer's approval and whose base repository the user can write to. An answer with
+    /// errors keeps the pull requests GitHub could read.
+    pub async fn workflow_waits(
+        &self,
+        token: &SecretString,
+    ) -> Result<WorkflowWaits, RequestError> {
+        const OPERATION: &str = "WorkflowWaits";
+        let response = self
+            .send_graphql(OPERATION, WORKFLOW_WAITS, json!({}), token)
+            .await?;
+        let complete = response.errors.is_empty();
+        let Some(data) = response.data else {
+            if complete {
+                return Err(unexpected_body());
+            }
+            let error = map_errors(response.errors);
+            record_failure(LoggedApi::Graphql, OPERATION, &error, Some(200));
+            return Err(error);
+        };
+        let data: WorkflowWaitsData = decode_value(OPERATION, data)?;
+        let waits = data
+            .viewer
+            .pull_requests
+            .into_items()
+            .into_iter()
+            .filter_map(WaitPullRequest::into_wait)
+            .collect();
+        Ok(WorkflowWaits { waits, complete })
+    }
 }
 
 /// What can change on an open pull request without a new notification.
@@ -1080,6 +1116,37 @@ pub struct LinkedPullRequest {
     pub number: i64,
     pub title: String,
     pub facts: StateFacts,
+}
+
+/// A pull request whose workflows GitHub holds until a maintainer approves them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkflowWait {
+    pub repository: WaitRepository,
+    pub pull_request: LinkedPullRequest,
+    /// The pull request's head commit id.
+    pub head_oid: String,
+    /// The newest `createdAt` among the waiting check suites.
+    pub since: String,
+}
+
+/// The repository of a pull request whose workflows wait for approval.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WaitRepository {
+    pub full_name: String,
+    pub name: String,
+    pub owner_login: String,
+    pub owner_avatar_url: String,
+    pub owner_type: OwnerType,
+    pub is_private: bool,
+    pub html_url: String,
+}
+
+/// The workflow approvals the user's pull requests wait for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkflowWaits {
+    pub waits: Vec<WorkflowWait>,
+    /// False when GitHub answered with an error, so a wait may be missing.
+    pub complete: bool,
 }
 
 /// The pull requests that use one branch as their head branch.
@@ -1160,6 +1227,93 @@ struct CommitPullRequest {
     head_ref_name: String,
     #[serde(flatten)]
     state: IssueState,
+}
+
+#[derive(Debug, Deserialize)]
+struct WorkflowWaitsData {
+    viewer: WaitViewer,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WaitViewer {
+    pull_requests: Nodes<WaitPullRequest>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WaitPullRequest {
+    #[serde(flatten)]
+    pull_request: CommitPullRequest,
+    /// The base repository, which GitHub types as nullable.
+    wait_repository: Option<WaitRepositoryNode>,
+    commits: Nodes<WaitCommitNode>,
+}
+
+impl WaitPullRequest {
+    /// `None` unless a workflow of the head commit waits and the user can write to the base
+    /// repository.
+    fn into_wait(self) -> Option<WorkflowWait> {
+        let since = items(Some(self.commits))
+            .into_iter()
+            .flat_map(|node| items(node.commit.check_suites))
+            .filter(|suite| suite.conclusion.as_deref() == Some("ACTION_REQUIRED"))
+            .map(|suite| suite.created_at)
+            .reduce(|newest, at| if is_after(&at, &newest) { at } else { newest })?;
+        let pull_request = BranchPullRequest::from(self.pull_request).pull_request;
+        if !pull_request.facts.can_write_base {
+            return None;
+        }
+        let repository = self.wait_repository?;
+        let head_oid = pull_request
+            .facts
+            .head_oid
+            .clone()
+            .expect("WorkflowWaits selects headRefOid, which is never null");
+        Some(WorkflowWait {
+            repository: WaitRepository {
+                full_name: repository.name_with_owner,
+                name: repository.name,
+                owner_login: repository.owner.login,
+                owner_avatar_url: repository.owner.avatar_url,
+                owner_type: OwnerType::from_api(&repository.owner.typename),
+                is_private: repository.is_private,
+                html_url: repository.url,
+            },
+            pull_request,
+            head_oid,
+            since,
+        })
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WaitRepositoryNode {
+    name: String,
+    name_with_owner: String,
+    url: String,
+    is_private: bool,
+    owner: Author,
+}
+
+#[derive(Debug, Deserialize)]
+struct WaitCommitNode {
+    commit: WaitCommit,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WaitCommit {
+    check_suites: Option<Nodes<WaitCheckSuite>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WaitCheckSuite {
+    /// `null` until the suite completes.
+    conclusion: Option<String>,
+    created_at: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1313,7 +1467,7 @@ struct DiscussionState {
     author_association: Option<String>,
 }
 
-/// The account that opened a thread.
+/// An account as GitHub names it: a thread's opener or a repository's owner.
 #[derive(Debug, Deserialize)]
 struct Author {
     #[serde(rename = "__typename")]

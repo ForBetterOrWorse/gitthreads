@@ -109,7 +109,7 @@ Some cases need a note:
 
 ## Ticks
 
-`pnpm mock:tick <kind> <account>` changes one account's inbox so its next poll sees new activity. Leave the account out to tick `mainuser` and `otheruser`, each with its own change. A `409` stops the run, so accounts earlier in the order keep their change. Every tick except `checks`, `draft`, `ci-passed`, `ci-merged`, and `own-merge` sets `unread: true`, gives the thread an `updated_at` later than every other thread, and changes the `ETag`. Those five change only a pull request, so the app learns of the change by asking about the pull request. As on GitHub, `DELETE` marks a thread done and read and keeps it in `all=true` listings, `is_done=true` lists only done threads, and `is_done=false` is ignored. A thread marked done leaves the done listing when a tick updates it.
+`pnpm mock:tick <kind> <account>` changes one account's inbox so its next poll sees new activity. Leave the account out to tick `mainuser` and `otheruser`, each with its own change. A `409` stops the run, so accounts earlier in the order keep their change. Every tick except `checks`, `draft`, `ci-passed`, `ci-merged`, `own-merge`, and `workflows-approved` sets `unread: true`, gives the thread an `updated_at` later than every other thread, and changes the `ETag`. Those six change only pull requests, so the app learns of the change by asking about the pull request. As on GitHub, `DELETE` marks a thread done and read and keeps it in `all=true` listings, `is_done=true` lists only done threads, and `is_done=false` is ignored. A thread marked done leaves the done listing when a tick updates it.
 
 | Kind                      | Effect                                                                                                                                                                                                                  |
 | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -132,11 +132,17 @@ Some cases need a note:
 | `ci-passed`               | Turns the first CI pull request's checks passing (`409` when it doesn't exist)                                                                                                                                          |
 | `ci-merged`               | Merges the CI-only pull request and keeps its branch (`409` when it doesn't exist or is already merged)                                                                                                                 |
 | `own-merge`               | The ticked account merges the first CI pull request and deletes its branch (`409` when it doesn't exist or is already merged)                                                                                           |
+| `workflows-approved`      | Approves the held workflows of every waiting pull request (`409` when none waits)                                                                                                                                       |
 
 The CI ticks act on two pull requests that `mainuser` and `otheruser` each opened, both starting with failing checks and a failed run:
 
 - **The first CI pull request** has its own notification and a CI notification. It is on the branch `feat/login-form` in `<account>/notes`. In `mainuser`'s default inbox it is #16.
 - **The CI-only pull request** has a CI notification and none of its own. It is "feat: export the list as CSV", on the branch `feat/export-csv` in `<account>/side-project`.
+
+Each of these accounts also has two open pull requests whose workflows wait for approval, so their rows are labeled "Needs your approval". Run `pnpm mock:tick workflows-approved <account>`, then press Refresh:
+
+- **The first CI pull request** loses the label.
+- **"feat: follow the system's dark mode"**, on the branch `feat/dark-mode` in `<account>/side-project`, has no notification, so it leaves the list.
 
 Each of these accounts also has an unread failed run that belongs to no pull request, because the account started it by hand from the Actions tab. It is "Publish workflow run failed for main branch". Find it in the sidebar under `<account>` > `side-project`, not in Your PRs. No tick changes it.
 

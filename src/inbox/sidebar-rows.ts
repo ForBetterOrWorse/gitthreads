@@ -26,7 +26,7 @@ export type SidebarShown = {
   owners: OwnerNode[];
 };
 
-function isOn(rows: SidebarRows, scope: AlertScope, key: string): boolean {
+export function isOn(rows: SidebarRows, scope: AlertScope, key: string): boolean {
   return isSidebarRowOn(rows, ruleId(scope, key));
 }
 

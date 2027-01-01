@@ -613,7 +613,24 @@ describe('CI ticks', () => {
     expect(await listing(instance.url)).toEqual(before);
   });
 
-  it.each(['ci-merged', 'own-merge'])('should answer a second %s with a conflict', async (kind) => {
+  it('should leave no pull request waiting after workflows-approved, and leave the notifications ETag as it was', async () => {
+    const instance = await start();
+    const waiting = async () => {
+      const { data } = await graphql(instance.url, 'WorkflowWaits', 'query WorkflowWaits { viewer { pullRequests { nodes { number } } } }', {});
+      const nodes = data.viewer.pullRequests.nodes as { commits: { nodes: { commit: { checkSuites: { nodes: unknown[] } } }[] } }[];
+      return nodes.filter((node) => node.commits.nodes[0].commit.checkSuites.nodes.length > 0).length;
+    };
+    const { etag } = await listing(instance.url);
+    expect(await waiting()).toBe(2);
+
+    const response = await tick(instance, 'workflows-approved');
+
+    expect(response.status).toBe(200);
+    expect(await waiting()).toBe(0);
+    expect((await listing(instance.url)).etag).toBe(etag);
+  });
+
+  it.each(['ci-merged', 'own-merge', 'workflows-approved'])('should answer a second %s with a conflict', async (kind) => {
     const instance = await start();
     await tick(instance, kind);
 

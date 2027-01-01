@@ -24,6 +24,7 @@ const APP_COMMANDS: &[&str] = &[
     "list_done_threads",
     "refresh_inbox",
     "check_now",
+    "set_your_prs_shown",
     "mark_read",
     "mark_unread",
     "mark_done",

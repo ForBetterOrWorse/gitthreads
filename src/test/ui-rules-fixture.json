@@ -61,7 +61,8 @@
       "unread": true,
       "unsubscribed": false,
       "updatedAt": "2026-11-16T06:00:00Z",
-      "updates": []
+      "updates": [],
+      "workflowsNeedApproval": false
     },
     {
       "activityAt": "2026-11-16T06:00:00Z",
@@ -117,7 +118,8 @@
       "unread": true,
       "unsubscribed": false,
       "updatedAt": "2026-11-16T06:00:00Z",
-      "updates": []
+      "updates": [],
+      "workflowsNeedApproval": false
     },
     {
       "activityAt": "2026-11-16T06:00:00Z",
@@ -160,7 +162,8 @@
       "unread": true,
       "unsubscribed": false,
       "updatedAt": "2026-11-16T06:00:00Z",
-      "updates": []
+      "updates": [],
+      "workflowsNeedApproval": false
     },
     {
       "activityAt": "2026-11-16T06:00:00Z",
@@ -208,7 +211,8 @@
       "updatedAt": "2026-11-16T06:00:00Z",
       "updates": [
         "workflow-failed"
-      ]
+      ],
+      "workflowsNeedApproval": false
     },
     {
       "activityAt": "2026-11-16T06:00:00Z",
@@ -264,7 +268,8 @@
       "unread": false,
       "unsubscribed": false,
       "updatedAt": "2026-11-16T06:00:00Z",
-      "updates": []
+      "updates": [],
+      "workflowsNeedApproval": false
     },
     {
       "activityAt": "2026-11-16T06:00:00Z",
@@ -332,7 +337,8 @@
       "unread": true,
       "unsubscribed": false,
       "updatedAt": "2026-11-16T06:00:00Z",
-      "updates": []
+      "updates": [],
+      "workflowsNeedApproval": false
     },
     {
       "activityAt": "2026-11-16T06:00:00Z",
@@ -375,7 +381,8 @@
       "unread": false,
       "unsubscribed": false,
       "updatedAt": "2026-11-16T06:00:00Z",
-      "updates": []
+      "updates": [],
+      "workflowsNeedApproval": false
     },
     {
       "activityAt": "2026-11-16T06:00:00Z",
@@ -418,7 +425,8 @@
       "unread": true,
       "unsubscribed": false,
       "updatedAt": "2026-11-16T06:00:00Z",
-      "updates": []
+      "updates": [],
+      "workflowsNeedApproval": false
     },
     {
       "activityAt": "2026-11-16T06:00:00Z",
@@ -466,7 +474,8 @@
       "updatedAt": "2026-11-16T06:00:00Z",
       "updates": [
         "workflow-failed"
-      ]
+      ],
+      "workflowsNeedApproval": false
     },
     {
       "activityAt": "2026-11-16T06:00:00Z",
@@ -522,7 +531,8 @@
       "unread": false,
       "unsubscribed": false,
       "updatedAt": "2026-11-16T06:00:00Z",
-      "updates": []
+      "updates": [],
+      "workflowsNeedApproval": false
     },
     {
       "activityAt": "2026-11-16T06:00:00Z",
@@ -566,7 +576,8 @@
       "unread": true,
       "unsubscribed": false,
       "updatedAt": "2026-11-16T06:00:00Z",
-      "updates": []
+      "updates": [],
+      "workflowsNeedApproval": false
     },
     {
       "activityAt": "2026-11-16T06:00:00Z",
@@ -622,7 +633,8 @@
       "unread": false,
       "unsubscribed": false,
       "updatedAt": "2026-11-16T06:00:00Z",
-      "updates": []
+      "updates": [],
+      "workflowsNeedApproval": false
     },
     {
       "activityAt": "2026-11-16T06:00:00Z",
@@ -665,7 +677,8 @@
       "unread": true,
       "unsubscribed": false,
       "updatedAt": "2026-11-16T06:00:00Z",
-      "updates": []
+      "updates": [],
+      "workflowsNeedApproval": false
     },
     {
       "activityAt": "2026-11-16T06:00:00Z",
@@ -708,7 +721,8 @@
       "unread": true,
       "unsubscribed": false,
       "updatedAt": "2026-11-16T06:00:00Z",
-      "updates": []
+      "updates": [],
+      "workflowsNeedApproval": false
     },
     {
       "activityAt": "2026-11-16T06:00:00Z",
@@ -751,7 +765,8 @@
       "unread": true,
       "unsubscribed": false,
       "updatedAt": "2026-11-16T06:00:00Z",
-      "updates": []
+      "updates": [],
+      "workflowsNeedApproval": false
     },
     {
       "activityAt": "2026-11-16T06:00:00Z",
@@ -794,7 +809,8 @@
       "unread": true,
       "unsubscribed": false,
       "updatedAt": "2026-11-16T06:00:00Z",
-      "updates": []
+      "updates": [],
+      "workflowsNeedApproval": false
     },
     {
       "activityAt": "2026-11-16T06:00:00Z",
@@ -837,7 +853,8 @@
       "unread": true,
       "unsubscribed": false,
       "updatedAt": "2026-11-16T06:00:00Z",
-      "updates": []
+      "updates": [],
+      "workflowsNeedApproval": false
     },
     {
       "activityAt": "2026-11-16T05:00:00Z",
@@ -880,7 +897,8 @@
       "unread": false,
       "unsubscribed": false,
       "updatedAt": "2026-11-16T06:00:00Z",
-      "updates": []
+      "updates": [],
+      "workflowsNeedApproval": false
     }
   ]
 }

@@ -35,7 +35,12 @@ canUnsubscribe: boolean,
  * The workflows with a failure that still needs attention, newest first. Only a pull request
  * row has any.
  */
-failedWorkflows: Array<string>, repoFullName: string, orgLogin: string, 
+failedWorkflows: Array<string>, 
+/**
+ * GitHub holds the pull request's workflows until a maintainer approves them. Only an open pull
+ * request row that is not Done can have it.
+ */
+workflowsNeedApproval: boolean, repoFullName: string, orgLogin: string, 
 /**
  * Empty when no sync has seen the thread since the avatar column was added.
  */

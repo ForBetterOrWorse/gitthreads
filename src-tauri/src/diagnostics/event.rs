@@ -132,6 +132,7 @@ words! { CheckKind {
     CheckStatus => "check_status",
     CiRun => "ci_run",
     Deployment => "deployment",
+    WorkflowWait => "workflow_wait",
 } }
 words! {
     /// Why an activity check run ended with threads still queued: GraphQL points left fell low,

@@ -25,6 +25,7 @@
     notificationIds: [id],
     canUnsubscribe: true,
     failedWorkflows: [],
+    workflowsNeedApproval: false,
     repoFullName: 'acme/frontend',
     orgLogin: 'acme',
     orgAvatarUrl: '',

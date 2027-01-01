@@ -28,6 +28,7 @@ function makeThread(id: string, overrides: Partial<Thread> = {}): Thread {
     notificationIds: [id],
     canUnsubscribe: true,
     failedWorkflows: [],
+    workflowsNeedApproval: false,
     openedByBot: false,
     subjectState: null,
     isDraft: false,

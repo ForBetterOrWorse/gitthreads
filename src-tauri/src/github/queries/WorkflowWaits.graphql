@@ -1,0 +1,39 @@
+query WorkflowWaits {
+  rateLimit {
+    cost
+    remaining
+  }
+  viewer {
+    pullRequests(first: 50, states: OPEN, orderBy: { field: UPDATED_AT, direction: DESC }) {
+      nodes {
+        ...CommitPullRequestFields
+        # The alias keeps this apart from the fragment's `baseRepository`. The two are read by
+        # different flattened structs, and serde hands a key to only one of them.
+        waitRepository: baseRepository {
+          name
+          nameWithOwner
+          url
+          isPrivate
+          owner {
+            __typename
+            login
+            avatarUrl
+          }
+        }
+        commits(last: 1) {
+          nodes {
+            commit {
+              # 15368 is the GitHub Actions app.
+              checkSuites(first: 20, filterBy: { appId: 15368 }) {
+                nodes {
+                  conclusion
+                  createdAt
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

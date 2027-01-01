@@ -120,7 +120,7 @@ function isBlockedByDraft(checks: PullRequestChecks, isDraft: boolean): boolean 
 }
 
 /** Everything that decides whether the pull request can merge, in one box: its checks, what blocks it, and its stack or, outside a stack, its auto-merge. A stack marks auto-merge on its own rows. */
-function ChecksBox({ checks, isDraft }: { checks: PullRequestChecks; isDraft: boolean }) {
+function ChecksBox({ checks, isDraft, workflowsNeedApproval }: { checks: PullRequestChecks; isDraft: boolean; workflowsNeedApproval: boolean }) {
   const [expanded, setExpanded] = useState(true);
   const bodyId = useId();
   const headingId = useId();
@@ -186,6 +186,7 @@ function ChecksBox({ checks, isDraft }: { checks: PullRequestChecks; isDraft: bo
             </div>
           </>
         )}
+        {workflowsNeedApproval && <MergeNotice icon={AlertFillIcon} title="Workflows need your approval" description="Approve them on GitHub." />}
         {checks.mergeConflicts && <MergeNotice icon={AlertFillIcon} title="This branch has conflicts that must be resolved" />}
         {isDraft && <MergeNotice icon={GitPullRequestDraftIcon} title="This pull request is still a work in progress" description="Draft pull requests can't be merged." />}
         {blockedByDraft && <MergeNotice icon={StackRemoveIcon} title="This pull request can't be merged yet" description="A pull request below it in the stack is still a draft." />}
@@ -212,6 +213,8 @@ type PrChecksProps = {
   shown: boolean;
   /** A draft can't merge, so the section says so even when the head commit has no checks. */
   isDraft?: boolean;
+  /** GitHub holds the head commit's workflows until the user approves them. They have no checks until then, so the section says so even when the head commit has none. */
+  workflowsNeedApproval?: boolean;
   threadId: string;
   /** The thread's update time. When it moves, the checks are fetched again. */
   updatedAt: string;
@@ -237,7 +240,7 @@ function describesPullRequest(error: FetchError): boolean {
 }
 
 /** Fetches the pull request's current checks when it mounts and again when the thread updates, held while the window is hidden. It stores none of them. */
-export function PrChecks({ className, shown, isDraft = false, threadId, updatedAt, checksUrl, changedSince = null, onPullRequestError, onHeadCommit, onStack, onConversationOutdated, statedAbove }: PrChecksProps) {
+export function PrChecks({ className, shown, isDraft = false, workflowsNeedApproval = false, threadId, updatedAt, checksUrl, changedSince = null, onPullRequestError, onHeadCommit, onStack, onConversationOutdated, statedAbove }: PrChecksProps) {
   async function fetchChecks(id: string): Promise<PullRequestChecks> {
     const answer = await fetchPrChecks(id);
     // Rust reports a change once, because it drops the saved copy then. So the pane is told here, even when the answer comes too late to show.
@@ -316,8 +319,8 @@ export function PrChecks({ className, shown, isDraft = false, threadId, updatedA
     }
   }
 
-  // An open pull request that has no checks, conflicts, stack, or auto-merge has nothing to show.
-  if (!shown || pullRequestError !== null || (entry === null && !loading && data !== null && data.checks.length === 0 && !data.mergeConflicts && !data.autoMerge && data.stack === null && !isDraft)) {
+  // An open pull request that has no checks, held workflows, conflicts, stack, or auto-merge has nothing to show.
+  if (!shown || pullRequestError !== null || (entry === null && !loading && data !== null && data.checks.length === 0 && !data.mergeConflicts && !data.autoMerge && data.stack === null && !isDraft && !workflowsNeedApproval)) {
     return null;
   }
 
@@ -332,7 +335,7 @@ export function PrChecks({ className, shown, isDraft = false, threadId, updatedA
       </div>
     );
   } else {
-    content = <ChecksBox checks={data} isDraft={isDraft} />;
+    content = <ChecksBox checks={data} isDraft={isDraft} workflowsNeedApproval={workflowsNeedApproval} />;
   }
 
   // A failed refetch keeps the old data, which the divider must not describe.

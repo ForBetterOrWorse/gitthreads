@@ -93,6 +93,7 @@ fn optional_enum<T>(
         .transpose()
 }
 
+/// Leaves out workflow waits, which are not notifications of GitHub's.
 fn read_threads(conn: &Connection) -> rusqlite::Result<Vec<BackupThread>> {
     let mut stmt = conn.prepare(
         "SELECT id, repo_full_name, repo_owner, repo_name, repo_private, repo_html_url,
@@ -101,7 +102,7 @@ fn read_threads(conn: &Connection) -> rusqlite::Result<Vec<BackupThread>> {
                 is_done, subject_html_url, unread_since, repo_owner_avatar_url, owner_type,
                 is_author, subject_state, close_reason, is_draft, unsubscribed, reminder_at,
                 reminder_seen_at, never_read_before
-         FROM thread ORDER BY id",
+         FROM thread WHERE workflow_wait = 0 ORDER BY id",
     )?;
     stmt.query_map([], |row| {
         Ok(BackupThread {
@@ -232,6 +233,7 @@ mod tests {
         "opened_by_bot",
         "reminder_is_due",
         "revive_pending",
+        "workflow_wait",
     ];
 
     fn snake_case(camel: &str) -> String {
@@ -242,6 +244,30 @@ mod tests {
                 underscore.into_iter().chain([c.to_ascii_lowercase()])
             })
             .collect()
+    }
+
+    #[test]
+    fn should_leave_workflow_waits_out() {
+        let (_dir, conn) = temp_db();
+        conn.execute(
+            "INSERT INTO thread (id, repo_full_name, repo_owner, repo_name, repo_private,
+                repo_html_url, subject_type, subject_title, reason, unread_remote, updated_at,
+                workflow_wait)
+             VALUES ('1', 'o/r', 'o', 'r', 0, 'https://github.com/o/r', 'Issue', 'Title',
+                'mention', 1, '2026-01-01T00:00:00Z', 0),
+                ('wait', 'o/r', 'o', 'r', 0, 'https://github.com/o/r', 'CheckSuite', 'Title',
+                'ci_activity', 1, '2026-01-01T00:00:00Z', 1)",
+            [],
+        )
+        .unwrap();
+
+        let ids: Vec<String> = read_threads(&conn)
+            .unwrap()
+            .into_iter()
+            .map(|thread| thread.id)
+            .collect();
+
+        assert_eq!(ids, ["1"]);
     }
 
     #[test]

@@ -13,7 +13,9 @@ use crate::dto::{
     AuthorAssociation, CiRunOutcome, CloseReason, NewSince, OwnerType, ParseEnumError,
     SubjectState, SubjectType, Thread, ThreadCheckStatus, ThreadReminder, UpdateKind,
 };
-use crate::github::graphql::{BotAuthor, LinkedPullRequest, PullRequestStatus, ThreadAuthor};
+use crate::github::graphql::{
+    BotAuthor, LinkedPullRequest, PullRequestStatus, ThreadAuthor, WorkflowWait,
+};
 use crate::github::notification::Notification;
 use crate::timestamp::rfc3339_secs;
 
@@ -656,9 +658,10 @@ pub struct CiLinkQueue {
     pub unreadable: Vec<(String, String)>,
 }
 
-/// Which rows of `thread` wait for their lookup, with the CI subject type as `?1`.
-const CI_WAITING_SQL: &str =
-    "is_done = 0 AND subject_type = ?1 AND ci_pr_checked_for IS NOT updated_at";
+/// Which rows of `thread` wait for their lookup, with the CI subject type as `?1`. A workflow wait
+/// is stored with its pull request, and a lookup would overwrite it.
+const CI_WAITING_SQL: &str = "is_done = 0 AND subject_type = ?1 AND workflow_wait = 0 \
+     AND ci_pr_checked_for IS NOT updated_at";
 
 /// How many threads `ci_link_queue` holds.
 pub fn ci_waiting_count(conn: &Connection) -> rusqlite::Result<u32> {
@@ -961,6 +964,117 @@ fn store_ci_pull_request(
     Ok(())
 }
 
+/// Stores each pull request whose workflows wait for approval as a row the app makes itself, shaped
+/// like a CI notification tied to that pull request, and ends the stored waits that `waits` leaves
+/// out. An incomplete answer ends none, because the pull request it lacks may still be waiting.
+/// Returns whether anything the inbox shows changed.
+pub fn store_workflow_waits(
+    tx: &Transaction,
+    waits: &[WorkflowWait],
+    complete: bool,
+) -> rusqlite::Result<bool> {
+    let mut changed = false;
+    let mut listed = HashSet::new();
+    for wait in waits {
+        let id = format!(
+            "workflow-wait:{}#{}",
+            wait.repository.full_name, wait.pull_request.number
+        );
+        changed |= store_workflow_wait(tx, &id, wait)?;
+        listed.insert(id);
+    }
+    if complete {
+        changed |= end_workflow_waits(tx, &listed)?;
+    }
+    Ok(changed)
+}
+
+/// Stores one wait. Another head commit than the stored one makes it a new wait, which is unread and
+/// not Done, whatever the user did with the last one.
+fn store_workflow_wait(tx: &Transaction, id: &str, wait: &WorkflowWait) -> rusqlite::Result<bool> {
+    let stored = tx
+        .query_row(
+            "SELECT ci_run_head_sha, ci_pr_title, is_draft, subject_state FROM thread WHERE id = ?1",
+            params![id],
+            |row| {
+                Ok((
+                    row.get::<_, Option<String>>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, bool>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                ))
+            },
+        )
+        .optional()?;
+    let pull_request = &wait.pull_request;
+    let changed = match stored {
+        Some((head_oid, title, is_draft, state))
+            if head_oid.as_deref() == Some(wait.head_oid.as_str()) =>
+        {
+            tx.execute(
+                "UPDATE thread SET subject_title = ?2 WHERE id = ?1",
+                params![id, pull_request.title],
+            )?;
+            title.as_deref() != Some(pull_request.title.as_str())
+                || is_draft != pull_request.facts.is_draft
+                || state.as_deref() != pull_request.facts.state.map(SubjectState::as_str)
+        }
+        _ => {
+            let repository = &wait.repository;
+            tx.execute(
+                "INSERT INTO thread (
+                    id, workflow_wait, subject_type, reason, subject_title, ci_from_viewer_pr,
+                    ci_run_head_sha, updated_at, activity_at, ci_pr_checked_for, unread_remote,
+                    local_unread, repo_full_name, repo_name, repo_owner, repo_owner_avatar_url,
+                    owner_type, repo_private, repo_html_url
+                ) VALUES (?1, 1, ?2, 'ci_activity', ?3, 1, ?4, ?5, ?5, ?5, 1, 0,
+                    ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                ON CONFLICT (id) DO UPDATE SET
+                    subject_title = ?3, ci_run_head_sha = ?4, updated_at = ?5, activity_at = ?5,
+                    ci_pr_checked_for = ?5, unread_remote = 1, local_unread = 0, is_done = 0,
+                    last_read_at = NULL, unread_since = NULL, never_read_before = 0,
+                    ci_passed_since = 0, check_status = NULL, repo_full_name = ?6, repo_name = ?7,
+                    repo_owner = ?8, repo_owner_avatar_url = ?9, owner_type = ?10,
+                    repo_private = ?11, repo_html_url = ?12",
+                params![
+                    id,
+                    SubjectType::CheckSuite.as_str(),
+                    pull_request.title,
+                    wait.head_oid,
+                    wait.since,
+                    repository.full_name,
+                    repository.name,
+                    repository.owner_login,
+                    repository.owner_avatar_url,
+                    repository.owner_type.as_str(),
+                    repository.is_private,
+                    repository.html_url,
+                ],
+            )?;
+            true
+        }
+    };
+    store_ci_pull_request(tx, id, Some(pull_request))?;
+    Ok(changed)
+}
+
+/// Drops the waits that are not in `listed`, as threads GitHub no longer lists. A row that stays
+/// forgets its head commit, so a wait that comes back on the same commit is a new one.
+fn end_workflow_waits(tx: &Transaction, listed: &HashSet<String>) -> rusqlite::Result<bool> {
+    let mut ended = tx
+        .prepare("SELECT id FROM thread WHERE workflow_wait = 1")?
+        .query_map([], |row| row.get(0))?
+        .collect::<rusqlite::Result<Vec<String>>>()?;
+    ended.retain(|id| !listed.contains(id));
+    let changed = !not_done_among(tx, &ended)?.is_empty();
+    drop_unlisted_in_tx(tx, &ended)?;
+    let mut forget = tx.prepare("UPDATE thread SET ci_run_head_sha = NULL WHERE id = ?1")?;
+    for id in &ended {
+        forget.execute(params![id])?;
+    }
+    Ok(changed)
+}
+
 /// Puts every thread that is not Done back in the activity-check queue. Stored update events and head
 /// commits stay, because a check needs them to tell a new update or push from one it has seen. CI
 /// links stay, because no activity check affects them.
@@ -1025,9 +1139,9 @@ pub struct StatusWrite {
 /// Stores what GitHub says of a pull request on one of its notifications: the state, and while it is
 /// open the draft flag and the combined check status. Passing checks settle the failed run of a
 /// CI notification, unless it failed at startup: such a run adds no check to the commit, so passing
-/// checks say nothing about it. None of it is an update to the thread, and nothing here makes one
-/// unread. GitHub doesn't update a pull request's notification when the user merges it, so this is
-/// how the app learns of that merge.
+/// checks say nothing about it. Nor do they settle a workflow wait, whose workflows have not run.
+/// None of it is an update to the thread, and nothing here makes one unread. GitHub doesn't update a
+/// pull request's notification when the user merges it, so this is how the app learns of that merge.
 pub fn set_pull_request_status(
     conn: &Connection,
     id: &str,
@@ -1047,8 +1161,8 @@ pub fn set_pull_request_status(
     let is_draft = "(?2 AND t.subject_state IS 'open')";
     let check_status = "CASE WHEN t.subject_state IS 'open' THEN ?3 END";
     let passed_since = format!(
-        "(t.ci_passed_since OR (?4 AND t.ci_pr_number IS NOT NULL AND {LOUD_RUN_SQL}
-            AND t.ci_outcome IS NOT 'startup_failure'))"
+        "(t.ci_passed_since OR (?4 AND t.workflow_wait = 0 AND t.ci_pr_number IS NOT NULL
+            AND {LOUD_RUN_SQL} AND t.ci_outcome IS NOT 'startup_failure'))"
     );
     let rest_changed = conn.execute(
         &format!(
@@ -1200,6 +1314,7 @@ fn list_threads(
                 CASE WHEN {deployment_known}
                     THEN t.deployment_workflow || ' #' || t.deployment_run_number
                 END AS deployment_run,
+                t.workflow_wait,
                 -- By insertion, because a push can carry its commit's date, which may be older than an
                 -- earlier push.
                 CASE WHEN {unread} THEN (
@@ -1245,6 +1360,7 @@ fn list_threads(
                 notification_ids: vec![id.clone()],
                 can_unsubscribe: true,
                 failed_workflows: Vec::new(),
+                workflows_need_approval: false,
                 attention: items,
                 id: id.clone(),
                 repo_full_name,
@@ -1294,6 +1410,7 @@ fn list_threads(
                 thread,
                 standing,
                 is_run,
+                is_workflow_wait: row.get("workflow_wait")?,
                 settled: row.get(36)?,
                 workflow_name: ci_title.map(|title| title.workflow_name),
                 read_at: row.get(37)?,
@@ -1407,8 +1524,8 @@ pub fn mark_read_local(conn: &Connection, ids: &[String], read_at: &str) -> rusq
 }
 
 /// `mark_read_local` inside the caller's transaction.
-pub fn mark_read_in_tx(tx: &Transaction, ids: &[String], read_at: &str) -> rusqlite::Result<()> {
-    let mut stmt = tx.prepare(
+pub fn mark_read_in_tx(conn: &Connection, ids: &[String], read_at: &str) -> rusqlite::Result<()> {
+    let mut stmt = conn.prepare(
         "UPDATE thread SET
             unread_since = CASE WHEN (local_unread OR unread_remote) AND NOT never_read_before
                 THEN COALESCE(unread_since, last_read_at) ELSE unread_since END,
@@ -1419,7 +1536,7 @@ pub fn mark_read_in_tx(tx: &Transaction, ids: &[String], read_at: &str) -> rusql
     )?;
     for id in ids {
         stmt.execute(params![id, read_at])?;
-        attention_events::set_read(tx, id, None, true)?;
+        attention_events::set_read(conn, id, None, true)?;
     }
     Ok(())
 }
@@ -1531,18 +1648,18 @@ pub fn mark_done_local(conn: &Connection, ids: &[String]) -> rusqlite::Result<()
 /// Hides every thread and clears its attention events. A thread with no bookmark and no reminder
 /// also drops its cached conversation, which nothing shows and a fetch rebuilds. No check reads a
 /// Done row, so an empty `activity_at` takes `updated_at`.
-pub fn mark_done_on_github_in_tx(tx: &Transaction, ids: &[String]) -> rusqlite::Result<()> {
-    let mut hide = tx.prepare(
+pub fn mark_done_on_github_in_tx(conn: &Connection, ids: &[String]) -> rusqlite::Result<()> {
+    let mut hide = conn.prepare(
         "UPDATE thread SET is_done = 1, activity_at = COALESCE(activity_at, updated_at)
          WHERE id = ?1",
     )?;
-    let mut drop_conversation = tx.prepare(
+    let mut drop_conversation = conn.prepare(
         "DELETE FROM conversation WHERE thread_id = ?1
            AND EXISTS (SELECT 1 FROM thread
                        WHERE id = ?1 AND bookmarked = 0 AND reminder_at IS NULL)",
     )?;
     for id in ids {
-        attention_events::clear(tx, id, None)?;
+        attention_events::clear(conn, id, None)?;
         hide.execute(params![id])?;
         drop_conversation.execute(params![id])?;
     }
@@ -1567,12 +1684,13 @@ pub fn drop_unlisted_in_tx(tx: &Transaction, ids: &[String]) -> rusqlite::Result
     Ok(())
 }
 
-/// Every thread the walk did not list, hidden or not.
+/// Every thread the walk did not list, hidden or not, except workflow waits, which GitHub never
+/// lists.
 pub fn missing_since_reconcile(
     conn: &Connection,
     ids_seen: &HashSet<String>,
 ) -> rusqlite::Result<Vec<String>> {
-    let mut stmt = conn.prepare("SELECT id FROM thread ORDER BY id")?;
+    let mut stmt = conn.prepare("SELECT id FROM thread WHERE workflow_wait = 0 ORDER BY id")?;
     let ids = stmt
         .query_map([], |row| row.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -1580,6 +1698,18 @@ pub fn missing_since_reconcile(
         .into_iter()
         .filter(|id| !ids_seen.contains(id))
         .collect())
+}
+
+/// Whether the row `id` is a workflow wait. An id with no row is not one.
+pub fn is_workflow_wait(conn: &Connection, id: &str) -> rusqlite::Result<bool> {
+    let wait = conn
+        .query_row(
+            "SELECT workflow_wait FROM thread WHERE id = ?1",
+            params![id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(wait == Some(true))
 }
 
 /// The ids among `ids` whose row is not done.
@@ -1630,6 +1760,8 @@ pub struct AlertRow {
     pub bookmarked: bool,
     pub is_author: bool,
     pub is_from_viewer_pr: bool,
+    /// Whether it is a row the app made for a pull request whose workflows wait for approval.
+    pub is_workflow_wait: bool,
     pub subject_type: SubjectType,
     pub subject_state: Option<SubjectState>,
     pub repo_full_name: String,
@@ -1646,7 +1778,7 @@ pub fn alert_rows(conn: &Connection) -> rusqlite::Result<Vec<AlertRow>> {
         "SELECT t.id, t.subject_title, t.activity_at,
                 {THREAD_UNREAD_SQL}, t.bookmarked, t.is_author, t.subject_type,
                 t.subject_state, t.repo_full_name, t.repo_owner,
-                t.ci_from_viewer_pr, {ROW_KEY_SQL}, {done} AS done,
+                t.ci_from_viewer_pr, {ROW_KEY_SQL}, t.workflow_wait, {done} AS done,
                 t.reminder_at IS NOT NULL AS has_reminder,
                 {THREAD_CHECKED_SQL} AS checked, {QUIET_RUN_SQL} AS quiet_run,
                 q.want_done IS NULL AND (t.subject_type <> 'CheckSuite'
@@ -1671,6 +1803,7 @@ pub fn alert_rows(conn: &Connection) -> rusqlite::Result<Vec<AlertRow>> {
                 bookmarked: false,
                 is_author: row.get(5)?,
                 is_from_viewer_pr: row.get(10)?,
+                is_workflow_wait: row.get(12)?,
                 subject_type: parse_subject_type(row, 6)?,
                 subject_state: parse_optional(row, 7, SubjectState::from_db)?,
                 repo_full_name: row.get(8)?,

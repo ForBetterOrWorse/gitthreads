@@ -1,6 +1,6 @@
 import { getResponse } from 'msw';
 import { applyTick } from '../control';
-import { CI_ONLY_BRANCH, CI_PULL_REQUEST_BRANCH, generateInbox, pullRequestsOf, type MockConversation, type MockConversationOnlyItem, type MockInbox, type MockThread } from '../data/generate-inbox';
+import { CI_ONLY_BRANCH, CI_PULL_REQUEST_BRANCH, WAITING_ONLY_BRANCH, generateInbox, pullRequestsOf, type MockConversation, type MockConversationOnlyItem, type MockInbox, type MockThread } from '../data/generate-inbox';
 import { createMockState, type MockState, type Scenario } from '../mock-state';
 import { createGraphqlHandlers, findForbiddenRepo, FIRST_ANSWER_GRACE_MS, SLOW_DELAY_MS } from './graphql';
 import { createRestHandlers } from './rest';
@@ -23,6 +23,7 @@ const queries: Record<string, string> = {
   BranchPullRequestsBatch:
     'query BranchPullRequestsBatch($o0: String!, $n0: String!, $b0: String!, $o1: String!, $n1: String!, $b1: String!) { rateLimit { cost remaining } t0: repository(owner: $o0, name: $n0) { pullRequests(headRefName: $b0, first: 10, orderBy: {field: UPDATED_AT, direction: DESC}) { nodes { number } } } t1: repository(owner: $o1, name: $n1) { pullRequests(headRefName: $b1, first: 10, orderBy: {field: UPDATED_AT, direction: DESC}) { nodes { number } } } }',
   FindDiscussion: 'query FindDiscussion($query: String!) { rateLimit { cost remaining } search(type: DISCUSSION, first: 5, query: $query) { nodes { ... on Discussion { number } } } }',
+  WorkflowWaits: 'query WorkflowWaits { rateLimit { cost remaining } viewer { pullRequests(first: 50, states: OPEN, orderBy: { field: UPDATED_AT, direction: DESC }) { nodes { number } } } }',
   DeleteRef: 'mutation DeleteRef($refId: ID!) { deleteRef(input: { refId: $refId }) { clientMutationId } }',
 };
 
@@ -411,6 +412,32 @@ describe('CI pull requests', () => {
 
     expect(deleted.body.errors).toBeUndefined();
     expect((await batch('BranchBatch')).headRef).toBeNull();
+  });
+});
+
+describe('WorkflowWaits', () => {
+  it("should answer the user's open pull requests, of which two wait, one with a notification and one without", async () => {
+    const state = createState();
+    const { inbox } = state.accounts.mainuser;
+
+    const { body } = await run(state, 'WorkflowWaits', {});
+    const nodes: Record<string, any>[] = body.data?.viewer.pullRequests.nodes; // eslint-disable-line @typescript-eslint/no-explicit-any
+    const waiting = nodes.filter((node) => node.commits.nodes[0].commit.checkSuites.nodes.some((suite: { conclusion: string }) => suite.conclusion === 'ACTION_REQUIRED'));
+    const notified = (branch: string) => pullRequestsOf(inbox).find(({ conversation }) => conversation.headRefName === branch)?.thread != null;
+
+    expect(nodes.every((node) => node.viewerDidAuthor && node.state === 'OPEN')).toBe(true);
+    expect(waiting.map((node) => node.headRefName).sort()).toEqual([WAITING_ONLY_BRANCH, CI_PULL_REQUEST_BRANCH].sort());
+    expect([notified(CI_PULL_REQUEST_BRANCH), notified(WAITING_ONLY_BRANCH)]).toEqual([true, false]);
+    for (const node of waiting) {
+      expect(['WRITE', 'ADMIN']).toContain(node.baseRepository.viewerPermission);
+      expect(node.waitRepository).toEqual({
+        name: expect.any(String),
+        nameWithOwner: expect.stringMatching(/^mainuser\/.+/),
+        url: expect.stringContaining('https://github.com/mainuser/'),
+        isPrivate: expect.any(Boolean),
+        owner: { __typename: 'User', login: 'mainuser', avatarUrl: expect.any(String) },
+      });
+    }
   });
 });
 

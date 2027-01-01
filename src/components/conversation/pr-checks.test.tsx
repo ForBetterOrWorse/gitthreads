@@ -122,6 +122,26 @@ describe('PrChecks', () => {
     expect(await screen.findByText("Draft pull requests can't be merged.")).toBeVisible();
   });
 
+  it('should say that workflows need approval when the commit has no checks', async () => {
+    installTauriMocks({ fetch_pr_checks: () => checks({ state: null }) });
+    render(
+      <PrChecks
+        shown
+        workflowsNeedApproval
+        threadId="t1"
+        updatedAt={UPDATED_AT}
+        checksUrl={CHECKS_URL}
+        onPullRequestError={onPullRequestError}
+        onHeadCommit={() => undefined}
+        onStack={() => undefined}
+        onConversationOutdated={() => undefined}
+        statedAbove={[]}
+      />
+    );
+
+    expect(await screen.findByText('Workflows need your approval')).toBeVisible();
+  });
+
   it('should show nothing when the commit has no checks', async () => {
     installTauriMocks({ fetch_pr_checks: () => checks({ state: null }) });
     render(<PrChecks shown threadId="t1" updatedAt={UPDATED_AT} checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} onHeadCommit={() => undefined} onStack={() => undefined} onConversationOutdated={() => undefined} statedAbove={[]} />);

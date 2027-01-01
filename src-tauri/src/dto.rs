@@ -938,6 +938,9 @@ pub struct Thread {
     /// The workflows with a failure that still needs attention, newest first. Only a pull request
     /// row has any.
     pub failed_workflows: Vec<String>,
+    /// GitHub holds the pull request's workflows until a maintainer approves them. Only an open pull
+    /// request row that is not Done can have it.
+    pub workflows_need_approval: bool,
     pub repo_full_name: String,
     pub org_login: String,
     /// Empty when no sync has seen the thread since the avatar column was added.

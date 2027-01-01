@@ -45,6 +45,16 @@ describe('ThreadRow', () => {
     expect(screen.getByRole('row')).toHaveAccessibleName(/Commented, Pushed$/);
   });
 
+  it.each([
+    ['alone on a read row', { unread: false }, 'Needs your approval', /Needs your approval$/],
+    ['before the updates of an unread row', { unread: true, updates: ['commented', 'pushed'] }, 'Needs your approval +2', /Needs your approval, Commented, Pushed$/],
+  ] satisfies [string, Parameters<typeof makeThread>[0], string, RegExp][])('should say that workflows need approval %s', (_, overrides, text, name) => {
+    setupRow({ key: 't1', thread: makeThread({ id: 't1', workflowsNeedApproval: true, ...overrides }), attention: null });
+
+    expect(screen.getByText(text)).toBeInTheDocument();
+    expect(screen.getByRole('row')).toHaveAccessibleName(name);
+  });
+
   it('should show no update on a read attention item while its thread has updates', () => {
     const thread = makeThread({ id: 't1', unread: true, updates: ['commented'] });
     setupRow({ key: 't1:review-requested', thread, attention: { ...attention, unread: false } });

@@ -373,6 +373,9 @@ function takeSilentChanges(shown: Thread[], incoming: Thread[], openId: string |
       if (thread.failedWorkflows.some((name) => !held.failedWorkflows.includes(name))) {
         Object.assign(patch, { failedWorkflows: held.failedWorkflows, updates: held.updates, newSince: held.newSince } satisfies ThreadPatch);
       }
+      if (thread.workflowsNeedApproval && !held.workflowsNeedApproval) {
+        patch.workflowsNeedApproval = false;
+      }
     }
     if (Object.keys(patch).length === 0) {
       return [thread];
@@ -475,21 +478,22 @@ function attentionEventIds(thread: Thread): string[] {
   return thread.attention.flatMap((attention) => attention.events.map((event) => event.id));
 }
 
-/** A value that changes when the thread's activity does: its `activityAt`, its update kinds, and its attention event ids. A housekeeping-only change moves none of them. */
+/** A value that changes when the thread's activity does: its `activityAt`, its update kinds, its attention event ids, and a wait for workflow approval. A housekeeping-only change moves none of them. */
 function itemVersion(item: ListItem): string {
-  return `${item.thread.activityAt}:${attentionEventIds(item.thread).join(',')}:${item.thread.updates.join(',')}`;
+  return `${item.thread.activityAt}:${attentionEventIds(item.thread).join(',')}:${item.thread.updates.join(',')}:${item.thread.workflowsNeedApproval}`;
 }
 
 /**
  * True when `thread` of the newest snapshot has activity that `shown`, the same thread on screen (if any), lacks. A failed run can be
  * older than the row's newest activity, because its lookup can finish late, so a workflow that newly failed counts whatever its time.
+ * So does a new wait for workflow approval, which can begin before the row's newest activity.
  */
 function hasNewerActivity(thread: Thread, shown: Thread | undefined): boolean {
   if (shown === undefined || thread.activityAt > shown.activityAt) {
     return true;
   }
   const shownEvents = new Set(attentionEventIds(shown));
-  return attentionEventIds(thread).some((id) => !shownEvents.has(id)) || thread.failedWorkflows.some((name) => !shown.failedWorkflows.includes(name));
+  return attentionEventIds(thread).some((id) => !shownEvents.has(id)) || thread.failedWorkflows.some((name) => !shown.failedWorkflows.includes(name)) || (thread.workflowsNeedApproval && !shown.workflowsNeedApproval);
 }
 
 /**

@@ -8,3 +8,4 @@ pub mod check_status;
 pub mod ci_links;
 pub mod deployment_links;
 pub mod poller;
+pub mod workflow_waits;

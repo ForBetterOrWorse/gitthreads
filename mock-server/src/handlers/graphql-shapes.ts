@@ -16,6 +16,7 @@ import {
   type MockIssueConversation,
   type MockIssueFieldChange,
   type MockLinked,
+  type MockInbox,
   type MockPullRequestConversation,
   type MockReview,
   type MockReviewComment,
@@ -1055,6 +1056,17 @@ export function commitPullRequestShape(pullRequest: MockPullRequestConversation,
     state: pullRequest.state,
     isDraft: pullRequest.isDraft,
     baseRepository: baseRepositoryShape(pullRequest, login),
+  };
+}
+
+/** A node of `WorkflowWaits`: `CommitPullRequestFields`, the base repository under its alias, and the head commit's check suites. */
+export function workflowWaitShape(repository: MockInbox['repos'][number], pullRequest: MockPullRequestConversation, login: string) {
+  const { name, full_name, html_url, owner } = repository;
+  const since = pullRequest.workflowsWaitingSince;
+  return {
+    ...commitPullRequestShape(pullRequest, login),
+    waitRepository: { name, nameWithOwner: full_name, url: html_url, isPrivate: repository.private, owner: { __typename: owner.type, login: owner.login, avatarUrl: owner.avatar_url } },
+    commits: { nodes: [{ commit: { checkSuites: { nodes: since === undefined ? [] : [{ conclusion: 'ACTION_REQUIRED', createdAt: since }] } } }] },
   };
 }
 

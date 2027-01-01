@@ -73,13 +73,14 @@ The sidebar collapses to a narrow strip of icons, for a user who wants the width
 
 Settings, Sidebar, lets the user choose which rows the sidebar shows. A row shows only while it and every row above it are On, as in the Desktop alerts settings.
 
-- **The switches change what the sidebar and Need attention show, not what the app holds.** Inbox, its count, the dock badge, and desktop alerts treat a row that is Off as if it were On. Leaving threads out of the app is a different feature, and it would belong in the Rust core, because that count, the badge, and alerts come from there.
+- **The switches change what the sidebar and Need attention show, not what the app holds.** Inbox, its count, the dock badge, and desktop alerts treat a row that is Off as if it were On, except for workflow approval waits. Leaving threads out of the app is a different feature, and it would belong in the Rust core, because that count, the badge, and alerts come from there.
 - **A category that is Off leaves Need attention:** its items are out of the list and its count, and Need attention being Off does that for every category. Their threads stay in Inbox, and a clicked alert for one opens its thread there. Otherwise a category the user turned off would keep showing as rows that no count includes.
+- **Your PRs Off also turns off workflow approval waits.** The other switches only hide, because GitHub sent the thread anyway. A wait is something the app adds by asking, so with the row Off it doesn't ask, and a wait shows in no list, count, badge, or alert. Turning the row Off ends the stored waits at once, and turning it On asks again at the next sync.
 - **An owner counts only its repositories that are On.** An owner has no list of its own, so a count that included a hidden repository would lead nowhere.
 - **Inbox has no switch.** The app opens there, and lands there when the open list's row is turned off or a clicked alert's thread is gone.
 - **Done starts Off.** Most users don't look back at cleared threads, the palette still finds them, and the row would take space above the repositories.
 - **Reminders has no switch.** Its row shows only while the user has a reminder, so setting and removing reminders already decides it.
-- **The switches are a preference of the webview, not a database table,** because only the UI reads them: the sidebar, the Need attention list, and the command palette and a clicked alert when they pick where a thread opens. The webview keeps one data store per account (`docs/adr/2026-12-02-webview-data-folders.md`), so each account keeps its own choices.
+- **The switches are a preference of the webview, not a database table,** because the UI is what applies them: the sidebar, the Need attention list, and the command palette and a clicked alert when they pick where a thread opens. Rust needs only the Your PRs switch, for workflow approval waits. The webview reports it, and Rust keeps it in memory for the session and doesn't check for waits before the first report. The webview keeps one data store per account (`docs/adr/2026-12-02-webview-data-folders.md`), so each account keeps its own choices.
 
 ### Update types
 
@@ -135,12 +136,28 @@ The item panel shows only the item's events, with the rest of the conversation c
 
 ## Your PRs and Your issues
 
-These lists hold every non-Done pull request and issue the user opened, in any state, so the user can clean up, for example delete a merged branch. The inbox follows notifications, so an authored pull request with no notification, neither its own nor a CI one, is in no list.
+These lists hold every non-Done pull request and issue the user opened, in any state, so the user can clean up, for example delete a merged branch. The inbox follows notifications, so an authored pull request with no notification, neither its own nor a CI one, is in no list, unless its workflows wait for approval.
 
 - **Delete branch shows only when the branch can be deleted.** The user has write access to the repository the branch is in, no rule blocks deleting it, it has no new commits after the merge or close, and it isn't the default branch. A contributor's fork holds that contributor's branch, so a maintainer of the base repository gets no button, as on GitHub.
 - **A protected branch gets no button even when the user is one of the rule's exceptions,** because a protected branch is one its owner meant to keep.
 - **Delete merged branches** in Your PRs deletes the branch of every merged pull request the list shows, so a search or filter narrows it. Each branch gets the same fresh check against GitHub as Delete branch. It leaves out a pull request closed without merging, because its commits aren't in the base branch. The user deletes those one at a time, where the box says so.
 - **A pull request known only from its CI notifications gets both.** When the app learns that one of the user's pull requests was merged, it asks about the branch at once.
+
+### Workflows that need approval
+
+GitHub can hold a pull request's workflows until a maintainer approves them, for example after Copilot pushes to the branch, and sends no notification for it. So the app asks GitHub which pull requests wait (`docs/adr/2027-01-01-workflow-approval-check.md`). It covers the open pull requests the user opened in repositories where they have write access or more.
+
+- **The row is unread and labeled "Needs your approval".** The label is not an update type. It stays after the row is read and goes when GitHub no longer reports the wait, because the user still has to act until then.
+- **A new head commit is a new wait,** unread and not Done, because it asks for another approval. While the head commit stays the same, so do Read and Done.
+- **Read and Done on a wait are stored only in the app,** because GitHub has no notification for it.
+- **A pull request listed only because of the wait leaves Your PRs when the wait ends.** With a bookmark or a reminder, it stays in Bookmarked or Reminders.
+- **The app checks only while Your PRs is On in the sidebar** (see [Sidebar settings](#sidebar-settings)).
+
+Known gaps:
+
+- A wait, or its end, can show up to 5 minutes late. Refresh asks at once.
+- The app reads only the 50 most recently updated of the user's open pull requests, so it misses a wait on an older one.
+- A backup holds no waits, because the next check finds them again. A bookmark or reminder on a pull request listed only because of a wait is therefore not in it.
 
 ## Bookmarks
 
