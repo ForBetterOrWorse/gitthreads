@@ -157,5 +157,5 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           gh pr create --base main --head bot/api-watch \
-            --title 'GitHub API watch: changes to review' \
+            --title 'chore: GitHub API changes for review' \
             --body-file "$RUNNER_TEMP/api-watch/report.md"
