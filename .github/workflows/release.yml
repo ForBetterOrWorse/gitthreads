@@ -144,8 +144,10 @@ jobs:
       - name: Write the release build config
         run: printf '%s\n' '{"bundle":{"createUpdaterArtifacts":true}}' > "$RUNNER_TEMP/build.conf.json"
       # Every macOS release is signed with the same self-signed certificate, so each update keeps the
-      # code identity of the last one and the Keychain keeps the user's Always Allow. codesign
-      # refuses an untrusted identity, so the step trusts the certificate on this throwaway runner.
+      # designated requirement of the last one. The Keychain still asks for access after an update,
+      # because Apple didn't issue the certificate (docs/platform-notes.md, "Build and signing").
+      # codesign refuses an untrusted identity, so the step trusts the certificate on this throwaway
+      # runner.
       - name: Set up macOS code signing
         if: runner.os == 'macOS'
         timeout-minutes: 5
@@ -180,8 +182,8 @@ jobs:
           args=(--bundles "$BUNDLES" --config "$RUNNER_TEMP/build.conf.json")
           if [[ -n "$RUST_TARGET" ]]; then args+=(--target "$RUST_TARGET"); fi
           pnpm tauri build "${args[@]}"
-      # An ad-hoc signature pins the build's own hash (cdhash), so the next update would ask for
-      # Keychain access again. Only a requirement that names the certificate keeps Always Allow.
+      # An ad-hoc signature pins the build's own hash (cdhash), so macOS would not recognize the next
+      # update as the same app. The requirement must name the certificate instead.
       - name: Check the macOS signature
         if: runner.os == 'macOS'
         run: |
@@ -357,7 +359,7 @@ jobs:
           2. macOS says it can't check GitThreads for malicious software. Click **Done**.
           3. Open System Settings, then Privacy & Security, and scroll down to Security. Click **Open Anyway** next to the GitThreads message, enter your login password, then click **Open**.
 
-          If macOS asks whether GitThreads may use its saved sign-in in your Keychain, click **Always Allow**, or GitThreads may ask you to sign in again. Later updates keep that permission.
+          After each update, macOS asks whether GitThreads may use its saved sign-in in your Keychain. Enter your login password and click **Always Allow**, so macOS doesn't ask again until the next update.
 
           </details>
 
