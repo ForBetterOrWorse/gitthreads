@@ -21,6 +21,7 @@ import { useZoom } from './hooks/use-zoom';
 import type { LaunchState } from './ipc/bindings/LaunchState';
 import { firstScreenRendered, getLaunchState, getSavedView } from './ipc/commands';
 import { onAlertClicked, onReplaceRequested } from './ipc/events';
+import { stopListening } from './ipc/stop-listening';
 import { useAppUpdateStore } from './store/app-update-store';
 import { useInboxStore } from './store/inbox-store';
 import { usePreferencesStore, type ColorModePreference } from './store/preferences-store';
@@ -80,9 +81,7 @@ function SignedInApp() {
   // Listened for only while signed in: signing in sends the user to the browser, so the sign-in screen is never replaced.
   useEffect(() => {
     const unlisten = onReplaceRequested(answerReplaceRequest);
-    return () => {
-      void unlisten.then((stop) => stop());
-    };
+    return () => stopListening(unlisten);
   }, []);
 
   useBackShortcut(screen === 'settings' ? closeSettings : screen === 'status' ? closeStatus : undefined);
@@ -180,17 +179,13 @@ export function App() {
     const { load, subscribe } = useSessionStore.getState();
     const unlisten = subscribe();
     load().catch(() => useSessionStore.setState({ session: { status: 'signedOut', account: null, authMethod: null, tokenExpiresAt: null, mockMode: false } }));
-    return () => {
-      void unlisten.then((stop) => stop());
-    };
+    return () => stopListening(unlisten);
   }, [launch]);
 
   // Independent of the session: the check for a new version waits for a visible window on every screen.
   useEffect(() => {
     const unlisten = useWindowVisibilityStore.getState().subscribe();
-    return () => {
-      void unlisten.then((stop) => stop());
-    };
+    return () => stopListening(unlisten);
   }, []);
 
   // Independent of the session: a version that becomes ready while signed out shows after sign-in.
@@ -198,9 +193,7 @@ export function App() {
     const { load, subscribe } = useAppUpdateStore.getState();
     const unlisten = subscribe();
     void load();
-    return () => {
-      void unlisten.then((stop) => stop());
-    };
+    return () => stopListening(unlisten);
   }, []);
 
   useEffect(() => {
@@ -208,9 +201,7 @@ export function App() {
       return undefined;
     }
     const unlisten = onAlertClicked(handleAlertClick);
-    return () => {
-      void unlisten.then((stop) => stop());
-    };
+    return () => stopListening(unlisten);
   }, [launch]);
 
   return (

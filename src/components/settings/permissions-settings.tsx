@@ -5,6 +5,7 @@ import type { DeviceCode } from '../../ipc/bindings/DeviceCode';
 import type { ReadProjectChangesSettings } from '../../ipc/bindings/ReadProjectChangesSettings';
 import { cancelDeviceSignIn, getReadProjectChanges, isSignInError, setReadProjectChanges } from '../../ipc/commands';
 import { onDeviceSignInFailed, onReadProjectChangesChanged } from '../../ipc/events';
+import { stopListening } from '../../ipc/stop-listening';
 import { useSessionStore } from '../../store/session-store';
 import { describeSignInProblem, isSignInProblem, READ_PROJECT_CHANGES_FAILED, SETTING_SAVE_FAILED } from '../feedback/github-errors';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
@@ -122,10 +123,10 @@ export function PermissionsSettings() {
       if (active) {
         refresh();
       }
-    }).catch(() => null);
+    });
     return () => {
       active = false;
-      void unlisten.then((stop) => stop?.());
+      stopListening(unlisten);
     };
   }, [reload]);
 
@@ -137,10 +138,8 @@ export function PermissionsSettings() {
       flowActive.current = false;
       setCode(null);
       setFailure(critical(isSignInProblem(reason) ? describeSignInProblem(reason, 'readProjectChanges').text : failureText(reason, 'readProjectChanges')));
-    }).catch(() => null);
-    return () => {
-      void unlisten.then((stop) => stop?.());
-    };
+    });
+    return () => stopListening(unlisten);
   }, []);
 
   // Leaving the section ends a flow that is still waiting.

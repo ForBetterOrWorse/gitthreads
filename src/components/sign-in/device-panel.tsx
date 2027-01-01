@@ -5,6 +5,7 @@ import type { DeviceCode } from '../../ipc/bindings/DeviceCode';
 import type { DeviceSignInFailure } from '../../ipc/bindings/DeviceSignInFailure';
 import { cancelDeviceSignIn, isDeviceSignInFailure, startDeviceSignIn } from '../../ipc/commands';
 import { onDeviceSignInFailed } from '../../ipc/events';
+import { stopListening } from '../../ipc/stop-listening';
 import { BannerSlot } from '../app-shell/banner-slot';
 import { isSignInProblem, type SignInProblem } from '../feedback/github-errors';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
@@ -71,10 +72,8 @@ export function DevicePanel({ onUseToken, onWaitingChange, onProblem, unavailabl
       }
       flowActive.current = false;
       endWith(reason);
-    }).catch(() => null);
-    return () => {
-      void unlisten.then((stop) => stop?.());
-    };
+    });
+    return () => stopListening(unlisten);
   }, []);
 
   function endWith(reason: DeviceSignInFailure) {
