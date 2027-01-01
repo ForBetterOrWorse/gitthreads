@@ -29,6 +29,8 @@ pub enum AlertKind {
     IssueClosed,
     /// New activity in an unread authored pull request, or a workflow run of one.
     YourPullRequest,
+    /// A pull request of the user's whose workflows started to wait for approval.
+    WorkflowsNeedApproval,
     /// New activity in an unread authored issue.
     YourIssue,
     Bookmarked,
@@ -45,6 +47,7 @@ impl AlertKind {
             | AlertKind::PullRequestClosed
             | AlertKind::IssueClosed
             | AlertKind::YourPullRequest
+            | AlertKind::WorkflowsNeedApproval
             | AlertKind::YourIssue => 1,
             AlertKind::Bookmarked => 2,
             AlertKind::Repo(_) => 3,
@@ -78,6 +81,7 @@ fn kind_label(kind: &AlertKind) -> &str {
         AlertKind::PullRequestClosed => "Pull request closed",
         AlertKind::IssueClosed => "Issue closed",
         AlertKind::YourPullRequest => "Your pull request",
+        AlertKind::WorkflowsNeedApproval => "Workflows need your approval",
         AlertKind::YourIssue => "Your issue",
         AlertKind::Bookmarked => "Bookmarked thread",
         AlertKind::Repo(full_name) => full_name,
@@ -185,8 +189,9 @@ impl AlertRules {
 }
 
 /// What new activity in a thread of an authored list alerts as.
-fn authored_kind(home: Home) -> Option<AlertKind> {
+fn authored_kind(row: &AlertRow, home: Home) -> Option<AlertKind> {
     match home {
+        Home::YourPrs if row.is_workflow_wait => Some(AlertKind::WorkflowsNeedApproval),
         Home::YourPrs => Some(AlertKind::YourPullRequest),
         Home::YourIssues => Some(AlertKind::YourIssue),
         Home::Attention | Home::Repo => None,
@@ -218,7 +223,7 @@ fn closed_kind(row: &AlertRow, previous: Option<&AlertRow>) -> Option<AlertKind>
 /// 2. Your PRs and Your issues: an authored pull request or issue that was open before and is now
 ///    merged or closed, or that has new activity while unread, when its group resolves On. A state
 ///    that was unknown before is no event. A workflow run of the user's pull request counts as new
-///    activity in Your PRs.
+///    activity in Your PRs, and so does a wait for workflow approval.
 /// 3. Bookmarked: new activity in an unread notification of a bookmarked row, when Bookmarked is On.
 /// 4. Owner or repo: new activity in an unread thread whose home is its repo, when the
 ///    Repositories, owner, and repo rules are all On. A row lifted to another list alerts through that list, with
@@ -228,8 +233,10 @@ fn closed_kind(row: &AlertRow, previous: Option<&AlertRow>) -> Option<AlertKind>
 /// row's alert, and on a tie the newest.
 ///
 /// New activity is a real update (`activity_at`) newer than the thread had before the tick. Every
-/// trigger also needs the event to be newer than the previous successful poll. Without one
-/// nothing can be shown to be newer, so nothing qualifies.
+/// trigger also needs the event to be newer than the previous successful poll, except a wait for
+/// workflow approval: the app asks about those less often than it polls, so one can begin before
+/// that poll and still be new. Without a previous successful poll nothing can be shown to be newer,
+/// so nothing qualifies.
 pub fn new_alert_items(
     before: &[AlertRow],
     after: &[AlertRow],
@@ -275,7 +282,7 @@ pub fn new_alert_items(
     let qualified = after.iter().filter(|row| !row.is_done).filter_map(|row| {
         let previous = before.get(row.id.as_str()).copied();
         let is_new_activity = row.unread
-            && is_strictly_newer(&row.activity_at, last_success_at)
+            && (row.is_workflow_wait || is_strictly_newer(&row.activity_at, last_success_at))
             && previous
                 .is_none_or(|previous| is_strictly_newer(&row.activity_at, &previous.activity_at));
         let need_attention = || {
@@ -287,7 +294,7 @@ pub fn new_alert_items(
             // An approval request or security alert on the thread does not mute its list.
             let list = home_of(row, false);
             closed_kind(row, previous)
-                .or_else(|| authored_kind(list).filter(|_| is_new_activity))
+                .or_else(|| authored_kind(row, list).filter(|_| is_new_activity))
                 .filter(|_| rules.resolve_authored(list))
         };
         let bookmarked = || {
@@ -512,6 +519,7 @@ mod tests {
             bookmarked: false,
             is_author: false,
             is_from_viewer_pr: false,
+            is_workflow_wait: false,
             subject_type: SubjectType::Issue,
             subject_state: Some(SubjectState::Open),
             repo_full_name: "acme/web".to_owned(),
@@ -817,6 +825,44 @@ mod tests {
 
     fn authored_rules() -> AlertRules {
         rules(&[group_on(YOUR_PRS), group_on(YOUR_ISSUES)])
+    }
+
+    #[test]
+    fn should_alert_for_a_new_workflow_wait_even_when_it_began_before_the_last_sync() {
+        let wait = |activity_at: &str| AlertRow {
+            subject_type: SubjectType::CheckSuite,
+            is_from_viewer_pr: true,
+            is_workflow_wait: true,
+            activity_at: activity_at.to_owned(),
+            ..row("1")
+        };
+        let read = AlertRow {
+            unread: false,
+            ..wait(OLD)
+        };
+        let alert = || vec![item("1", AlertKind::WorkflowsNeedApproval)];
+        let off = rules(&[]);
+        for (case, before, after, rules, expected) in [
+            ("new", vec![], wait(OLD), authored_rules(), alert()),
+            (
+                "a wait on a newer commit",
+                vec![wait("2026-11-16T04:00:00Z")],
+                wait(OLD),
+                authored_rules(),
+                alert(),
+            ),
+            (
+                "stored before",
+                vec![wait(OLD)],
+                wait(OLD),
+                authored_rules(),
+                vec![],
+            ),
+            ("read", vec![], read, authored_rules(), vec![]),
+            ("Your PRs is Off", vec![], wait(OLD), off, vec![]),
+        ] {
+            assert_eq!(alerts_with(&before, &[after], &rules), expected, "{case}");
+        }
     }
 
     #[test]

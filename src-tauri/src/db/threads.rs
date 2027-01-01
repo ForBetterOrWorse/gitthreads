@@ -1760,6 +1760,8 @@ pub struct AlertRow {
     pub bookmarked: bool,
     pub is_author: bool,
     pub is_from_viewer_pr: bool,
+    /// Whether it is a row the app made for a pull request whose workflows wait for approval.
+    pub is_workflow_wait: bool,
     pub subject_type: SubjectType,
     pub subject_state: Option<SubjectState>,
     pub repo_full_name: String,
@@ -1776,7 +1778,7 @@ pub fn alert_rows(conn: &Connection) -> rusqlite::Result<Vec<AlertRow>> {
         "SELECT t.id, t.subject_title, t.activity_at,
                 {THREAD_UNREAD_SQL}, t.bookmarked, t.is_author, t.subject_type,
                 t.subject_state, t.repo_full_name, t.repo_owner,
-                t.ci_from_viewer_pr, {ROW_KEY_SQL}, {done} AS done,
+                t.ci_from_viewer_pr, {ROW_KEY_SQL}, t.workflow_wait, {done} AS done,
                 t.reminder_at IS NOT NULL AS has_reminder,
                 {THREAD_CHECKED_SQL} AS checked, {QUIET_RUN_SQL} AS quiet_run,
                 q.want_done IS NULL AND (t.subject_type <> 'CheckSuite'
@@ -1801,6 +1803,7 @@ pub fn alert_rows(conn: &Connection) -> rusqlite::Result<Vec<AlertRow>> {
                 bookmarked: false,
                 is_author: row.get(5)?,
                 is_from_viewer_pr: row.get(10)?,
+                is_workflow_wait: row.get(12)?,
                 subject_type: parse_subject_type(row, 6)?,
                 subject_state: parse_optional(row, 7, SubjectState::from_db)?,
                 repo_full_name: row.get(8)?,

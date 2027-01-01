@@ -3151,6 +3151,40 @@ async fn should_check_workflow_waits_only_while_your_prs_is_on() {
 }
 
 #[tokio::test]
+async fn should_alert_once_for_a_workflow_wait_that_began_before_the_last_sync() {
+    let server = start_server().await;
+    mount_single_page_inbox(&server, &[], "\"e1\"").await;
+    mount_workflow_waits(&server, workflow_wait_answer()).await;
+    let harness = Harness::new(&server.uri());
+    harness.put_poll_state(&PollState {
+        last_success_at: Some("2026-11-16T07:00:00Z".to_owned()),
+        ..PollState::default()
+    });
+    harness.mark_first_sync_done();
+    {
+        let db = lock_db(&harness.shared.db);
+        let conn = db.as_ref().unwrap();
+        alert_rules::set(conn, AlertScope::Group, alert_rules::YOUR_PRS, true).unwrap();
+    }
+    report_your_prs(&harness, true);
+    let mut syncer = harness.syncer();
+
+    tick(&mut syncer).await;
+    syncer.last_workflow_wait_check = None;
+    tick(&mut syncer).await;
+
+    assert_eq!(workflow_wait_requests(&server).await, 2);
+    assert_eq!(
+        harness.recorder.alert_batches(),
+        vec![vec![AlertItem {
+            thread_id: "workflow-wait:o/r#7".to_owned(),
+            kind: AlertKind::WorkflowsNeedApproval,
+            title: "Fix login".to_owned(),
+        }]]
+    );
+}
+
+#[tokio::test]
 async fn should_check_workflow_waits_for_a_refresh_inside_the_interval() {
     for work in [Work::RefreshCheck, Work::Reconcile] {
         let server = start_server().await;
