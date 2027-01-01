@@ -1,6 +1,6 @@
 {
   "graphql": {
-    "checkedThrough": "2026-11-25",
+    "checkedThrough": "2026-12-15",
     "schemaNames": [
       "PullRequestTimelineItemsItemType",
       "IssueTimelineItemsItemType",
