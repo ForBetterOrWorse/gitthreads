@@ -158,9 +158,14 @@ pub async fn commit_sign_in(
     });
     drop(credential_lock);
     drop(current);
-    announce_session(app, &session).await;
     let same_account = signed_in.as_ref().map(|account| account.id)
         == session.account.as_ref().map(|account| account.id);
+    // Each account has its own sidebar choices, and the new account's page reports its own as it
+    // opens.
+    if !same_account {
+        state.your_prs_shown.send_replace(None);
+    }
+    announce_session(app, &session).await;
     if same_account && let Some(before) = project_settings_before {
         settings::emit_if_settings_changed(app, &state.db, before);
     }

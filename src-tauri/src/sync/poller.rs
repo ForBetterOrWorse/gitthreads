@@ -25,6 +25,7 @@ use super::branch_check::{self, run_branch_check};
 use super::check_status::{self, run_check_status};
 use super::ci_links::{LinkReport, run_links};
 use super::deployment_links::run_deployment_links;
+use super::workflow_waits::{self, run_workflow_wait_check};
 use crate::actions::{Clock, RecentlyDone, SyncTick};
 use crate::alerts::{self, AlertItem, AlertRules};
 use crate::auth::refresh::{Auth, AuthError, fresh_access_token, refresh_after_unauthorized};
@@ -153,6 +154,9 @@ pub struct SyncShared {
     pub status_check_wake: Arc<Notify>,
     /// Whether anyone can see the main window. Check statuses are only read for a window in view.
     pub window_visible: watch::Receiver<bool>,
+    /// Whether the sidebar's Your PRs row is on, `None` until the UI reports it. Workflow waits are
+    /// only read while it is.
+    pub your_prs_shown: watch::Receiver<Option<bool>>,
     /// Whether the screen is locked. No unit starts while it is.
     pub screen_locked: watch::Receiver<bool>,
     /// The wall clock the schedule reads, injectable so tests can move it.
@@ -539,6 +543,9 @@ struct Syncer {
     /// A pull request of the user's was found merged with no branch answer, so the next branch check
     /// doesn't wait for `CHECK_INTERVAL`. Cleared when a request goes out.
     branch_check_due: bool,
+    /// When the last workflow wait check sent a request. `None` until the first one, and again
+    /// once the Your PRs row is turned on.
+    last_workflow_wait_check: Option<Instant>,
     /// Set when a sign-in started this session; the first launch attempt takes it. A retry after
     /// a failed first attempt asks `/user` again, so a token revoked or re-dated in the meantime
     /// is still noticed.
@@ -585,6 +592,7 @@ impl Syncer {
             first_sync_left,
             last_branch_check: None,
             branch_check_due: false,
+            last_workflow_wait_check: None,
             user_checked_by_sign_in: false,
             teams_unconfirmed: false,
         }
@@ -700,10 +708,10 @@ impl Syncer {
     /// Takes the baseline unless one is held. Every write that can change what `announce_attention`
     /// compares calls this first: listing pages and done pages (`apply`, `apply_done`, and the
     /// reconcile that follows its own `apply`), the activity checks (`check_activity`), the CI
-    /// links (`link_ci_threads`), and the branch checks (`check_branches`). The check statuses
-    /// take none: their changes raise no alert, and `check_statuses` keeps a held baseline in step
-    /// with them. Other writes of a tick (poll state, token expiry, team handles, requeued checks)
-    /// leave every column an alert reads as it is.
+    /// links (`link_ci_threads`), the workflow wait checks (`check_workflow_waits`), and the branch
+    /// checks (`check_branches`). The check statuses take none: their changes raise no alert, and
+    /// `check_statuses` keeps a held baseline in step with them. Other writes of a tick (poll state,
+    /// token expiry, team handles, requeued checks) leave every column an alert reads as it is.
     fn capture_baseline(&mut self) -> Result<(), Failure> {
         if self.baseline.is_some() {
             return Ok(());
@@ -838,6 +846,10 @@ impl Syncer {
         self.stage = "ci_links";
         let linked = self.link_ci_threads(token).await;
         self.tolerate_other(linked)?;
+        // Before the check statuses, so a new wait gets its pull request's status in the same sync.
+        self.stage = "workflow_waits";
+        let waits = self.check_workflow_waits(token).await;
+        self.tolerate_other(waits)?;
         // After the CI links, so a CI thread that was just tied to its pull request gets that one's
         // status too.
         self.stage = "check_statuses";
@@ -946,6 +958,52 @@ impl Syncer {
         if run.sent {
             self.last_branch_check = Some(Instant::now());
             self.branch_check_due = false;
+        }
+        if run.changed {
+            self.changes.mark_changed();
+        }
+        match run.error {
+            None => Ok(()),
+            Some(CheckError::Request(error)) => Err(error.into()),
+            Some(CheckError::Store(_)) => Err(Failure::Other),
+            Some(CheckError::Stopped) => Err(Failure::Stopped),
+        }
+    }
+
+    /// Asks GitHub which pull requests wait for workflow approval, while the Your PRs row is on: at
+    /// most once every `CHECK_INTERVAL`, or at once after the row is turned on or for a Refresh. The
+    /// time is kept from the moment a request goes out, so a failing GitHub is not asked every tick.
+    /// It runs with the window hidden too.
+    async fn check_workflow_waits(&mut self, token: &SecretString) -> Result<(), Failure> {
+        let switched = self
+            .shared
+            .your_prs_shown
+            .has_changed()
+            .expect("the app state holds the sender while the app runs");
+        if *self.shared.your_prs_shown.borrow_and_update() != Some(true) {
+            return Ok(());
+        }
+        if switched {
+            self.last_workflow_wait_check = None;
+        }
+        if !self.refresh_requested
+            && self
+                .last_workflow_wait_check
+                .is_some_and(|at| at.elapsed() < workflow_waits::CHECK_INTERVAL)
+        {
+            return Ok(());
+        }
+        self.capture_baseline()?;
+        let run = run_workflow_wait_check(
+            &self.shared.github,
+            token,
+            &self.shared.db,
+            &self.stopped,
+            &self.shared.your_prs_shown,
+        )
+        .await;
+        if run.sent {
+            self.last_workflow_wait_check = Some(Instant::now());
         }
         if run.changed {
             self.changes.mark_changed();

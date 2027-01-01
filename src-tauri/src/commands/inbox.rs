@@ -1,19 +1,20 @@
 use std::time::Duration;
 
 use jiff::Timestamp;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 use crate::actions::{self, NetworkAction, in_account};
 use crate::alerts;
 use crate::db::{account, attention_events, log_failure, thread_search, threads};
 use crate::diagnostics::event::DbOp;
 use crate::dto::{
-    ActionOutcome, AttentionCategory, Inbox, RateLimitHold, SearchLevel, SendQueuedResult,
-    SyncStatus, Thread, ThreadSearch,
+    ActionOutcome, AttentionCategory, Inbox, InboxChanged, RateLimitHold, SearchLevel,
+    SendQueuedResult, SyncStatus, Thread, ThreadSearch,
 };
 use crate::error::AppError;
 use crate::state::{AppState, ClosableDb, lock_db};
-use crate::sync::poller::SyncCommand;
+use crate::sync::poller::{INBOX_CHANGED_EVENT, SyncCommand};
+use crate::sync::workflow_waits;
 
 /// The stored threads, the given status and rate-limit hold, and the failing queued actions with
 /// `next_sync_at` as their retry time. A closed DB or no account gives an empty list and nothing
@@ -88,6 +89,17 @@ pub async fn refresh_inbox(app: AppHandle) {
 #[tauri::command]
 pub async fn check_now(app: AppHandle) {
     app.state::<AppState>().send_sync(SyncCommand::CheckNow);
+}
+
+/// The UI reports whether the sidebar's Your PRs row is on, when it opens and on every change.
+#[tauri::command]
+pub async fn set_your_prs_shown(app: AppHandle, shown: bool) -> Result<(), AppError> {
+    let state = app.state::<AppState>();
+    if workflow_waits::set_your_prs_shown(&state.your_prs_shown, &state.db, shown)? {
+        alerts::refresh_badge(&app);
+        let _ = app.emit(INBOX_CHANGED_EVENT, InboxChanged::from_user_action());
+    }
+    Ok(())
 }
 
 /// Queues the action for the worker and wakes it. The overlay shows the change at once. Fails when

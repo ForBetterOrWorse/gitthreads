@@ -34,6 +34,7 @@
     "allow-list-done-threads",
     "allow-refresh-inbox",
     "allow-check-now",
+    "allow-set-your-prs-shown",
     "allow-mark-read",
     "allow-mark-unread",
     "allow-mark-done",

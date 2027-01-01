@@ -77,6 +77,9 @@ pub struct AppState {
     /// Whether anyone can see the main window, as the UI reports it. The status and news
     /// loops wait on it, and the poller skips check statuses without it.
     pub window_visible: tokio::sync::watch::Sender<bool>,
+    /// Whether the sidebar's Your PRs row is on, as the UI reports it for the signed-in account.
+    /// `None` until it does.
+    pub your_prs_shown: tokio::sync::watch::Sender<Option<bool>>,
     /// Whether the screen is locked, as the system or a focused window reports it. The sync,
     /// status, news, and update loops start no scheduled fetch while it is, and no reminder comes
     /// due.
@@ -135,6 +138,7 @@ impl AppState {
             action_tick: queue.sync_tick(),
             status_check_wake: Arc::clone(&self.github_status_refresh),
             window_visible: self.window_visible.subscribe(),
+            your_prs_shown: self.your_prs_shown.subscribe(),
             screen_locked: self.screen_locked.subscribe(),
             clock: Arc::new(SystemClock),
         };

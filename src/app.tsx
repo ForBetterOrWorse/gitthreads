@@ -16,10 +16,11 @@ import { SignInScreen } from './components/sign-in/sign-in-screen';
 import { focusPane, focusWithRing } from './hooks/focus-pane';
 import { useBackShortcut } from './hooks/use-back-shortcut';
 import { handleAlertClick } from './inbox/handle-alert-click';
+import { isOn } from './inbox/sidebar-rows';
 import { useKeyboardShortcuts } from './hooks/use-keyboard-shortcuts';
 import { useZoom } from './hooks/use-zoom';
 import type { LaunchState } from './ipc/bindings/LaunchState';
-import { firstScreenRendered, getLaunchState, getSavedView } from './ipc/commands';
+import { firstScreenRendered, getLaunchState, getSavedView, setYourPrsShown } from './ipc/commands';
 import { onAlertClicked, onReplaceRequested } from './ipc/events';
 import { stopListening } from './ipc/stop-listening';
 import { useAppUpdateStore } from './store/app-update-store';
@@ -83,6 +84,12 @@ function SignedInApp() {
     const unlisten = onReplaceRequested(answerReplaceRequest);
     return () => stopListening(unlisten);
   }, []);
+
+  // Rust asks GitHub about workflow approvals only while the Your PRs row is on.
+  const yourPrsShown = usePreferencesStore((state) => isOn(state.sidebarRows, 'group', 'your-prs'));
+  useEffect(() => {
+    void setYourPrsShown(yourPrsShown);
+  }, [yourPrsShown]);
 
   useBackShortcut(screen === 'settings' ? closeSettings : screen === 'status' ? closeStatus : undefined);
 

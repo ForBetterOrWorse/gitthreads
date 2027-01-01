@@ -24,6 +24,7 @@ const DEFAULT_HANDLERS: Partial<CommandTableImpl> = {
   first_screen_rendered: () => undefined,
   get_saved_view: () => null,
   set_window_hidden: () => undefined,
+  set_your_prs_shown: () => undefined,
   set_zoom: () => undefined,
   fetch_pr_checks: () => ({ state: null, headRefOid: '0000000000000000000000000000000000000000', mergeConflicts: false, autoMerge: false, checks: [], totalCount: 0, checksUrl: '', conversationOutdated: false, stack: null }),
   fetch_thread_details: () => ({ reviewers: [], assignees: [], projects: null, milestone: null, linkedItems: [], branches: null }),
