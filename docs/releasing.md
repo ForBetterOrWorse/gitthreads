@@ -153,7 +153,7 @@ A release uses three private keys. Each proves something different to a differen
 
 - **The App's key** lets the workflow act on the repository: open the release pull request and publish the release. GitHub checks it.
 - **The updater signing key** signs each update package. Installed copies on every system install only packages it signed.
-- **The macOS signing certificate** signs the app itself, so macOS sees each release as the same app and the Keychain keeps the user's **Always Allow** ([Build and signing](platform-notes.md#build-and-signing)).
+- **The macOS signing certificate** signs the app itself, so every release has the same designated requirement, the rule macOS uses to recognize an app. The Keychain still asks for access after each update, because Apple didn't issue the certificate ([Build and signing](platform-notes.md#build-and-signing)).
 
 The two signing keys each have a password secret alongside them.
 
@@ -174,7 +174,7 @@ The two signing keys each have a password secret alongside them.
 
   Copies that skipped the bridge release must reinstall by hand.
 
-- **The macOS signing certificate.** Self-signed, named "GitThreads Release", valid for 10 years. Back up its `.p12` and password outside GitHub. Replace it only when it expires or may have leaked, because every macOS user then sees the Keychain prompt once more. Create the new one in Keychain Access with the same name and empty personal fields, since anyone with the app can read them, then set both secrets:
+- **The macOS signing certificate.** Self-signed, named "GitThreads Release", valid for 10 years. Back up its `.p12` and password outside GitHub. Replace it only when it expires or may have leaked, because macOS then no longer recognizes the next release as the same app. Create the new one in Keychain Access with the same name and empty personal fields, since anyone with the app can read them, then set both secrets:
 
   ```bash
   base64 -i <path to the .p12> | gh secret set <certificate secret name> --env <environment>
