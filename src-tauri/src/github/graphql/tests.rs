@@ -1206,6 +1206,161 @@ fn commit_pull_request_json(number: i64, branch: &str, head: &str, is_fork: bool
     })
 }
 
+/// A pull request of `o/r` as `WorkflowWaits` reads it. Each suite is its conclusion and
+/// `createdAt`.
+fn wait_pull_request_json(number: i64, permission: &str, suites: &[(&str, &str)]) -> Value {
+    let suites: Vec<Value> = suites
+        .iter()
+        .map(|(conclusion, at)| json!({"conclusion": conclusion, "createdAt": at}))
+        .collect();
+    let mut node = commit_pull_request_json(number, "fix", "abc", true);
+    node["baseRepository"] = json!({"viewerPermission": permission});
+    node["waitRepository"] = json!({
+        "name": "r", "nameWithOwner": "o/r", "url": "https://github.com/o/r", "isPrivate": true,
+        "owner": {"__typename": "Organization", "login": "o", "avatarUrl": "https://a/o"},
+    });
+    node["commits"] = json!({"nodes": [{"commit": {"checkSuites": {"nodes": suites}}}]});
+    node
+}
+
+/// The wait that `wait_pull_request_json` with write access stands for.
+fn expected_wait(number: i64, since: &str) -> WorkflowWait {
+    WorkflowWait {
+        repository: WaitRepository {
+            full_name: "o/r".to_owned(),
+            name: "r".to_owned(),
+            owner_login: "o".to_owned(),
+            owner_avatar_url: "https://a/o".to_owned(),
+            owner_type: OwnerType::Organization,
+            is_private: true,
+            html_url: "https://github.com/o/r".to_owned(),
+        },
+        pull_request: LinkedPullRequest {
+            number,
+            title: "Fix login".to_owned(),
+            facts: StateFacts {
+                is_author: true,
+                bot: None,
+                author: Some(ThreadAuthor {
+                    login: "mockuser".to_owned(),
+                    avatar_url: "https://a/m".to_owned(),
+                    association: Some(AuthorAssociation::Member),
+                }),
+                can_write_base: true,
+                state: Some(SubjectState::Open),
+                close_reason: None,
+                is_draft: false,
+                head_branch_exists: None,
+                head_branch_deletable: None,
+                head_oid: Some("abc".to_owned()),
+                labels: None,
+            },
+        },
+        head_oid: "abc".to_owned(),
+        since: since.to_owned(),
+    }
+}
+
+async fn workflow_waits_for(answer: Value) -> Result<WorkflowWaits, RequestError> {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(body_partial_json(json!({"operationName": "WorkflowWaits"})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(answer))
+        .mount(&server)
+        .await;
+    mock_client(&server.uri())
+        .workflow_waits(&SecretString::from("ghp_mock"))
+        .await
+}
+
+#[tokio::test]
+async fn should_list_a_workflow_wait_only_for_a_waiting_run_the_user_can_approve() {
+    const EARLY: &str = "2026-12-01T08:00:00Z";
+    const LATE: &str = "2026-12-01T09:00:00Z";
+    const LATEST: &str = "2026-12-01T10:00:00Z";
+    let waiting = |number| wait_pull_request_json(number, "WRITE", &[("ACTION_REQUIRED", EARLY)]);
+    // Each case: the pull requests, whether the answer has an error, and the expected waits.
+    let cases = [
+        (
+            "waiting with write access",
+            vec![waiting(7)],
+            false,
+            vec![expected_wait(7, EARLY)],
+        ),
+        (
+            "waiting without write access",
+            vec![wait_pull_request_json(
+                7,
+                "READ",
+                &[("ACTION_REQUIRED", EARLY)],
+            )],
+            false,
+            vec![],
+        ),
+        (
+            "passing suites",
+            vec![wait_pull_request_json(7, "WRITE", &[("SUCCESS", EARLY)])],
+            false,
+            vec![],
+        ),
+        (
+            "no suites",
+            vec![wait_pull_request_json(7, "WRITE", &[])],
+            false,
+            vec![],
+        ),
+        (
+            "the newest waiting suite",
+            vec![wait_pull_request_json(
+                7,
+                "WRITE",
+                &[
+                    ("ACTION_REQUIRED", EARLY),
+                    ("ACTION_REQUIRED", LATE),
+                    ("SUCCESS", LATEST),
+                ],
+            )],
+            false,
+            vec![expected_wait(7, LATE)],
+        ),
+        (
+            "an unreadable pull request",
+            vec![Value::Null, waiting(8)],
+            true,
+            vec![expected_wait(8, EARLY)],
+        ),
+    ];
+    for (case, nodes, has_error, waits) in cases {
+        let mut answer = json!({"data": {"viewer": {"pullRequests": {"nodes": nodes}}}});
+        if has_error {
+            answer["errors"] = json!([{"type": "FORBIDDEN", "message": "SAML enforcement"}]);
+        }
+
+        let found = workflow_waits_for(answer).await.unwrap();
+
+        let expected = WorkflowWaits {
+            waits,
+            complete: !has_error,
+        };
+        assert_eq!(found, expected, "{case}");
+    }
+}
+
+#[tokio::test]
+async fn should_fail_a_workflow_wait_read_that_has_an_error_and_no_data() {
+    let answer = json!({
+        "data": null,
+        "errors": [{"type": "FORBIDDEN", "message": "SAML enforcement"}],
+    });
+
+    let found = workflow_waits_for(answer).await;
+
+    assert!(
+        matches!(&found, Err(RequestError::Forbidden(message)) if message == "SAML enforcement"),
+        "{found:?}"
+    );
+}
+
 #[test]
 fn should_leave_the_labels_unknown_for_a_pull_request_read_without_them() {
     let node = commit_pull_request_json(7, "fix", "abc", false);
