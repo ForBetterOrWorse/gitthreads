@@ -1,5 +1,5 @@
 import { TriangleDownIcon } from '@primer/octicons-react';
-import { ActionList, ActionMenu, Button, SelectPanel, Spinner, Stack } from '@primer/react';
+import { ActionList, ActionMenu, Button, Label, SelectPanel, Spinner, Stack } from '@primer/react';
 import { FeatureFlags } from '@primer/react/experimental';
 import { useEffect, useMemo, useState, type ComponentPropsWithoutRef, type ReactNode } from 'react';
 import type { AutoDoneFilterChoices } from '../../ipc/bindings/AutoDoneFilterChoices';
@@ -101,7 +101,12 @@ type PickerItem = {
   groupId?: string;
   disabled?: boolean;
   selected?: undefined;
+  description?: string;
+  descriptionVariant?: 'inline';
 };
+
+// Primer types a description as text, and it is the only slot beside an item's name. It renders any node.
+const BOT_LABEL = (<Label variant="secondary">Bot</Label>) as unknown as string;
 
 const SEARCH_LABELS: Record<SearchKind, string> = {
   author: 'Search or type a login',
@@ -116,6 +121,7 @@ function authorItem(kind: 'person' | 'bot', login: string, avatarUrl: string): P
     text: login,
     groupId: 'people',
     leadingVisual: kind === 'bot' ? () => <BotLogo avatarUrl={avatarUrl} /> : () => <OwnerLogo avatarUrl={avatarUrl} square={false} />,
+    ...(kind === 'bot' ? { description: BOT_LABEL, descriptionVariant: 'inline' as const } : {}),
   };
 }
 

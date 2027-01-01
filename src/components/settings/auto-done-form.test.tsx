@@ -248,7 +248,7 @@ describe('the Auto-done rule form', () => {
   });
 
   it.each<[string, BotLookup, string[]]>([
-    ['finds the bot', { kind: 'found', login: 'renovate', avatarUrl: '' }, ['renovate']],
+    ['finds the bot', { kind: 'found', login: 'renovate', avatarUrl: '' }, ['renovateBot']],
     ['finds no bot', { kind: 'notFound' }, ["Add 'renovate' as a bot", "Add 'renovate' as a person"]],
     ["can't be reached", { kind: 'unavailable' }, ["Add 'renovate' as a bot", "Add 'renovate' as a person"]],
   ])('should offer what fits when GitHub %s', async (_, result, offered) => {
@@ -299,7 +299,7 @@ describe('the Auto-done rule form', () => {
       within(dialog)
         .getAllByRole('option')
         .map((option) => option.textContent)
-    ).toEqual(['renovate']);
+    ).toEqual(['renovateBot']);
   });
 
   it('should offer only a person for a login with an underscore, without asking GitHub', async () => {
@@ -340,7 +340,7 @@ describe('the Auto-done rule form', () => {
       within(dialog)
         .getAllByRole('option')
         .map((option) => option.textContent)
-    ).toEqual(['dependabot']);
+    ).toEqual(['dependabotBot']);
   });
 
   it('should choose a typed label with Enter without saving the rule', async () => {
