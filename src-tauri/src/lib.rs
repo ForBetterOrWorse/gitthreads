@@ -20,6 +20,8 @@ pub mod mcp;
 pub mod news;
 pub mod reminders;
 mod screen_lock;
+#[cfg(test)]
+mod source_files;
 pub mod state;
 pub mod storage;
 pub mod sync;
