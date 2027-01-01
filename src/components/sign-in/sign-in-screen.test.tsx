@@ -12,6 +12,7 @@ const signedOut: Session = { status: 'signedOut', account: null, authMethod: nul
 
 describe('SignInScreen', () => {
   beforeEach(() => {
+    installTauriMocks({});
     useSessionStore.setState({ session: signedOut });
   });
 

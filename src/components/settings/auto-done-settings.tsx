@@ -1,6 +1,5 @@
 import { CopyIcon, KebabHorizontalIcon, PencilIcon, PlusIcon, TrashIcon } from '@primer/octicons-react';
 import { ActionList, ActionMenu, Button, Dialog, IconButton, Stack, Text, ToggleSwitch } from '@primer/react';
-import { InlineMessage } from '@primer/react/experimental';
 import { useEffect, useId, useRef, useState, type RefObject } from 'react';
 import { focusAfterLastInput } from '../../hooks/focus-pane';
 import type { AutoDoneFilter } from '../../ipc/bindings/AutoDoneFilter';
@@ -8,8 +7,7 @@ import type { AutoDoneFilterChoices } from '../../ipc/bindings/AutoDoneFilterCho
 import type { AutoDoneFilterConditions } from '../../ipc/bindings/AutoDoneFilterConditions';
 import type { AutoDoneFilterSave } from '../../ipc/bindings/AutoDoneFilterSave';
 import { deleteAutoDoneRule, getAutoDoneChoices, getAutoDoneRules, saveAutoDoneRule, setAutoDoneRuleEnabled } from '../../ipc/commands';
-import { AUTO_DONE_RULE_DELETE_FAILED, AUTO_DONE_RULE_SAVE_FAILED } from '../feedback/github-errors';
-import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
+import { AUTO_DONE_RULE_DELETE_FAILED, AUTO_DONE_RULE_SAVE_FAILED, SETTING_SAVE_FAILED } from '../feedback/github-errors';
 import { Title } from '../title';
 import { draftFromConditions, newDraft, type DraftRow } from './auto-done-draft';
 import { AutoDoneForm } from './auto-done-form';
@@ -18,8 +16,8 @@ import { describeAutoDoneRule, sentenceText, type SentencePart } from './auto-do
 import styles from './auto-done-settings.module.css';
 import { RuleSentence } from './rule-sentence';
 import { SectionIntro } from './section-intro';
+import { SettingError } from './setting-error';
 import { SettingSection } from './setting-section';
-import { SettingSaveError } from './setting-save-error';
 
 const INTRO = [
   'Choose which issues and pull requests to mark as done automatically.',
@@ -131,8 +129,6 @@ function RuleRow({ id, sentence, enabled, saveFailed, deleteFailed, formOpen, on
   const saveErrorId = useId();
   const deleteErrorId = useId();
   const [menuOpen, setMenuOpen] = useState(false);
-  const deleteError = deleteFailed ? AUTO_DONE_RULE_DELETE_FAILED : null;
-  useAnnounceOnShow(deleteError);
 
   return (
     <li>
@@ -186,12 +182,8 @@ function RuleRow({ id, sentence, enabled, saveFailed, deleteFailed, formOpen, on
             </Stack>
           </Stack.Item>
         </Stack>
-        <SettingSaveError id={saveErrorId} failed={saveFailed} />
-        {deleteError ? (
-          <InlineMessage id={deleteErrorId} variant="critical">
-            {deleteError}
-          </InlineMessage>
-        ) : null}
+        <SettingError id={saveErrorId} message={saveFailed ? SETTING_SAVE_FAILED : null} />
+        <SettingError id={deleteErrorId} message={deleteFailed ? AUTO_DONE_RULE_DELETE_FAILED : null} />
       </Stack>
     </li>
   );
@@ -202,8 +194,6 @@ type SuggestionRowProps = { name: string; description: string; addFailed: boolea
 function SuggestionRow({ name, description, addFailed, onAdd }: SuggestionRowProps) {
   const descriptionId = useId();
   const errorId = useId();
-  const error = addFailed ? AUTO_DONE_RULE_SAVE_FAILED : null;
-  useAnnounceOnShow(error);
 
   return (
     <li>
@@ -217,16 +207,12 @@ function SuggestionRow({ name, description, addFailed, onAdd }: SuggestionRowPro
           </Stack>
         </Stack.Item>
         <Stack.Item shrink={false}>
-          <Button type="button" size="small" aria-label={`Add suggested rule: ${name}`} aria-describedby={error ? `${descriptionId} ${errorId}` : descriptionId} onClick={onAdd}>
+          <Button type="button" size="small" aria-label={`Add suggested rule: ${name}`} aria-describedby={addFailed ? `${descriptionId} ${errorId}` : descriptionId} onClick={onAdd}>
             Add
           </Button>
         </Stack.Item>
       </Stack>
-      {error ? (
-        <InlineMessage id={errorId} variant="critical">
-          {error}
-        </InlineMessage>
-      ) : null}
+      <SettingError id={errorId} message={addFailed ? AUTO_DONE_RULE_SAVE_FAILED : null} />
     </li>
   );
 }

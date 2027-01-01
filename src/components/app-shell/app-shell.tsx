@@ -3,6 +3,7 @@ import { Stack } from '@primer/react';
 import { Group, Panel, Separator, useDefaultLayout, usePanelRef, type Layout, type LayoutChangedMeta } from 'react-resizable-panels';
 import { focusAfterLastInput, focusPane, navEntry } from '../../hooks/focus-pane';
 import { checkNow } from '../../ipc/commands';
+import { stopListening } from '../../ipc/stop-listening';
 import { useGithubStatusStore } from '../../store/github-status-store';
 import { useNewsStore } from '../../store/news-store';
 import { useInboxStore } from '../../store/inbox-store';
@@ -119,19 +120,17 @@ export function AppShell({ navFooter, onReplaceToken }: AppShellProps) {
       })
       .catch(() => undefined);
     return () => {
-      void unlistenSync.then((stop) => stop());
-      void unlistenInbox.then((stop) => stop());
-      void unlistenQueue.then((stop) => stop());
-      void unlistenNews.then((stop) => stop());
-      void unlistenGithubStatus.then((stop) => stop());
+      stopListening(unlistenSync);
+      stopListening(unlistenInbox);
+      stopListening(unlistenQueue);
+      stopListening(unlistenNews);
+      stopListening(unlistenGithubStatus);
     };
   }, []);
 
   useEffect(() => {
     const unlisten = useWindowFocusStore.getState().subscribe();
-    return () => {
-      void unlisten.then((stop) => stop());
-    };
+    return () => stopListening(unlisten);
   }, []);
 
   useEffect(() => {

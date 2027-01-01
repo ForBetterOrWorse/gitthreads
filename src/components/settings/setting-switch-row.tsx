@@ -1,7 +1,8 @@
 import { ToggleSwitch } from '@primer/react';
 import { useId, type ReactNode } from 'react';
+import { SETTING_SAVE_FAILED } from '../feedback/github-errors';
+import { SettingError } from './setting-error';
 import { SettingRow } from './setting-row';
-import { SettingSaveError } from './setting-save-error';
 
 type SettingSwitchRowProps = {
   label: string;
@@ -36,7 +37,7 @@ export function SettingSwitchRow({ label, labelId: givenLabelId, contextIds = []
       icon={icon}
       strong={strong}
       control={<ToggleSwitch aria-labelledby={[...contextIds, labelId].join(' ')} aria-describedby={describedBy.length > 0 ? describedBy.join(' ') : undefined} size="small" checked={checked} onChange={onChange} />}
-      message={<SettingSaveError id={errorId} failed={failed} />}
+      message={<SettingError id={errorId} message={failed ? SETTING_SAVE_FAILED : null} />}
     >
       {children}
     </SettingRow>
