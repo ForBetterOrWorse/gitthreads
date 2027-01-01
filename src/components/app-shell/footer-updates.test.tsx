@@ -37,6 +37,7 @@ function thread(id: string, title: string): Thread {
     notificationIds: [id],
     canUnsubscribe: true,
     failedWorkflows: [],
+    workflowsNeedApproval: false,
     openedByBot: false,
     subjectState: null,
     isDraft: false,

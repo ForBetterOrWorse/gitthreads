@@ -39,6 +39,7 @@ function pr(id: string, overrides: Partial<Thread> = {}): Thread {
     notificationIds: [id],
     canUnsubscribe: true,
     failedWorkflows: [],
+    workflowsNeedApproval: false,
     openedByBot: false,
     subjectState: 'merged',
     isDraft: false,

@@ -1,7 +1,8 @@
 use jiff::{SignedDuration, Timestamp};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
-use crate::timestamp::rfc3339_millis;
+use crate::db::threads;
+use crate::timestamp::{rfc3339_millis, rfc3339_secs};
 
 /// How long after its last change an entry becomes due.
 const DELAY: SignedDuration = SignedDuration::from_secs(1);
@@ -56,6 +57,9 @@ pub enum Wanted {
 /// entry is released, since the new change is sent like any other. A user action makes the entry
 /// the user's; auto-done never takes over the user's entry.
 ///
+/// A workflow wait is a row GitHub has never heard of, so nothing is queued for one, whatever the
+/// origin: Read and Done are stored at once, and a subscription change is ignored.
+///
 /// Fails with `QueryReturnedNoRows` when there is no entry and no thread row: a command only queues a
 /// thread it listed.
 pub fn set_wanted(
@@ -65,6 +69,14 @@ pub fn set_wanted(
     origin: Origin,
     now: Timestamp,
 ) -> rusqlite::Result<()> {
+    if threads::is_workflow_wait(conn, thread_id)? {
+        let ids = [thread_id.to_owned()];
+        return match wanted {
+            Wanted::Read => threads::mark_read_in_tx(conn, &ids, &rfc3339_secs(now)),
+            Wanted::Done => threads::mark_done_on_github_in_tx(conn, &ids),
+            Wanted::Ignored(_) => Ok(()),
+        };
+    }
     let (read, done, ignored) = match wanted {
         Wanted::Read => (Some(true), None, None),
         Wanted::Done => (None, Some(true), None),
@@ -378,6 +390,36 @@ pub(crate) mod tests {
         set_wanted(&conn, "user", Wanted::Read, Origin::User, t(0)).unwrap();
         set_wanted(&conn, "user", Wanted::Done, Origin::AutoDone, t(1)).unwrap();
         assert_eq!(entry(&conn, "user").origin, Origin::User);
+    }
+
+    #[test]
+    fn should_store_read_and_done_of_a_workflow_wait_and_queue_nothing() {
+        // The wanted change, then whether the row is unread and Done.
+        let cases = [
+            (Wanted::Read, false, false),
+            (Wanted::Done, true, true),
+            (Wanted::Ignored(true), true, false),
+        ];
+        for (wanted, unread, done) in cases {
+            for origin in [Origin::User, Origin::AutoDone] {
+                let (_dir, conn) = temp_db();
+                seed(&conn, "wait", true, false);
+                conn.execute("UPDATE thread SET workflow_wait = 1", [])
+                    .unwrap();
+
+                set_wanted(&conn, "wait", wanted, origin, t(0)).unwrap();
+
+                let row: (bool, bool, bool) = conn
+                    .query_row(
+                        "SELECT unread_remote, is_done, unsubscribed FROM thread",
+                        [],
+                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                    )
+                    .unwrap();
+                assert_eq!(row, (unread, done, false), "{wanted:?} {origin:?}");
+                assert_eq!(queued_count(&conn).unwrap(), 0, "{wanted:?} {origin:?}");
+            }
+        }
     }
 
     #[test]

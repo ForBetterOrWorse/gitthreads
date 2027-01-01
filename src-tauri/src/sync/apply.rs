@@ -408,6 +408,24 @@ mod tests {
         assert!(again.is_empty());
     }
 
+    #[test]
+    fn should_keep_a_workflow_wait_that_a_full_walk_does_not_list() {
+        let (_dir, mut conn) = temp_db();
+        apply(
+            &mut conn,
+            &ctx(&[]),
+            &[pr("wait", "author", "2026-11-16T06:00:00Z")],
+            None,
+        );
+        conn.execute("UPDATE thread SET workflow_wait = 1", [])
+            .unwrap();
+
+        let affected = reconcile(&mut conn, &ctx(&[]), &[]);
+
+        assert!(affected.is_empty());
+        assert!(!column::<bool>(&conn, "wait", "is_done"));
+    }
+
     /// `(total, uncleared)` attention events of a thread.
     fn event_counts(conn: &Connection, id: &str) -> (i64, i64) {
         conn.query_row(

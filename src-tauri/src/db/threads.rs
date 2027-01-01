@@ -658,9 +658,10 @@ pub struct CiLinkQueue {
     pub unreadable: Vec<(String, String)>,
 }
 
-/// Which rows of `thread` wait for their lookup, with the CI subject type as `?1`.
-const CI_WAITING_SQL: &str =
-    "is_done = 0 AND subject_type = ?1 AND ci_pr_checked_for IS NOT updated_at";
+/// Which rows of `thread` wait for their lookup, with the CI subject type as `?1`. A workflow wait
+/// is stored with its pull request, and a lookup would overwrite it.
+const CI_WAITING_SQL: &str = "is_done = 0 AND subject_type = ?1 AND workflow_wait = 0 \
+     AND ci_pr_checked_for IS NOT updated_at";
 
 /// How many threads `ci_link_queue` holds.
 pub fn ci_waiting_count(conn: &Connection) -> rusqlite::Result<u32> {
@@ -1138,9 +1139,9 @@ pub struct StatusWrite {
 /// Stores what GitHub says of a pull request on one of its notifications: the state, and while it is
 /// open the draft flag and the combined check status. Passing checks settle the failed run of a
 /// CI notification, unless it failed at startup: such a run adds no check to the commit, so passing
-/// checks say nothing about it. None of it is an update to the thread, and nothing here makes one
-/// unread. GitHub doesn't update a pull request's notification when the user merges it, so this is
-/// how the app learns of that merge.
+/// checks say nothing about it. Nor do they settle a workflow wait, whose workflows have not run.
+/// None of it is an update to the thread, and nothing here makes one unread. GitHub doesn't update a
+/// pull request's notification when the user merges it, so this is how the app learns of that merge.
 pub fn set_pull_request_status(
     conn: &Connection,
     id: &str,
@@ -1160,8 +1161,8 @@ pub fn set_pull_request_status(
     let is_draft = "(?2 AND t.subject_state IS 'open')";
     let check_status = "CASE WHEN t.subject_state IS 'open' THEN ?3 END";
     let passed_since = format!(
-        "(t.ci_passed_since OR (?4 AND t.ci_pr_number IS NOT NULL AND {LOUD_RUN_SQL}
-            AND t.ci_outcome IS NOT 'startup_failure'))"
+        "(t.ci_passed_since OR (?4 AND t.workflow_wait = 0 AND t.ci_pr_number IS NOT NULL
+            AND {LOUD_RUN_SQL} AND t.ci_outcome IS NOT 'startup_failure'))"
     );
     let rest_changed = conn.execute(
         &format!(
@@ -1313,6 +1314,7 @@ fn list_threads(
                 CASE WHEN {deployment_known}
                     THEN t.deployment_workflow || ' #' || t.deployment_run_number
                 END AS deployment_run,
+                t.workflow_wait,
                 -- By insertion, because a push can carry its commit's date, which may be older than an
                 -- earlier push.
                 CASE WHEN {unread} THEN (
@@ -1358,6 +1360,7 @@ fn list_threads(
                 notification_ids: vec![id.clone()],
                 can_unsubscribe: true,
                 failed_workflows: Vec::new(),
+                workflows_need_approval: false,
                 attention: items,
                 id: id.clone(),
                 repo_full_name,
@@ -1407,6 +1410,7 @@ fn list_threads(
                 thread,
                 standing,
                 is_run,
+                is_workflow_wait: row.get("workflow_wait")?,
                 settled: row.get(36)?,
                 workflow_name: ci_title.map(|title| title.workflow_name),
                 read_at: row.get(37)?,
@@ -1520,8 +1524,8 @@ pub fn mark_read_local(conn: &Connection, ids: &[String], read_at: &str) -> rusq
 }
 
 /// `mark_read_local` inside the caller's transaction.
-pub fn mark_read_in_tx(tx: &Transaction, ids: &[String], read_at: &str) -> rusqlite::Result<()> {
-    let mut stmt = tx.prepare(
+pub fn mark_read_in_tx(conn: &Connection, ids: &[String], read_at: &str) -> rusqlite::Result<()> {
+    let mut stmt = conn.prepare(
         "UPDATE thread SET
             unread_since = CASE WHEN (local_unread OR unread_remote) AND NOT never_read_before
                 THEN COALESCE(unread_since, last_read_at) ELSE unread_since END,
@@ -1532,7 +1536,7 @@ pub fn mark_read_in_tx(tx: &Transaction, ids: &[String], read_at: &str) -> rusql
     )?;
     for id in ids {
         stmt.execute(params![id, read_at])?;
-        attention_events::set_read(tx, id, None, true)?;
+        attention_events::set_read(conn, id, None, true)?;
     }
     Ok(())
 }
@@ -1644,18 +1648,18 @@ pub fn mark_done_local(conn: &Connection, ids: &[String]) -> rusqlite::Result<()
 /// Hides every thread and clears its attention events. A thread with no bookmark and no reminder
 /// also drops its cached conversation, which nothing shows and a fetch rebuilds. No check reads a
 /// Done row, so an empty `activity_at` takes `updated_at`.
-pub fn mark_done_on_github_in_tx(tx: &Transaction, ids: &[String]) -> rusqlite::Result<()> {
-    let mut hide = tx.prepare(
+pub fn mark_done_on_github_in_tx(conn: &Connection, ids: &[String]) -> rusqlite::Result<()> {
+    let mut hide = conn.prepare(
         "UPDATE thread SET is_done = 1, activity_at = COALESCE(activity_at, updated_at)
          WHERE id = ?1",
     )?;
-    let mut drop_conversation = tx.prepare(
+    let mut drop_conversation = conn.prepare(
         "DELETE FROM conversation WHERE thread_id = ?1
            AND EXISTS (SELECT 1 FROM thread
                        WHERE id = ?1 AND bookmarked = 0 AND reminder_at IS NULL)",
     )?;
     for id in ids {
-        attention_events::clear(tx, id, None)?;
+        attention_events::clear(conn, id, None)?;
         hide.execute(params![id])?;
         drop_conversation.execute(params![id])?;
     }
@@ -1680,12 +1684,13 @@ pub fn drop_unlisted_in_tx(tx: &Transaction, ids: &[String]) -> rusqlite::Result
     Ok(())
 }
 
-/// Every thread the walk did not list, hidden or not.
+/// Every thread the walk did not list, hidden or not, except workflow waits, which GitHub never
+/// lists.
 pub fn missing_since_reconcile(
     conn: &Connection,
     ids_seen: &HashSet<String>,
 ) -> rusqlite::Result<Vec<String>> {
-    let mut stmt = conn.prepare("SELECT id FROM thread ORDER BY id")?;
+    let mut stmt = conn.prepare("SELECT id FROM thread WHERE workflow_wait = 0 ORDER BY id")?;
     let ids = stmt
         .query_map([], |row| row.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -1693,6 +1698,18 @@ pub fn missing_since_reconcile(
         .into_iter()
         .filter(|id| !ids_seen.contains(id))
         .collect())
+}
+
+/// Whether the row `id` is a workflow wait. An id with no row is not one.
+pub fn is_workflow_wait(conn: &Connection, id: &str) -> rusqlite::Result<bool> {
+    let wait = conn
+        .query_row(
+            "SELECT workflow_wait FROM thread WHERE id = ?1",
+            params![id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(wait == Some(true))
 }
 
 /// The ids among `ids` whose row is not done.

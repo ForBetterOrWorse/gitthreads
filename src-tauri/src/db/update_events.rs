@@ -55,9 +55,9 @@ pub fn remove(conn: &Connection, thread_id: &str, event_ids: &[&str]) -> rusqlit
 
 /// The kinds of each unread thread's updates, every kind once with the Julian day of its newest, the
 /// kind with the newest first. They come from its update events after its attention anchor, and from
-/// `WorkflowFailed` at the thread's `activity_at` for a loud CI thread tied to a pull request. That
-/// one is derived here and never stored. A read thread, or one with a queued read, has none. `ids`
-/// limits it to those threads.
+/// `WorkflowFailed` at the thread's `activity_at` for a loud CI thread tied to a pull request, but
+/// not for a workflow wait, whose workflows have not run. That one is derived here and never stored.
+/// A read thread, or one with a queued read, has none. `ids` limits it to those threads.
 pub fn for_ui(
     conn: &Connection,
     ids: Option<&[String]>,
@@ -85,6 +85,7 @@ pub fn for_ui(
              FROM thread t
              LEFT JOIN action_queue q ON q.thread_id = t.id
              WHERE t.subject_type = 'CheckSuite' AND t.ci_pr_number IS NOT NULL
+               AND t.workflow_wait = 0
                AND {LOUD_RUN_SQL} AND {unread}{id_filter}
          )
          GROUP BY thread_id, kind

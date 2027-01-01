@@ -2773,3 +2773,22 @@ fn should_store_and_end_workflow_waits() {
         assert!(other.unread && !other.is_done, "{name}");
     }
 }
+
+#[test]
+fn should_leave_a_workflow_wait_unread_when_checks_pass() {
+    let (_dir, mut conn) = temp_db();
+    store_waits(
+        &mut conn,
+        &[workflow_wait("aaa", "2026-11-16T06:00:00Z")],
+        true,
+    );
+
+    set_pull_request_status(
+        &conn,
+        WAIT_ID,
+        status(SubjectState::Open, Some(ThreadCheckStatus::Passing)),
+    )
+    .unwrap();
+
+    assert_eq!(unread_item_count(&conn).unwrap(), 1);
+}

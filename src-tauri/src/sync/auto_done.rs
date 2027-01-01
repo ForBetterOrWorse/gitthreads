@@ -348,6 +348,8 @@ pub struct LiveRow {
     pub facts: AutoDoneFacts,
     /// The notifications that are not queued as Done yet.
     unqueued: Vec<String>,
+    /// One of them is a workflow wait.
+    has_workflow_wait: bool,
 }
 
 /// The row `thread_id` belongs to, or `None` when it has no Live notification. The pull request's
@@ -358,7 +360,9 @@ pub fn live_row(conn: &Connection, thread_id: &str) -> rusqlite::Result<Option<L
     let has_reminder = threads::row_has_reminder(conn, thread_id)?;
     // Newest first.
     let mut live = Vec::new();
+    let mut has_workflow_wait = false;
     for id in threads::live_row_ids(conn, thread_id)? {
+        has_workflow_wait |= threads::is_workflow_wait(conn, &id)?;
         let facts = load_facts(conn, &id, has_reminder)?;
         live.push((id, facts));
     }
@@ -387,7 +391,11 @@ pub fn live_row(conn: &Connection, thread_id: &str) -> rusqlite::Result<Option<L
     if facts.subject_type == SubjectType::CheckSuite {
         facts.subject_type = SubjectType::PullRequest;
     }
-    Ok(Some(LiveRow { facts, unqueued }))
+    Ok(Some(LiveRow {
+        facts,
+        unqueued,
+        has_workflow_wait,
+    }))
 }
 
 /// Queues every Live notification of the row `thread_id` belongs to as Done when `should_mark_done`
@@ -445,7 +453,10 @@ fn queue_row(
     trigger: Trigger,
     now: Timestamp,
 ) -> rusqlite::Result<bool> {
-    if !should_mark_done(&row.facts, rules, trigger) {
+    // An open pull request whose workflows wait for approval still needs the user.
+    let awaits_approval =
+        row.has_workflow_wait && row.facts.subject_state == Some(SubjectState::Open);
+    if awaits_approval || !should_mark_done(&row.facts, rules, trigger) {
         return Ok(false);
     }
     for id in &row.unqueued {
@@ -1351,6 +1362,69 @@ mod tests {
                 .unwrap();
             assert_eq!(ids, expected, "{name}");
             assert_eq!(queued, !expected.is_empty(), "{name}");
+        }
+    }
+
+    #[test]
+    fn should_keep_an_open_pull_request_that_waits_for_workflow_approval() {
+        const OPEN: Simple = ("you", "pull-request", "open");
+        let rules = simple_rules(&[OPEN, YOUR_PR_MERGED], &[]);
+        // (name, stored, whether `r1` is a workflow wait, state, queued, Done at once)
+        type Case<'a> = (&'a str, &'a [&'a str], bool, &'a str, &'a [&'a str], bool);
+        let cases: [Case; 4] = [
+            (
+                "no wait",
+                &["own", "r1"],
+                false,
+                "open",
+                &["own", "r1"],
+                false,
+            ),
+            ("open with a wait", &["own", "r1"], true, "open", &[], false),
+            ("open with a wait alone", &["r1"], true, "open", &[], false),
+            (
+                "merged with a wait",
+                &["own", "r1"],
+                true,
+                "merged",
+                &["own"],
+                true,
+            ),
+        ];
+        for (name, stored, wait, state, queued, wait_done) in cases {
+            let (_dir, conn) = temp_db();
+            for id in stored {
+                insert_of_pull_request(&conn, id);
+            }
+            conn.execute(
+                "UPDATE thread SET subject_state = ?1, has_person_reply = 1,
+                     head_branch_exists = 0",
+                [state],
+            )
+            .unwrap();
+            conn.execute(
+                "UPDATE thread SET workflow_wait = ?1 WHERE id = 'r1'",
+                [wait],
+            )
+            .unwrap();
+
+            let now = AFTER.parse::<Timestamp>().unwrap();
+            apply(&conn, "r1", &rules, Trigger::Sync, now).unwrap();
+
+            let ids: Vec<String> = conn
+                .prepare("SELECT thread_id FROM action_queue WHERE want_done = 1 ORDER BY 1")
+                .unwrap()
+                .query_map([], |row| row.get(0))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap();
+            assert_eq!(ids, queued, "{name}");
+            let done: bool = conn
+                .query_row("SELECT is_done FROM thread WHERE id = 'r1'", [], |row| {
+                    row.get(0)
+                })
+                .unwrap();
+            assert_eq!(done, wait_done, "{name}");
         }
     }
 

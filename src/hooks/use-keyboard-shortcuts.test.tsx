@@ -43,6 +43,7 @@ function thread(overrides: Partial<Thread>): Thread {
     notificationIds: [overrides.id ?? 't'],
     canUnsubscribe: true,
     failedWorkflows: [],
+    workflowsNeedApproval: false,
     openedByBot: false,
     subjectState: null,
     isDraft: false,
