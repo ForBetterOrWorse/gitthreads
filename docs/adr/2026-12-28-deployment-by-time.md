@@ -8,7 +8,7 @@ amended-by: [2026-12-30-deployment-usual-delay.md]
 
 ## Context
 
-A deployment review request asks the user to let a workflow deploy to a protected environment. GitHub's notification says only that someone "requested your review to deploy to an environment". It names neither the environment nor the workflow run, and `subject.url` is `null` (`docs/api-notes.md`, "Deployment review requests"). The user can't tell a staging deployment from a production one without opening GitHub.
+A deployment review request asks the user to let a workflow deploy to a protected environment. GitHub's notification says only that someone "requested your review to deploy to an environment". It names neither the environment nor the workflow run, and `subject.url` is `null` ([Deployment review requests](../api-notes.md#deployment-review-requests-workflowrun)). The user can't tell a staging deployment from a production one without opening GitHub.
 
 ## Decision
 

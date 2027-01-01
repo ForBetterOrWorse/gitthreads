@@ -14,7 +14,7 @@ amended-by:
 
 A thread marked Done in the app disappeared and came back a few minutes later. The `DELETE` reached GitHub and GitHub recorded the Done, but the app read Done from the wrong signal.
 
-The app treated "absent from `GET /notifications?all=true`" as Done. After a successful `DELETE` it deleted an unbookmarked thread's row (`2026-11-18-local-bookmarks.md`, "Done rule"). GitHub keeps listing a done thread in `all=true`, with `unread: false`, the same as a thread that is only read. Once the 30 s hold on recently done threads ended (`2026-11-28-action-queue.md`, decision 8), the next poll whose page 1 changed found no row and inserted the thread as new. A bookmarked done row came back too, because every upsert reset `is_done`. And the hourly reconcile never learned about Done on github.com, because a done thread is almost never missing from every page.
+The app treated "absent from `GET /notifications?all=true`" as Done. After a successful `DELETE` it deleted an unbookmarked thread's row ([Local bookmarks](2026-11-18-local-bookmarks.md#decision)). GitHub keeps listing a done thread in `all=true`, with `unread: false`, the same as a thread that is only read. Once the 30 s hold on recently done threads ended (`2026-11-28-action-queue.md`, decision 8), the next poll whose page 1 changed found no row and inserted the thread as new. A bookmarked done row came back too, because every upsert reset `is_done`. And the hourly reconcile never learned about Done on github.com, because a done thread is almost never missing from every page.
 
 What GitHub does, observed on 2026-12-04 with a classic token (details in `docs/api-notes.md`):
 

@@ -2,7 +2,7 @@
 
 GitThreads keeps a log on the user's computer so a maintainer can find the cause of a crash, a reload, or a sync that keeps failing. This doc lists every line the log can hold and what each field can contain. It is for users who want to know what the app records, and for developers who add to the log.
 
-The design and its alternatives are in `docs/adr/2026-12-18-diagnostic-log.md`. How the code builds and guards the log is in `docs/architecture.md`, "Diagnostic log".
+The design and its alternatives are in `docs/adr/2026-12-18-diagnostic-log.md`. How the code builds and guards the log is in [Diagnostic log](architecture.md#diagnostic-log).
 
 ## What the log never holds
 
@@ -13,7 +13,7 @@ The design and its alternatives are in `docs/adr/2026-12-18-diagnostic-log.md`. 
 - Error messages from GitHub, the system, or a library. The app records the kind of error and drops its text, because error text can quote any of the above.
 - Clicks, screens visited, or what the user reads.
 
-Code enforces this. No event can take free text, and tests fail when one tries (see "Guards" in `docs/architecture.md`).
+Code enforces this. No event can take free text, and tests fail when one tries (see [Diagnostic log](architecture.md#diagnostic-log) in the architecture doc).
 
 ## Where it is and how it leaves
 

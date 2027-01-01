@@ -36,11 +36,11 @@ pnpm mock:reset-db
 
 It moves every mock account's data to the system trash, so it can be restored. It never touches a real account's data, and it refuses to run while a debug copy of the app is open. An installed GitThreads can stay open.
 
-Start `pnpm dev:mock` again and sign in with a mock token (see "Mock tokens" in `mock-mode.md`) to create that account's folder and sync its inbox.
+Start `pnpm dev:mock` again and sign in with a mock token (see [Mock tokens](mock-mode.md#mock-tokens)) to create that account's folder and sync its inbox.
 
 The reset leaves each account's webview data store, which holds the theme, keyboard shortcuts toggle, panel widths, expanded sidebar rows, and cached avatars. To reset the stores too, quit the app and move their folder to the trash. It holds the stores of real and mock accounts alike:
 
-- **macOS:** `~/Library/WebKit/GitThreads/WebsiteDataStore/`, for `pnpm dev` and `pnpm dev:mock` (`docs/platform-notes.md`, "Webview data stores").
+- **macOS:** `~/Library/WebKit/GitThreads/WebsiteDataStore/`, for `pnpm dev` and `pnpm dev:mock` ([Webview data stores](../platform-notes.md#webview-data-stores)).
 - **Linux and Windows:** the `webview` folder listed under "Local data".
 
 To erase one mock account while the app runs, sign in as it and choose **Erase account data** in the Danger zone of Settings, Data. This also deletes the account's webview data store and its saved sign-in, and leaves the other accounts alone. It works on a database whose rows the app can no longer read, such as one whose schema no longer matches the code.

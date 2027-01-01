@@ -191,7 +191,7 @@ Probed on a public repository. Each query cost `1` point (`rateLimit { cost }`).
   - **Filtered counts.** Read `filteredCount`, not `totalCount`, to count timeline items of some types. On a pull request, `totalCount` ignores `itemTypes` and counts the whole timeline ([github/docs#47100](https://github.com/github/docs/issues/47100)). The schema's descriptions don't say so. `filteredCount` is not yet observed with the app's own scopes.
   - **Merged rows.** GitHub writes the base repository's owner before the branch name ("into react:main"). The app shows the branch name alone.
   - **The close of a merge.** GitHub records a merge as a `MergedEvent` and a `ClosedEvent`, and its page shows only the merge. The close can be a second later (observed 2026-12-29), so match the two by order, not by time.
-- **Partial errors.** Per the GraphQL spec, a field the token cannot read comes back as `null` with an error whose `path` names it, next to the rest of the data. A non-null field passes the `null` up to its nearest nullable parent. `CrossReferencedEvent.source` is non-null, so an unreadable source nulls the whole node in `timelineItems.nodes`, while the error's `path` still ends at `"source"`: `{"type": "FORBIDDEN", "path": ["repository", "pullRequest", "timelineItems", "nodes", 4, "source"], "message": "..."}`. The app keeps such data only for `FORBIDDEN` or `NOT_FOUND` errors scoped below the subject node, and fails on any other error (`docs/architecture.md`, "Conversations"; `docs/adr/2026-12-07-hide-unreadable-rows.md`). This shape is not yet observed live. Record the real response, with its date, when a maintainer sees one.
+- **Partial errors.** Per the GraphQL spec, a field the token cannot read comes back as `null` with an error whose `path` names it, next to the rest of the data. A non-null field passes the `null` up to its nearest nullable parent. `CrossReferencedEvent.source` is non-null, so an unreadable source nulls the whole node in `timelineItems.nodes`, while the error's `path` still ends at `"source"`: `{"type": "FORBIDDEN", "path": ["repository", "pullRequest", "timelineItems", "nodes", 4, "source"], "message": "..."}`. The app keeps such data only for `FORBIDDEN` or `NOT_FOUND` errors scoped below the subject node, and fails on any other error ([Conversations](architecture.md#conversations); `docs/adr/2026-12-07-hide-unreadable-rows.md`). This shape is not yet observed live. Record the real response, with its date, when a maintainer sees one.
 - On public issues, `bodyHTML` serves uploaded images and videos from `private-user-images.githubusercontent.com` at a signed address (observed 2026-12-24), which the CSP `img-src` list covers. The signed address answered 404 a little after 5 minutes, while `https://github.com/user-attachments/assets/<uuid>` kept working, for a private repository only when signed in to GitHub (observed 2026-12-23).
 
 ### Timeline types: shown and excluded
@@ -448,7 +448,7 @@ A missing or malformed `pub const API_VERSION` line in `mod.rs`, or a watch file
 
 ## Rate-limit cost summary
 
-What one send costs. How often the app sends each, and what an hour adds up to, is in `docs/api-usage.md`.
+What one send costs. How often the app sends each, and what an hour adds up to, is in [A typical hour](api-usage.md#a-typical-hour).
 
 The "Basis" column says where a price comes from:
 

@@ -1,6 +1,6 @@
 # GitHub news and status
 
-The screens that show GitHub's own posts and service status. Rules that hold across features are in `docs/behavior/README.md`.
+The screens that show GitHub's own posts and service status. [Find the section for a change](README.md#find-the-section-for-a-change) names the rules that hold across features.
 
 ## GitHub news
 

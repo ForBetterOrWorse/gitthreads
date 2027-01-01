@@ -32,7 +32,7 @@ GitThreads handles private data: notification titles, repository and organizatio
 
 - A new event needs a variant in `DiagEvent`, with fields from the allowed kinds. A field that is open text is a compile-time or test failure, never a review comment.
 - A report holds less than a typical crash report. A maintainer reads the failure kind, the code location or field path, and the memory numbers, and asks the reporter for more when they are not enough.
-- A webview error shows minified positions. The release's source maps turn them back into source lines (`docs/releasing.md`, "Source maps").
+- A webview error shows minified positions. The release's source maps turn them back into source lines ([Source maps](../releasing.md#source-maps)).
 - The log is capped at 512 KB, with one older file of the same size kept, so it grows no further.
 - The memory lines depend on a private WebKit property on macOS (`2026-12-18-webkit-ui-process-memory.md`).
 

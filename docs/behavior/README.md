@@ -4,14 +4,31 @@ GitThreads is a desktop inbox for GitHub notifications. It polls GitHub, stores 
 
 The docs in this folder are the behavior spec. For each core feature they say what the feature is for, the model behind it, the decisions that had a real alternative and why, and the known gaps. They leave out what the app and the tests already show: exact wording, placement, colors, timing, and edge cases. `docs/architecture.md` covers how the code is organized, `docs/error-handling.md` covers failures, `docs/fetch-strategy.md` covers request schedules, and [the glossary](../glossary.md) names each term.
 
-The specs for the larger features are in their own docs. Read this doc, then only the ones that cover the change:
+## Find the section for a change
 
-| Doc                                          | Covers                                                                                                                         |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| [Lists](lists.md)                            | The sidebar, counts, filters, thread rows, Need attention, Your PRs and Your issues, bookmarks, reminders, the command palette |
-| [Conversations and CI](conversations.md)     | The conversation pane, project changes, pull request checks, CI notifications                                                  |
-| [Auto-done](auto-done.md)                    | The rules that mark threads Done, and what keeps a matching thread                                                             |
-| [GitHub news and status](news-and-status.md) | The news screen, the status page, the outage banner                                                                            |
+Find the change in this table and read only the sections it names. A section includes its subsections unless the table says otherwise. "Read, unread, and Done" and "New notifications and posts" hold across features.
+
+| Change                                                                                             | Section                                                                                               |
+| -------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| What a list holds, its order, badge, or search                                                     | [Lists and counts](lists.md#lists-and-counts), up to its first subheading                             |
+| Filters, the Done list, focus, the sidebar, update types, author and check status on a row, labels | The subsection of [Lists and counts](lists.md#lists-and-counts) on it                                 |
+| Need attention                                                                                     | [Need attention](lists.md#need-attention)                                                             |
+| Your PRs and Your issues                                                                           | [Your PRs and Your issues](lists.md#your-prs-and-your-issues)                                         |
+| Bookmarks                                                                                          | [Bookmarks](lists.md#bookmarks)                                                                       |
+| Reminders                                                                                          | [Reminders](lists.md#reminders)                                                                       |
+| The command palette                                                                                | [Command palette](lists.md#command-palette)                                                           |
+| Which category a thread gets, or a difference from GitHub                                          | [GitThreads and GitHub's inbox](#gitthreads-and-githubs-inbox)                                        |
+| What makes a thread unread, or what Read, Done, or Open on GitHub does                             | [Read, unread, and Done](#read-unread-and-done)                                                       |
+| What a sync may change on screen while the user reads                                              | [New notifications and posts](#new-notifications-and-posts)                                           |
+| The conversation pane, project changes, details                                                    | [Conversations](conversations.md#conversations), up to its first subheading, and the subsection on it |
+| Pull request checks                                                                                | [Pull request checks](conversations.md#pull-request-checks)                                           |
+| Stacks                                                                                             | [Stacks](conversations.md#stacks)                                                                     |
+| CI notifications                                                                                   | [CI notifications](conversations.md#ci-notifications)                                                 |
+| The rules that mark threads Done                                                                   | [Auto-done](auto-done.md#auto-done), up to its first subheading, and the subsection on it             |
+| The news screen                                                                                    | [GitHub news](news-and-status.md#github-news)                                                         |
+| The status page, the outage banner                                                                 | [GitHub status](news-and-status.md#github-status)                                                     |
+| A setting, or other data that only the user has                                                    | [Data](#data), for backups, and the section on the feature it changes                                 |
+| Alerts, accounts, shortcuts, zoom, new versions, tips, and the rest of the app                     | The section on it in this doc                                                                         |
 
 ## GitThreads and GitHub's inbox
 
@@ -26,7 +43,7 @@ GitThreads reads the same notification threads as GitHub's web inbox. The GitHub
 | Workflow runs of a pull request       | One thread per run.                                                                                                    | One row for the pull request, which its CI notifications join.                                                                                                                                                                               |
 | Checks on a pull request              | On the pull request page.                                                                                              | In the conversation and, for some pull requests, on the list row. GitHub's public API does not identify conflicted files.                                                                                                                    |
 | Author's tie to the repository        | Labels owners, members, collaborators, contributors, and first-time contributors (2017 announcement, read 2026-12-22). | The same tags without the first-time contributor one.                                                                                                                                                                                        |
-| Project changes in a conversation     | Always shown.                                                                                                          | Shown only while Read project changes is On (see "Read project changes" in `conversations.md`).                                                                                                                                              |
+| Project changes in a conversation     | Always shown.                                                                                                          | Shown only while Read project changes is On (see [Read project changes](conversations.md#read-project-changes)).                                                                                                                             |
 | Read state                            | One per thread.                                                                                                        | One per thread, and one per Need attention item of an event category.                                                                                                                                                                        |
 | Mark as unread                        | Changes the thread on GitHub.                                                                                          | Changes the thread in GitThreads only. GitHub's API has no call for it.                                                                                                                                                                      |
 | Done on a thread                      | Removes it from the inbox until new activity brings it back.                                                           | Marks it Done on GitHub too. Only a real update brings it back. The thread stays in Done, in Bookmarked if bookmarked, and in Reminders if it has a reminder.                                                                                |
@@ -66,7 +83,7 @@ Approval requests, Security alerts, and mentions on commits and releases come fr
 - **The app knows a thread's subscription state only for changes made in the app** (`docs/adr/2026-11-26-local-subscription-state.md`).
 - **Open on GitHub** opens the thread at its first new comment or review when the app knows one, and at the top otherwise (`docs/adr/2026-11-26-open-at-event-anchors.md`). Copy link copies the same address, and a right-click on any control that opens a page shows a menu with Open in browser and Copy link for that page.
 
-Actions change the screen at once and reach GitHub through a saved queue, one request at a time. A short wait before sending lets a toggle cancel out (`docs/adr/2026-11-28-action-queue.md`). Offline and during a rate limit, the actions that reach GitHub are unavailable, because one sent later could hide activity the app can't see yet. Bookmarks, reminders, and Mark as unread stay local and keep working. `docs/error-handling.md`, "Queued actions", covers what happens when a change can't be sent.
+Actions change the screen at once and reach GitHub through a saved queue, one request at a time. A short wait before sending lets a toggle cancel out (`docs/adr/2026-11-28-action-queue.md`). Offline and during a rate limit, the actions that reach GitHub are unavailable, because one sent later could hide activity the app can't see yet. Bookmarks, reminders, and Mark as unread stay local and keep working. [Queued actions](../error-handling.md#queued-actions) covers what happens when a change can't be sent.
 
 The app learns Done from GitHub's listing of done threads, not from a thread missing from the inbox, because GitHub's API keeps listing done threads with the rest. A done thread stays on the user's computer, out of Inbox and every count, so the app can tell new activity from a thread it already cleared (`docs/adr/2026-12-04-done-from-done-listing.md`).
 
@@ -134,7 +151,7 @@ One account is signed in at a time, and each account's data lives in its own fol
 
 ## Closing the window
 
-Closing the window hides it. The app continues syncing notifications and sending alerts while the screen is unlocked; news, GitHub status, and app update checks wait for the window to show. On Windows and Linux the account menu has a Quit item, because a Linux desktop may have no tray. Platform details are in `docs/platform-notes.md`.
+Closing the window hides it. The app continues syncing notifications and sending alerts while the screen is unlocked; news, GitHub status, and app update checks wait for the window to show. On Windows and Linux the account menu has a Quit item, because a Linux desktop may have no tray. Platform details are in [Window lifecycle](../platform-notes.md#window-lifecycle) and [Windows and Linux](../platform-notes.md#windows-and-linux).
 
 ## Showing details
 
@@ -154,7 +171,8 @@ The app keeps its own default keys: one key does something, and `Shift` with tha
 | Unsubscribe    | `Shift+M` | `m`                |
 | Subscribe      | None      | `Shift+M`          |
 
-- **The list can be searched by action or key,** in Settings and in the Keyboard shortcuts dialog, with the same matching.\n- **Every action can be changed on its own.** An action has one key or none, and a key belongs to one action on every screen, so taking a key from another action swaps the two.
+- **The list can be searched by action or key,** in Settings and in the Keyboard shortcuts dialog, with the same matching.
+- **Every action can be changed on its own.** An action has one key or none, and a key belongs to one action on every screen, so taking a key from another action swaps the two.
 - **A key the user chose wins over a default,** so a new action whose default is taken starts with no key.
 - **Some keys can't be chosen.** `g` alone starts the two-key shortcuts. Some keys with `Cmd` on macOS, or `Ctrl` elsewhere, belong to the system and text editing. Space presses buttons. `Alt` (Option on macOS) takes only letters and numbers, because it turns a symbol key into another character.
 - **Some keys are fixed:** the arrows, `Enter`, `Tab`, `Esc`, and Back.
@@ -210,8 +228,8 @@ Decisions:
 
 ## Diagnostic log
 
-Settings, About GitThreads opens a dialog with the exact text Copy puts on the clipboard, so the user can see it holds no notifications, repositories, or account details before pasting it into a bug report. `docs/diagnostic-log.md` lists what the log records.
+Settings, About GitThreads opens a dialog with the exact text Copy puts on the clipboard, so the user can see it holds no notifications, repositories, or account details before pasting it into a bug report. [Events](../diagnostic-log.md#events) lists what the log records.
 
 ## Agent access
 
-The app binary started with `--mcp` is a read-only MCP server for AI agents. It reads the local database and has no token, so it sees what the last sync stored, and none runs while the screen is locked. It lists a pull request once, and it reads the saved conversation, which can be behind the pull request. Setup is in `README.md`, under "Agent access".
+The app binary started with `--mcp` is a read-only MCP server for AI agents. It reads the local database and has no token, so it sees what the last sync stored, and none runs while the screen is locked. It lists a pull request once, and it reads the saved conversation, which can be behind the pull request. Setup is in [Agent access](../../README.md#agent-access).

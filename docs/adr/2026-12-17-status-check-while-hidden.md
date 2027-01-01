@@ -35,7 +35,7 @@ The UI treats the status as unknown after 15 minutes without a good check.
 
 - With the window hidden, the status loop sends nothing. After a long hide, the footer can show the last result, or unknown, for the moment before the check on show answers.
 - A sync that starts failing while the window is hidden learns the incident only when the window shows. Nobody sees the banner before that.
-- On Windows and Linux, a window that is fully covered but not minimized still counts as visible, because those systems do not tell the page (`docs/platform-notes.md`, "Hidden window signals").
+- On Windows and Linux, a window that is fully covered but not minimized still counts as visible, because those systems do not tell the page ([Window lifecycle](../platform-notes.md#window-lifecycle)).
 
 ## Revisit when
 

@@ -7,7 +7,7 @@ status: accepted
 
 ## Context
 
-GitHub's inbox shows a security advisory's ID, such as `GHSA-xxxx-xxxx-xxxx`, on its notification. The notifications API leaves it out: `subject.url` is `null`, and the title doesn't hold it (`docs/api-notes.md`, "Security advisories"). Without the ID, the app can't say which advisory a notification is about or open its page.
+GitHub's inbox shows a security advisory's ID, such as `GHSA-xxxx-xxxx-xxxx`, on its notification. The notifications API leaves it out: `subject.url` is `null`, and the title doesn't hold it ([Security advisories](../api-notes.md#security-advisories-repositoryadvisory)). Without the ID, the app can't say which advisory a notification is about or open its page.
 
 ## Decision
 

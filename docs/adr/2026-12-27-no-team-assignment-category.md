@@ -14,7 +14,7 @@ Need attention pairs a personal category with a team one for mentions and review
 **Repository security advisories.** The closest event is a team being added to an advisory as a collaborator, which is not an assignment. What the API says about it:
 
 - The advisory lists its teams in `collaborating_teams`. The list has no time and no actor, and the REST API documents no endpoint for an advisory's history. The comments endpoint returns comments only.
-- The notification can't be tied to its advisory. Its `subject.url` is `null` and it doesn't name the advisory's id (`docs/api-notes.md`, "Security advisories"). To find it, the app would have to list the repository's advisories and match one by title.
+- The notification can't be tied to its advisory. Its `subject.url` is `null` and it doesn't name the advisory's id ([Security advisories](../api-notes.md#security-advisories-repositoryadvisory)). To find it, the app would have to list the repository's advisories and match one by title.
 - No documented notification `reason` means that a team was added. Credit has one: `security_advisory_credit`, "You were credited for contributing to a security advisory."
 
 GitHub's docs don't say which `reason` a notification about an added team carries, or which subject type a credit notification has.

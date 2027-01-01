@@ -53,7 +53,7 @@ UI, `src/`:
 | `keyboard/`       | The actions a key can run with their default keys, which keys the user can choose, and the reading of a key press as a key string |
 | `release-page.ts` | The project's GitHub addresses, the only place they live                                                                          |
 
-`mock-server/` fakes the GitHub endpoints the app calls. `docs/development/mock-mode.md` explains how to use it.
+`mock-server/` fakes the GitHub endpoints the app calls. [Mock mode](development/mock-mode.md#mock-mode) explains how to use it.
 
 ## GitHub access
 
@@ -67,7 +67,7 @@ Only Rust calls GitHub, through one `GitHubClient` in `src-tauri/src/github/`. T
 - **Rate-limit gate.** Every caller of `GitHubClient` shares one gate, because GitHub's limit belongs to the token. A request during a hold fails without reaching GitHub. The gate publishes its resume time to the webview, so the app banner shows a limit any caller hit (`docs/adr/2026-12-05-retry-limits.md`).
 - **Public sites use separate clients with no token.** The news and status clients send no `Authorization` header and import nothing from `auth` or `github`. They are not the GitHub API, so the rate-limit gate does not apply to them.
 
-Response shapes observed from the live API are in `docs/api-notes.md`.
+Response shapes observed from the live API are in the API notes, such as [Notification subjects](api-notes.md#3-notification-subjects) and [GraphQL conversations](api-notes.md#5-graphql-conversations).
 
 ## Storage and accounts
 
@@ -83,7 +83,7 @@ Each GitHub account has its own folder, database, credential, and webview data s
 The session is signed in only when the pointer, the `account` row, and the credential all exist. With no usable pointer, the app starts signed out without reading the credential store, so a signed-out launch never raises a Keychain prompt.
 
 - **Out of date.** An older GitThreads never reads, migrates, or backs up a file a newer one saved. It starts with the database closed and shows only the out-of-date screen, so every command works against a closed database instead of panicking (`docs/adr/2026-11-23-out-of-date-launch.md`).
-- **Unfinished erases.** Launch finishes each account folder that still holds `erase-pending`. It waits for the main window, because WebKit's store calls crash the process before its first webview exists (`docs/platform-notes.md`, "Webview data stores").
+- **Unfinished erases.** Launch finishes each account folder that still holds `erase-pending`. It waits for the main window, because WebKit's store calls crash the process before its first webview exists ([Webview data stores](platform-notes.md#webview-data-stores)).
 
 ## Data model
 
@@ -161,20 +161,20 @@ Each UI-facing Rust type derives `TS` and exports to `src/ipc/bindings/`. `pnpm 
 
 ## Main window
 
-The app has one native window for its whole life, so switching accounts never moves it, changes its Space, or takes it out of full screen. Its content is a child webview running in one webview data store, either the held account's or the sign-in screen's. `localStorage` and the HTTP cache are per store, so each account keeps its own preferences and cached avatars, and the UI needs no account logic. `docs/platform-notes.md`, "One window, child webviews", explains the choice.
+The app has one native window for its whole life, so switching accounts never moves it, changes its Space, or takes it out of full screen. Its content is a child webview running in one webview data store, either the held account's or the sign-in screen's. `localStorage` and the HTTP cache are per store, so each account keeps its own preferences and cached avatars, and the UI needs no account logic. [One window, child webviews](platform-notes.md#one-window-child-webviews) explains the choice.
 
 - **Switching.** A store is fixed when a webview is created, so each switch builds a new content webview below the current one. The new one shows once its UI reports that it has something to show, and then the old one closes.
 - **Replacing.** On macOS, the app also swaps in a new webview in the same store to free memory (`docs/adr/2026-12-30-replace-webview.md`). `webview_replacement.rs` asks for it when the UI's memory is high and the window has been out of focus for a while or is closed. The page declines while a swap would lose work or something on screen (`src/store/replace-request.ts`). Otherwise it hands over its view, which stays in memory and which only the new webview can read. The user's return cancels a replacement, and a store change wins over one.
 - **Ordering.** Sign-in, sign-out, and erase release their locks, await the switch, and only then emit `session-changed`, so the old webview never renders the new session in the old store.
-- **Releasing a store.** A store can be removed only after every webview that used it is released, and a command holds the webview that invoked it. So erase removes the store in a spawned task, with retries (`docs/platform-notes.md`, "Webview data stores" and "Webview data folders").
+- **Releasing a store.** A store can be removed only after every webview that used it is released, and a command holds the webview that invoked it. So erase removes the store in a spawned task, with retries ([Webview data stores](platform-notes.md#webview-data-stores), [Webview data folders](platform-notes.md#webview-data-folders)).
 - **Navigation guard.** A plugin cancels navigation in any webview of the window unless the URL is the app's own origin.
-- **Close hides the window.** In full screen it leaves full screen first, because a hidden full-screen window keeps its Space on macOS (`docs/platform-notes.md`, "Window lifecycle"). Windows and Linux get a tray icon, a Quit item in the account menu, and a second launch that shows the window, because stock GNOME shows no tray icons.
+- **Close hides the window.** In full screen it leaves full screen first, because a hidden full-screen window keeps its Space on macOS ([Window lifecycle](platform-notes.md#window-lifecycle)). Windows and Linux get a tray icon, a Quit item in the account menu, and a second launch that shows the window, because stock GNOME shows no tray icons.
 - **Mock mode skips the single-instance plugin.** The plugin keys its lock on the bundle identifier, which debug and release builds share, and a mock app runs next to an installed copy.
 - **Focus.** Content webviews are built unfocused, because wry activates the app for a focused webview and would pull it in front of the browser after a device sign-in.
 
 ## Sync
 
-`docs/fetch-strategy.md` holds the schedule, the budgets, and the backoff. This section covers how the parts fit together.
+The schedule is in [Schedule](fetch-strategy.md#schedule), and the budgets and the backoff are in [Rules](fetch-strategy.md#rules). This section covers how the parts fit together.
 
 ### Poller
 
@@ -210,7 +210,7 @@ A notification says nothing about mentions, review requests, or the state of the
 
 `sync/auto_done.rs` decides from stored facts, and queues Done through the same action queue as a manual Done. It decides for a whole row. It runs in the same transaction as the write that stored the facts: an activity check, a check status run or CI lookup that learns of a merge or close, and a branch check that finds a branch gone. It also runs after the user's own Delete branch. A state check settles a merged or closed thread too. An open thread that a rule may cover gets a full check after its state check, because only that reads mentions, requests, and replies, and one the user has read may still wait for them. On a merged or closed thread, a mention counts only while Need attention lists it, so every path that learns of a merge gives the same answer without another request (`docs/adr/2026-12-25-rules-on-read-threads.md`).
 
-- **One gate for every rule.** `CanonicalAutoDoneFilter::new` in `dto.rs` checks a rule and puts it in the form the app stores. Saving, the match count, and backup import all go through it, because the webview and an imported file are both untrusted. The rule form applies the same requirements to show its messages, and a shared fixture keeps the two in step (`docs/development/README.md`, "Schema snapshot and test fixtures").
+- **One gate for every rule.** `CanonicalAutoDoneFilter::new` in `dto.rs` checks a rule and puts it in the form the app stores. Saving, the match count, and backup import all go through it, because the webview and an imported file are both untrusted. The rule form applies the same requirements to show its messages, and a shared fixture keeps the two in step ([Schema snapshot and test fixtures](development/README.md#schema-snapshot-and-test-fixtures)).
 - **Matching is apart from holding back.** `matches` compares conditions with stored facts, and `is_held_back` decides whether a matching thread stays anyway. The rule form's match count uses only the first, so it also counts threads that would stay.
 - **Rules are compared in Rust.** `sync/auto_done_overlap.rs` decides from two rules' conditions alone whether one covers the other, or whether the form should warn about them. Saving refuses a rule that an On rule covers, in the same transaction as the write. An overlap is only a warning in the form. Turning a rule On and importing a backup skip the check, because neither may lose a rule the user has.
 - **Two names for one thing.** The stored types (`AutoDoneFilter…`) and the table say filter. The commands and the UI say rule. `docs/adr/2026-12-25-auto-done-rule-format.md` covers the format.
@@ -227,7 +227,7 @@ The activity check reads a pull request only when its thread's `updated_at` move
 
 ### Classification
 
-`classify/attention.rs` gives each event at most one category. The rules are in `docs/behavior/README.md`, "GitThreads and GitHub's inbox". Approval requests and security alerts have no readable events, so the app stores one event per notification, and the item is the whole thread.
+`classify/attention.rs` gives each event at most one category. The rules are in [GitThreads and GitHub's inbox](behavior/README.md#gitthreads-and-githubs-inbox). Approval requests and security alerts have no readable events, so the app stores one event per notification, and the item is the whole thread.
 
 ## Actions
 
@@ -260,7 +260,7 @@ Mark as read, Mark as done, Unsubscribe, and Subscribe change GitHub, so they go
 
 ## Backup
 
-A backup is a JSON file of the signed-in account's user-owned data. It holds no credential, queue, conversation cache, or derived data (`docs/adr/2026-11-26-local-data-retention.md`). `docs/behavior/README.md`, "Data", says how conflicts resolve.
+A backup is a JSON file of the signed-in account's user-owned data. It holds no credential, queue, conversation cache, or derived data (`docs/adr/2026-11-26-local-data-retention.md`). [Data](behavior/README.md#data) says how conflicts resolve.
 
 - **Rust owns the file.** The native dialog runs in Rust, and the webview never sees a path or the contents, so it gets no dialog permission.
 - **Trust boundary.** An imported file is untrusted. Validation parses it into typed structs and accepts only GitHub URLs, so a hand-edited file cannot make the app open another site. Thread ids and repository names become part of request paths, so it also refuses any that could point a request at another endpoint.
@@ -279,7 +279,7 @@ Rust checks for a new version, downloads it, and installs it, and the webview ha
 
 ## Diagnostic log
 
-A local log of what went wrong, for bug reports. `docs/diagnostic-log.md` lists every event and says when and how to add one. The decision is `docs/adr/2026-12-18-diagnostic-log.md`.
+A local log of what went wrong, for bug reports. [Events](diagnostic-log.md#events) lists every event, and [Adding an event](diagnostic-log.md#adding-an-event) says when and how to add one. The decision is `docs/adr/2026-12-18-diagnostic-log.md`.
 
 - **Events.** A line is a typed `DiagEvent`. No function takes free text, so an error or response message cannot enter.
 - **Guards.** Tests fail when an event gains a field that can hold free text, when code outside `diagnostics` and `mcp` writes output, when a GitHub response type is keyed by data (a parse failure's field path would then hold a name), and when a planted canary name reaches the log.
@@ -315,7 +315,7 @@ The webview's policy is `app.security.csp` in `src-tauri/tauri.conf.json`. It al
 
 ## Desktop alerts
 
-Rust sends every alert, so Rust owns the rules. What alerts is in `docs/behavior/README.md`, "Desktop alerts". Delivery and the badge on each system are in `docs/platform-notes.md`.
+Rust sends every alert, so Rust owns the rules. What alerts is in the behavior doc's [Desktop alerts](behavior/README.md#desktop-alerts). Delivery and the badge on each system are in [Desktop alerts](platform-notes.md#desktop-alerts) and [Dock badge](platform-notes.md#dock-badge), and for the other systems in [Windows and Linux](platform-notes.md#windows-and-linux).
 
 - **Baseline.** Before a tick's first write that can change an alert, the poller captures the state alerts compare against. After a good tick it compares before and after. A failed tick keeps the baseline for the next one, so its alerts are late, not lost. A good tick that leaves threads queued for their activity check or CI lookup also keeps one: it refreshes the rows and events, so nothing alerts twice, and holds the earlier success time, so what the remaining checks find still counts as new. A check status run takes no baseline, because a merge it reports is one no notification announced, and a failure it settles is read. During the first sync, a good tick always drops the baseline. A quiet tick with no baseline reads nothing.
 - **First sync.** It raises no alerts, and it ends after the first good tick that leaves no thread waiting for its first activity check and no CI notification waiting for its first lookup.
@@ -329,13 +329,13 @@ Rust sends every alert, so Rust owns the rules. What alerts is in `docs/behavior
 Zustand stores in `src/store/` hold the UI's state, and components read them through hooks. The rules that span stores:
 
 - **`sync-store` is the only place the sync status lives.** Components select only the fields they show, because the status changes on every finished check. It keeps the last failure through the retry that follows, so the app banner stays up until the sync settles.
-- **`window-visibility-store` combines several signals,** because no single one says whether the window can be seen (`docs/platform-notes.md`, "Window lifecycle"). The open thread's refetch waits on it (`docs/adr/2026-12-06-refetch-while-hidden.md`).
+- **`window-visibility-store` combines several signals,** because no single one says whether the window can be seen ([Window lifecycle](platform-notes.md#window-lifecycle)). The open thread's refetch waits on it (`docs/adr/2026-12-06-refetch-while-hidden.md`).
 - **A replaced page hands its view to the next one.** `saved-view.ts` captures the view and scroll positions, and restores them before the signed-in screens mount. It writes the state directly, because the actions that open lists and items also clear choices, move focus, and mark things read or seen. `restore-store.ts` holds what is still to be put in place, and the page stays out of sight until nothing is left. Restoring waits only for local data, never for GitHub. New state that the user would miss after a swap belongs in the saved view, or in the reasons a page declines.
 - **Preferences live in `localStorage`,** which is per webview store, so per account. Expanded sidebar rows and panel widths are conveniences, not user data, so backups leave them out. The version the last launch ran is kept there too, and `whats-new-store` compares it with the running one to announce an update.
 
 ### Held changes
 
-The list must not move while the user reads it, so `inbox-store` keeps two snapshots: what the screen shows and the newest data. A held sync copies onto the shown snapshot only what brings nothing new to read, such as a check status, a reminder that came due, or a row that left the inbox (`takeSilentChanges`). Why the app holds changes, and what it blocks, is in `docs/behavior/README.md`, "New notifications and posts".
+The list must not move while the user reads it, so `inbox-store` keeps two snapshots: what the screen shows and the newest data. A held sync copies onto the shown snapshot only what brings nothing new to read, such as a check status, a reminder that came due, or a row that left the inbox (`takeSilentChanges`). Why the app holds changes, and what it blocks, is in [New notifications and posts](behavior/README.md#new-notifications-and-posts).
 
 ### Optimistic actions
 
@@ -354,7 +354,7 @@ Code that finds a thread by its key goes through `lookupThreads`, which includes
 
 ### Derivations
 
-The functions in `src/inbox/` that turn threads into lists, counts, and rows are pure. `homeOf` and the Inbox unread count have Rust twins (`alerts::home_of` and `threads::unread_item_count`), because the window applies them to the threads it shows, which lag the database while changes are held, and Rust applies them to the database for alerts and the badge. A shared fixture keeps the twins in step (`docs/development/README.md`, "Schema snapshot and test fixtures"). The text match of list search has a twin in `db/thread_search.rs`, with a fixture of its own.
+The functions in `src/inbox/` that turn threads into lists, counts, and rows are pure. `homeOf` and the Inbox unread count have Rust twins (`alerts::home_of` and `threads::unread_item_count`), because the window applies them to the threads it shows, which lag the database while changes are held, and Rust applies them to the database for alerts and the badge. A shared fixture keeps the twins in step ([Schema snapshot and test fixtures](development/README.md#schema-snapshot-and-test-fixtures)). The text match of list search has a twin in `db/thread_search.rs`, with a fixture of its own.
 
 ### Thread list layout
 
@@ -378,7 +378,7 @@ The inbox sidebar, the news screen's left pane, and the Settings page's left pan
 
 - **The letter keys act on the selection, else the current row, else the open thread.** While focus is in the conversation pane, they act on the open thread only, so a key does what the pane header's button with that key hint does. The reminder key never acts on a selection, because the dialog is for one thread. The details key works only in the conversation pane, because a list row has no Details button.
 - **The wait for the second key of a two-key shortcut has no time limit,** because a timed reply would need a setting to lift it under WCAG 2.2.1.
-- **Focus the app moves goes through `focusWithRing`** when the ring must show, because WebKit draws no focus ring for script focus after a mouse click (`docs/platform-notes.md`, "Keyboard").
+- **Focus the app moves goes through `focusWithRing`** when the ring must show, because WebKit draws no focus ring for script focus after a mouse click ([Keyboard](platform-notes.md#keyboard)).
 
 ### Screen reader announcements
 

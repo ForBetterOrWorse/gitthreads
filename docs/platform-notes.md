@@ -31,7 +31,7 @@ The reminder dialog's custom date and time is a React Aria `DateField` (`src/com
 
 ## Connection report
 
-The app reads `navigator.onLine` to choose the wording of an offline sync, never to decide what works (`docs/error-handling.md`, "Offline or out of reach"). The report has not been checked in the app's webview on macOS, Windows, or Linux. Where it is wrong, it is assumed to read online, whose wording is still true.
+The app reads `navigator.onLine` to choose the wording of an offline sync, never to decide what works ([Offline or out of reach](error-handling.md#offline-or-out-of-reach)). The report has not been checked in the app's webview on macOS, Windows, or Linux. Where it is wrong, it is assumed to read online, whose wording is still true.
 
 ## Desktop alerts
 
@@ -40,7 +40,7 @@ The app reads `navigator.onLine` to choose the wording of an offline sync, never
 - **Clicks.** A click on an alert, from the pop-up or from Notification Center, reaches the app's handler while the app runs. After the app has quit, macOS reopens it, but the click carries no data, so no thread opens. macOS starts the app without the terminal's environment, so a debug build started this way opens the real database, not the mock one.
 - **One waiting thread per alert.** The plugin reports clicks through `notify-rust`'s `wait_for_response`, which parks one idle thread in the app's process for each shown alert until it is clicked or leaves Notification Center. A sync with more than 3 alerts sends one summary, which keeps the count growing slowly.
 - **Icon.** macOS's notification system keeps its own copy of the app icon, keyed by the bundle identifier (`com.forbetterorworse.gitthreads`), so an alert can show an older icon than the Dock after the icon changes.
-- **Rule:** verify desktop alerts only in a `pnpm build:debug` app, with another app frontmost (`docs/development/mock-mode.md`, "Debug build against the mock server").
+- **Rule:** verify desktop alerts only in a `pnpm build:debug` app, with another app frontmost ([Debug build against the mock server](development/mock-mode.md#debug-build-against-the-mock-server)).
 
 ## Dock badge
 
