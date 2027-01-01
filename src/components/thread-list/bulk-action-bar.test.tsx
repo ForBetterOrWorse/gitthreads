@@ -49,6 +49,20 @@ describe('BulkActionBar', () => {
     expect(screen.queryByRole('menuitem', { name: /Subscribe/ })).not.toBeInTheDocument();
   });
 
+  it('should offer Bookmark and Open on GitHub as buttons, with no menu, when only Done threads can be acted on', async () => {
+    const user = userEvent.setup();
+    const onAction = vi.fn();
+    const onOpen = vi.fn();
+    render(<BulkActionBar onAction={onAction} onOpen={onOpen} doneOnly />);
+
+    await user.click(screen.getByRole('button', { name: 'Bookmark' }));
+    await user.click(screen.getByRole('button', { name: 'Open on GitHub' }));
+
+    expect(onAction).toHaveBeenCalledExactlyOnceWith('bookmark');
+    expect(onOpen).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('button', { name: 'More bulk actions' })).not.toBeInTheDocument();
+  });
+
   it('should ignore Subscribe but run Mark as unread and Bookmark from the menu while GitHub is unavailable', async () => {
     const user = userEvent.setup();
     const onAction = vi.fn();
