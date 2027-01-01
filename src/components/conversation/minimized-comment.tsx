@@ -44,14 +44,14 @@ export function MinimizedComment({ minimized, inThread = false, header, children
     );
   }
   const row = (
-    <Stack direction="horizontal" wrap="wrap" align="center" justify="space-between" gap="condensed" paddingBlock="condensed" paddingInline={inThread ? 'none' : 'normal'} className={shown && !inThread ? styles.openRow : undefined} data-minimized="">
+    <Stack direction="horizontal" wrap="wrap" align="center" justify="space-between" gap="condensed" paddingBlock="condensed" paddingInline={inThread ? 'none' : 'normal'} className={shown ? styles.openRow : undefined} data-minimized="">
       <span className={styles.line}>{minimizedLine(minimized)}</span>
       <Button variant="invisible" size="small" leadingVisual={shown ? FoldIcon : UnfoldIcon} onClick={() => setShown(!shown)}>
         {shown ? 'Hide comment' : 'Show comment'}
       </Button>
     </Stack>
   );
-  // An open comment keeps the row on top as the box's header, then shows the comment under it, as github.com does. The marker lets the avatar in the header show at every width.
+  // An open comment keeps the row on top, then shows the comment under a rule, as github.com does. The marker lets a stylesheet restyle the header of an open comment.
   return (
     <>
       {row}

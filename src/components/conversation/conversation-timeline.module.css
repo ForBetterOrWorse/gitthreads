@@ -178,17 +178,9 @@
   padding-block: var(--base-size-16);
 }
 
-.threadHeaderAvatar {
-  display: none;
-}
-
-/* Below 768px the open comment's own avatar leads the header, so the body lines up under the name. */
-[data-minimized-open] + .threadBody {
-  padding-inline-start: calc(var(--base-size-24) + var(--base-size-8));
-}
-
-[data-minimized-open] .threadHeaderAvatar {
-  display: inline-block;
+/* In a thread, the open comment's header sits clear of the rule under the row. */
+[data-minimized-open] .threadHeader {
+  margin-block-start: var(--base-size-16);
 }
 
 /* The sanitized HTML cannot use the Link component, so links here are styled directly: accent color and underlined, also on hover, as in GitHub's comments. Primer has no mention token. A mention of the signed-in user gets --color-user-mention-fg (defined in global.css) on a muted attention background, bolded. Other users and teams get the default text color, bolded. */
@@ -444,17 +436,6 @@
   block-size: calc(var(--thread-padding) + var(--thread-avatar-offset));
 }
 
-/* Below 768px a minimized thread comment is its box alone, with no avatar and no rail, as on github.com. */
-.threadItem:has([data-minimized]) {
-  padding-inline-start: var(--thread-padding);
-}
-
-.threadItem:has([data-minimized]) .threadAvatar,
-.threadComment .threadItem:has([data-minimized])::before,
-.threadComment .threadItem:has([data-minimized])::after {
-  display: none;
-}
-
 .threadHeader {
   display: flex;
   flex-wrap: wrap;
@@ -626,19 +607,6 @@
  * Timeline is the container, so this block restyles only elements inside it.
  */
 @container (min-width: 768px) {
-  .threadItem:has([data-minimized]) {
-    padding-inline-start: calc(var(--thread-padding) + var(--thread-avatar-size) + var(--base-size-8));
-  }
-
-  .threadItem:has([data-minimized]) .threadAvatar {
-    display: block;
-  }
-
-  .threadComment .threadItem:has([data-minimized])::before,
-  .threadComment .threadItem:has([data-minimized])::after {
-    display: block;
-  }
-
   .timeline > * {
     --timeline-rail-offset: calc(var(--base-size-40) + var(--base-size-16) - var(--borderWidth-thin) - var(--borderWidth-thin));
   }
@@ -650,14 +618,6 @@
   /* The last line starts at the comment boxes' edge, past the avatar column, as on github.com. */
   .timeline > .endBreak {
     margin-inline-start: calc(var(--base-size-40) + var(--base-size-12) + var(--borderWidth-thin));
-  }
-
-  [data-minimized-open] .threadHeaderAvatar {
-    display: none;
-  }
-
-  [data-minimized-open] + .threadBody {
-    padding-inline-start: 0;
   }
 
   .threads,
