@@ -4,11 +4,12 @@ import { FeatureFlags } from '@primer/react/experimental';
 import { useEffect, useMemo, useState, type ComponentPropsWithoutRef, type ReactNode } from 'react';
 import type { AutoDoneFilterChoices } from '../../ipc/bindings/AutoDoneFilterChoices';
 import type { BotLookup } from '../../ipc/bindings/BotLookup';
+import { ATTENTION_LABELS } from '../../inbox/build-nav-tree';
 import { lookUpBot } from '../../ipc/commands';
 import { useSessionStore } from '../../store/session-store';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
 import { BotLogo, OwnerLogo } from '../nav-icons';
-import { authorValue, labelId, repositoryId, repositoryValue, splitId, typedLogin, TYPES, type DraftField } from './auto-done-draft';
+import { ACTIVITIES, authorValue, labelId, repositoryId, repositoryValue, splitId, typedLogin, TYPES, type DraftField } from './auto-done-draft';
 import { authorName, cased, repositoryName, STATUS_WORDS, TYPE_WORDS } from './auto-done-sentence';
 import { ChosenValue } from './chosen-value';
 
@@ -36,6 +37,8 @@ export function valueName(field: DraftField, id: string, choices: AutoDoneFilter
       return capitalized(TYPE_WORDS[id as keyof typeof TYPE_WORDS]);
     case 'status':
       return capitalized(STATUS_WORDS[id as keyof typeof STATUS_WORDS]);
+    case 'activity':
+      return ATTENTION_LABELS[id as keyof typeof ATTENTION_LABELS];
   }
 }
 
@@ -59,8 +62,10 @@ type ChooseProps = {
   choices: AutoDoneFilterChoices;
 };
 
+type ShortListField = 'type' | 'status' | 'activity';
+
 /** A short, fixed list, so a menu with no search. */
-function ShortListPicker({ field, anchor, open, onOpenChange, selection, options, descriptions, onSelect, choices }: ChooseProps & { field: 'type' | 'status'; options: string[]; descriptions?: Record<string, string> }) {
+function ShortListPicker({ field, anchor, open, onOpenChange, selection, options, descriptions, onSelect, choices }: ChooseProps & { field: ShortListField; options: string[]; descriptions?: Record<string, string> }) {
   function toggle(option: string) {
     onSelect(selection.includes(option) ? selection.filter((value) => value !== option) : options.filter((value) => value === option || selection.includes(value)));
   }
@@ -338,8 +343,8 @@ export function ValuePicker({ field, label, title, describedBy, values, statuses
     choices,
   };
 
-  return field === 'type' || field === 'status' ? (
-    <ShortListPicker field={field} options={field === 'type' ? TYPES : statuses} descriptions={field === 'status' ? statusDescriptions : undefined} {...shared} />
+  return field === 'type' || field === 'status' || field === 'activity' ? (
+    <ShortListPicker field={field} options={{ type: TYPES, status: statuses, activity: ACTIVITIES }[field]} descriptions={field === 'status' ? statusDescriptions : undefined} {...shared} />
   ) : (
     <SearchPicker field={field} values={values} {...shared} />
   );

@@ -33,16 +33,22 @@
   --value-tint: var(--display-purple-bgColor-emphasis);
 }
 
+/* A pale yellow-green for both the tint and the text, which no dark Primer token comes near. */
+.value[data-variant='olive'] {
+  --value-tint: #e6f2bb;
+  --value-text: #e6f2bb;
+}
+
 :global([data-color-mode='dark']) .value {
   background-color: color-mix(in srgb, var(--value-tint) 18%, transparent);
-  box-shadow: inset 0 0 0 var(--borderWidth-thin) color-mix(in srgb, var(--label-fgColor-hover) 30%, transparent);
-  color: var(--label-fgColor-hover);
+  box-shadow: inset 0 0 0 var(--borderWidth-thin) color-mix(in srgb, var(--value-text, var(--label-fgColor-hover)) 30%, transparent);
+  color: var(--value-text, var(--label-fgColor-hover));
 }
 
 @media (prefers-color-scheme: dark) {
   :global([data-color-mode='auto']) .value {
     background-color: color-mix(in srgb, var(--value-tint) 18%, transparent);
-    box-shadow: inset 0 0 0 var(--borderWidth-thin) color-mix(in srgb, var(--label-fgColor-hover) 30%, transparent);
-    color: var(--label-fgColor-hover);
+    box-shadow: inset 0 0 0 var(--borderWidth-thin) color-mix(in srgb, var(--value-text, var(--label-fgColor-hover)) 30%, transparent);
+    color: var(--value-text, var(--label-fgColor-hover));
   }
 }

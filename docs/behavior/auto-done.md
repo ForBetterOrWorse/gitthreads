@@ -4,7 +4,7 @@ Rules that hold across features are in `docs/behavior/README.md`.
 
 A closed issue the user opened, or a dependency bump from a bot, shouldn't take attention when it asks nothing of the user. In Settings, Auto-done, the user builds rules, and the app marks a matching issue or pull request Done on GitHub. A new install has no rules.
 
-A rule is a set of conditions on the author, label, repository, type, and status. A thread matches when it meets every condition, and one matching rule that is On is enough to mark it Done. Values inside one condition are alternatives, so a rule covers "and", and a second value or a second rule covers "or". There is no choice between all and any, because that covers what a user is likely to build. The saved format leaves room for it (`docs/adr/2026-12-25-auto-done-rule-format.md`).
+A rule is a set of conditions on the author, label, repository, type, status, and activity. A thread matches when it meets every condition, and one matching rule that is On is enough to mark it Done. Values inside one condition are alternatives, so a rule covers "and", and a second value or a second rule covers "or". There is no choice between all and any, because that covers what a user is likely to build. The saved format leaves room for it (`docs/adr/2026-12-25-auto-done-rule-format.md`).
 
 - **It acts on the whole row.** It judges the pull request's own notification while that is in the inbox, else the newest run, and marks every notification of the row Done.
 - **It marks Done and doesn't unsubscribe,** so a thread that is reopened comes back unless a rule covers it again (`docs/adr/2026-12-10-auto-done-by-redone.md`).
@@ -37,12 +37,16 @@ Every rule does the same thing, so rules never conflict, and no rule takes prior
 ## Conditions
 
 - **Every rule names its types and its authors.** The user can always see what a rule covers, and that their own threads are in it only when they chose You. A default that skipped the user's own threads without saying so would surprise them.
-- **Something must narrow the rule.** A label or repository to include does, and so does choosing only some types or statuses. Excluding a label or repository doesn't, because such a rule matches nearly everything.
+- **Something must narrow the rule.** A label, repository, or activity to include does, and so does choosing only some types or statuses. Excluding one doesn't, because such a rule matches nearly everything.
 - **Every thread's author is exactly one of You, Other people, or Any bot.** The user can also name a person or a bot, or exclude one. Excluding authors only takes away from the authors a rule includes, because on its own it would match the user's own threads.
 - **The user can add a bot GitHub doesn't confirm,** because a private bot owned by an organization can be invisible to the user's token (`docs/error-handling.md`, "Auto-done rules").
 - **There is no "pull requests I took part in",** because GitHub's `reason` keeps only one reason by priority, so taking part and watching can't be told apart.
 - **An open thread is newly opened until a person responds, and then opened with responses.** A response is a comment or a review. Choosing both statuses covers every open thread that isn't a draft, whenever it was opened.
 - **Drafts have their own status,** whether or not anyone responded, so a rule hides open drafts only when the user chose Draft or gave no status. A draft can be an issue or a pull request. A closed one counts as closed.
+- **Activity is a request to one of the user's teams:** Requested team review or Mentioned your team. It asks whether the thread made the request, not whether the request is new. Otherwise the next push would bring back a pull request the rule had marked Done. The user's own comment naming their team is not a request.
+- **Including an activity matches whether or not the user read or cleared the request.** Excluding one keeps an open thread after the user reads the request, until they clear it, as for a personal request (see "What keeps a matching thread"). On a merged or closed thread, only a request the app has stored counts.
+- **Status decides when a thread with a team request comes back.** With newly opened alone, a push leaves it Done and a person's comment or review brings it back. With opened with responses too, it stays Done.
+- **There is no condition for new commits or other events.** New commits describe what is new, not a lasting fact about the thread. Status covers opening, merging, closing, and responses, the app protects personal requests and mentions, and hiding approval requests or security alerts is too risky. A specific team can't be chosen.
 - **Unknown labels match no label condition,** not even one that excludes a label, so the app never hides a thread on missing data.
 
 ## Newly opened
@@ -54,7 +58,7 @@ A rule for newly opened threads marks one Done as soon as the app checks it, so 
 
 ## What keeps a matching thread
 
-- **A personal mention that Need attention lists keeps any thread.** Team mentions don't, and neither does a bookmark.
+- **A personal mention that Need attention lists keeps any thread.** Team mentions don't, and neither does a bookmark. An Activity condition never overrides these protections.
 - **A reminder keeps any thread until it clears,** because the user made an explicit choice about that one thread.
 - **On an open thread, a personal mention, review request, or assignment keeps it even when the user has read it,** because it may still wait for them. Clearing it in the app lets the thread go. Team requests don't count: code owners are usually teams, so otherwise every Dependabot pull request in a repository the user's team owns would stay listed.
 - **On a merged or closed thread, only a mention that Need attention lists counts.** The work is finished, and the user can see why the thread stays and clear it (`docs/adr/2026-12-25-rules-on-read-threads.md`).

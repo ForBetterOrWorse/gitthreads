@@ -9,14 +9,14 @@ import { emptyRow, FIELD_NAMES, isRequired, statusDescriptions, statusOptions, t
 import styles from './condition-row.module.css';
 import { ValuePicker } from './value-picker';
 
-const OPTIONAL_FIELDS: DraftField[] = ['label', 'except-author', 'repository', 'status'];
+const OPTIONAL_FIELDS: DraftField[] = ['label', 'except-author', 'repository', 'status', 'activity'];
 
 const OPERATORS: { value: AutoDoneFilterOp; label: string }[] = [
   { value: 'any', label: 'is any of' },
   { value: 'none', label: 'is none of' },
 ];
 
-const PLURALS: Record<DraftField, string> = { author: 'authors', 'except-author': 'authors', label: 'labels', repository: 'repositories', type: 'types', status: 'statuses' };
+const PLURALS: Record<DraftField, string> = { author: 'authors', 'except-author': 'authors', label: 'labels', repository: 'repositories', type: 'types', status: 'statuses', activity: 'activity' };
 
 type ConditionRowProps = {
   row: DraftRow;
@@ -34,7 +34,7 @@ export function ConditionRow({ row, rows, choices, error, onChange, onRemove }: 
   const repeated = rows.filter((other) => FIELD_NAMES[other.field] === FIELD_NAMES[row.field]).length > 1;
   const fieldName = FIELD_NAMES[row.field].toLowerCase();
   const required = isRequired(row.field);
-  const negatable = row.field === 'label' || row.field === 'repository';
+  const negatable = row.field === 'label' || row.field === 'repository' || row.field === 'activity';
 
   return (
     <li className={styles.row}>

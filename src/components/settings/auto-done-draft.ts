@@ -1,3 +1,4 @@
+import type { AutoDoneFilterActivity } from '../../ipc/bindings/AutoDoneFilterActivity';
 import type { AutoDoneFilterAuthorName } from '../../ipc/bindings/AutoDoneFilterAuthorName';
 import type { AutoDoneFilterAuthorValue } from '../../ipc/bindings/AutoDoneFilterAuthorValue';
 import type { AutoDoneFilterCondition } from '../../ipc/bindings/AutoDoneFilterCondition';
@@ -14,7 +15,7 @@ import { isPullRequestOnly } from './auto-done-sentence';
  * `except-author` is the author condition with the `none` operator, which the form also calls Author. It is its own
  * field because each author row works with one operator only: a rule needs an `any` author, and holds one of each.
  */
-export type DraftField = 'author' | 'except-author' | 'label' | 'repository' | 'type' | 'status';
+export type DraftField = 'author' | 'except-author' | 'label' | 'repository' | 'type' | 'status' | 'activity';
 
 /**
  * One row of the rule form. A value is an id: `group:you`, `person:x`, `bot:x`, `label:x`, `repo:x`, or `owner:x`,
@@ -22,7 +23,7 @@ export type DraftField = 'author' | 'except-author' | 'label' | 'repository' | '
  */
 export type DraftRow = { key: number; field: DraftField; op: AutoDoneFilterOp; values: string[] };
 
-export const FIELD_NAMES: Record<DraftField, string> = { author: 'Author', 'except-author': 'Author', label: 'Label', repository: 'Repository', type: 'Type', status: 'Status' };
+export const FIELD_NAMES: Record<DraftField, string> = { author: 'Author', 'except-author': 'Author', label: 'Label', repository: 'Repository', type: 'Type', status: 'Status', activity: 'Activity' };
 
 /** Every rule has these, so their rows come first and can't be removed. */
 const REQUIRED_FIELDS: DraftField[] = ['type', 'author'];
@@ -32,6 +33,8 @@ export function isRequired(field: DraftField): boolean {
 }
 
 export const TYPES: AutoDoneFilterType[] = ['issue', 'pull-request'];
+
+export const ACTIVITIES: AutoDoneFilterActivity[] = ['team-review-requested', 'team-mention'];
 
 const STATUSES: AutoDoneFilterStatus[] = ['new', 'open', 'draft', 'merged', 'closed'];
 
@@ -117,6 +120,7 @@ export function draftFromConditions({ conditions }: AutoDoneFilterConditions): D
         return { key, field: 'repository', op: condition.op, values: condition.values.map((value) => ('repo' in value ? `repo:${value.repo}` : `owner:${value.owner}`)) };
       case 'type':
       case 'status':
+      case 'activity':
         return { key, field: condition.field, op: condition.op, values: [...condition.values] };
     }
   });
@@ -139,6 +143,8 @@ function toCondition({ field, op, values }: DraftRow): AutoDoneFilterCondition {
       return { field, op: 'any', values: values as AutoDoneFilterType[] };
     case 'status':
       return { field, op: 'any', values: values as AutoDoneFilterStatus[] };
+    case 'activity':
+      return { field, op, values: values as AutoDoneFilterActivity[] };
   }
 }
 
@@ -154,6 +160,7 @@ function narrows({ field, op, values }: DraftRow): boolean {
   switch (field) {
     case 'label':
     case 'repository':
+    case 'activity':
       return op === 'any';
     case 'type':
       return values.length === 1;
@@ -164,7 +171,7 @@ function narrows({ field, op, values }: DraftRow): boolean {
   }
 }
 
-const VALUE_NOUNS = { author: 'author', 'except-author': 'author', label: 'label', repository: 'repository', type: 'type', status: 'status' } as const;
+const VALUE_NOUNS = { author: 'author', 'except-author': 'author', label: 'label', repository: 'repository', type: 'type', status: 'status', activity: 'activity' } as const;
 
 type DraftProblems = {
   /** The message for each row with no value, by row key, in row order. */

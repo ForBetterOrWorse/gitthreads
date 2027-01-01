@@ -630,10 +630,10 @@ function capitalize(text: string): string {
   return `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 }
 
-export const AUTO_DONE_RULE_TOO_BROAD = 'This rule would match almost every thread. Add a label or repository, or choose only some of the types or statuses.';
+export const AUTO_DONE_RULE_TOO_BROAD = 'This rule would match almost every thread. Add a label, repository, or activity, or choose only some of the types or statuses.';
 
 /** Shown on a condition of the rule form that has no value. */
-export function describeEmptyCondition(value: 'author' | 'label' | 'repository' | 'type' | 'status'): string {
+export function describeEmptyCondition(value: 'author' | 'label' | 'repository' | 'type' | 'status' | 'activity'): string {
   return `Choose at least one ${value}.`;
 }
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AutoDoneFilterConditions } from '../../ipc/bindings/AutoDoneFilterConditions';
 import fixture from '../../test/auto-done-rules-fixture.json';
-import { describeDraft, describeMatches, draftFromConditions, draftProblems, emptyRow, isComplete, repositoryId, typedLogin, type DraftField, type DraftRow } from './auto-done-draft';
+import { conditionsFromDraft, describeDraft, describeMatches, draftFromConditions, draftProblems, emptyRow, isComplete, repositoryId, typedLogin, type DraftField, type DraftRow } from './auto-done-draft';
 
 const complete = (document: unknown) => isComplete(draftProblems(draftFromConditions(document as AutoDoneFilterConditions)));
 
@@ -24,6 +24,18 @@ describe('the Auto-done rule draft', () => {
     const rows = draftFromConditions({ match: 'all', conditions: [...conditions].reverse() } as AutoDoneFilterConditions);
     expect(rows.map((row) => row.field)).toEqual(['type', 'author', 'label']);
     expect(new Set(rows.map((row) => row.key)).size).toBe(rows.length);
+  });
+
+  it.each(['any', 'none'] as const)('should reopen and save an Activity condition with the %s operator', (op) => {
+    const saved: AutoDoneFilterConditions = {
+      match: 'all',
+      conditions: [
+        { field: 'type', op: 'any', values: ['issue', 'pull-request'] },
+        { field: 'author', op: 'any', values: [{ group: 'people' }] },
+        { field: 'activity', op, values: ['team-mention'] },
+      ],
+    };
+    expect(conditionsFromDraft(draftFromConditions(saved))).toEqual(saved);
   });
 
   it.each<[string, DraftRow[], string]>([
