@@ -624,6 +624,8 @@ export interface MockPullRequestConversation {
   autoMerge?: boolean;
   /** Unset for a pull request in no stack. */
   stack?: MockStack;
+  /** Set while its workflows are held until a maintainer approves them: when the wait began. */
+  workflowsWaitingSince?: string;
   details?: MockDetails;
 }
 
@@ -1129,6 +1131,8 @@ const PULL_REQUEST_CI_BRANCHES: ReadonlySet<string> = new Set([seededCi.one.bran
 export const CI_PULL_REQUEST_BRANCH: string = seededCi.one.branch;
 /** The head branch of the signed-in user's pull request that has a failed run and no notification of its own. */
 export const CI_ONLY_BRANCH = 'feat/export-csv';
+/** The head branch of the signed-in user's pull request whose workflows wait for approval and that has no notification at all. */
+export const WAITING_ONLY_BRANCH = 'feat/dark-mode';
 
 /** One workflow and branch per seeded title form, keyed by `<outcome>#<attempt>`. */
 const seededCiForms: Record<string, { workflow: string; branch: string }> = {
@@ -3861,8 +3865,9 @@ const CI_ONLY_NOTIFIED_MS = BASE_TIME_MS - 3 * HOUR_MS;
 
 /**
  * Sets up the two pull requests of the signed-in user that CI notifications belong to. The seeded failed run's one is `failing`,
- * which moves to that run's branch and commit. The other is added here, with a failed run, its CI notification, and no
- * notification of its own. It draws nothing from the seeded streams, so every earlier thread keeps its ids and values.
+ * which moves to that run's branch and commit, and has workflows that wait for approval. The other is added here, with a failed
+ * run, its CI notification, and no notification of its own. A second one, with waiting workflows and no notification at all,
+ * comes with it. It draws nothing from the seeded streams, so every earlier thread keeps its ids and values.
  */
 function addCiPullRequests(ctx: Context, inbox: Pick<MockInbox, 'threads' | 'workflowRuns' | 'workflowJobs'>, failing: MockThread | undefined): MockRepositoryPullRequest[] {
   const { threads, workflowRuns } = inbox;
@@ -3874,6 +3879,7 @@ function addCiPullRequests(ctx: Context, inbox: Pick<MockInbox, 'threads' | 'wor
     );
     if (run) {
       moveToRunBranch(failing.conversation, CI_PULL_REQUEST_BRANCH, run.head_sha);
+      failing.conversation.workflowsWaitingSince = run.created_at;
     }
   }
 
@@ -3911,7 +3917,45 @@ function addCiPullRequests(ctx: Context, inbox: Pick<MockInbox, 'threads' | 'wor
   addWorkflowRun(inbox, r, { repository, workflow, branch: CI_ONLY_BRANCH, event: 'pull_request', headSha: headRefOid, conclusion: 'failure', actor: ctx.login, finishedMs: CI_ONLY_NOTIFIED_MS - 20 * SECOND_MS });
   threads.push(buildCiThread(CI_ONLY_THREAD_ID, repository, { workflow, outcome: 'failed', branch: CI_ONLY_BRANCH }, toIso(CI_ONLY_NOTIFIED_MS)));
   threads.sort(compareThreads);
-  return [{ repository, conversation }];
+  const ciOnly = { repository, conversation };
+  const waitingNumber = nextNumberIn({ threads, unlistedPullRequests: [ciOnly] }, repository.full_name);
+  return [ciOnly, buildWaitingPullRequest(ctx, repository, waitingNumber)];
+}
+
+const WAITING_ONLY_SEED = 539_118_027;
+const WAITING_ONLY_COMMITTED_MS = BASE_TIME_MS - 2 * HOUR_MS;
+
+/**
+ * A pull request of the signed-in user whose workflows wait for approval, with no notification. GitHub reports no check status
+ * and no run while every workflow waits. It draws nothing from the seeded streams.
+ */
+function buildWaitingPullRequest(ctx: Context, repository: Repository, number: number): MockRepositoryPullRequest {
+  const r = createRandom(WAITING_ONLY_SEED);
+  const title = "feat: follow the system's dark mode";
+  const headRefOid = hex40(r);
+  const htmlUrl = `${repository.html_url}/pull/${number}`;
+  const author = selfAuthor(ctx);
+  const committedAt = toIso(WAITING_ONLY_COMMITTED_MS);
+  const conversation: MockPullRequestConversation = {
+    kind: 'pullRequest',
+    title,
+    number,
+    state: 'OPEN',
+    isDraft: false,
+    merged: false,
+    htmlUrl,
+    ...pullRequestPost(r, null),
+    author,
+    createdAt: toIso(WAITING_ONLY_COMMITTED_MS - HOUR_MS),
+    updatedAt: committedAt,
+    headRefName: WAITING_ONLY_BRANCH,
+    headRefOid,
+    headRef: { id: 'REF_waiting_only', name: WAITING_ONLY_BRANCH, target: { oid: headRefOid }, refUpdateRule: null, rules: [] },
+    headRepository: { nameWithOwner: repository.full_name, viewerPermission: 'WRITE', defaultBranchRef: { name: 'main' } },
+    timeline: [{ type: 'commit', id: 'PRC_waiting_only', abbreviatedOid: headRefOid.slice(0, 7), htmlUrl: `${htmlUrl}/commits/${headRefOid}`, headline: title, author, authorName: author.login, createdAt: committedAt }],
+    workflowsWaitingSince: committedAt,
+  };
+  return { repository, conversation };
 }
 
 const MANUAL_RUN_SEED = 274_906_153;

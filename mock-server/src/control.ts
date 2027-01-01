@@ -48,6 +48,7 @@ export const tickKinds = [
   'ci-passed',
   'ci-merged',
   'own-merge',
+  'workflows-approved',
 ] as const;
 
 export type TickKind = (typeof tickKinds)[number];
@@ -471,6 +472,19 @@ function merge(data: AccountData, conversation: MockPullRequestConversation, mer
   conversation.timeline.push({ type: 'event', id, event: 'merged', actor: login, createdAt: mergedAt }, { type: 'event', id: `${id}_closed`, event: 'closed', actor: login, stateReason: 'COMPLETED', createdAt: mergedAt });
 }
 
+/** Approves the held workflows of every pull request. Returns the thread of the one that has a notification. */
+function workflowsApprovedTick(data: AccountData): MockThread {
+  const waiting = pullRequestsOf(data.inbox).filter(({ conversation }) => conversation.state === 'OPEN' && conversation.workflowsWaitingSince !== undefined);
+  if (waiting.length === 0) {
+    throw new TickError('The inbox has no pull request whose workflows wait for approval', 409);
+  }
+  const { thread } = ciPullRequest(data, CI_PULL_REQUEST_BRANCH);
+  for (const { conversation } of waiting) {
+    delete conversation.workflowsWaitingSince;
+  }
+  return thread as MockThread;
+}
+
 /** The ticks that change a pull request and no notification, so the listing and its `ETag` stay as they are. Each returns the id of a thread about that pull request. */
 const quietTicks = {
   checks: (data) => checksTick(data).notification.id,
@@ -495,6 +509,7 @@ const quietTicks = {
     conversation.timeline.push({ type: 'head-ref-deleted', id: `HD_tick_${data.version}_${conversation.number}`, actor: data.inbox.user.login, refName: conversation.headRefName, createdAt: mergedAt });
     return (thread as MockThread).notification.id;
   },
+  'workflows-approved': (data) => workflowsApprovedTick(data).notification.id,
 } satisfies Partial<Record<TickKind, (data: AccountData) => string>>;
 
 function isQuietTick(kind: TickKind): kind is keyof typeof quietTicks {
