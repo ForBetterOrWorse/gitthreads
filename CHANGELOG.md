@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.9.0](https://github.com/ForBetterOrWorse/gitthreads/compare/v0.8.0...v0.9.0) (2027-01-01)
+
+
+### Features
+
+* add an Activity condition to Auto-done rules ([#187](https://github.com/ForBetterOrWorse/gitthreads/issues/187)) ([3611717](https://github.com/ForBetterOrWorse/gitthreads/commit/3611717528e15edd057c4290ce194586456bdf51))
+* show archive and unarchive events on pull requests ([#198](https://github.com/ForBetterOrWorse/gitthreads/issues/198)) ([6bf8fce](https://github.com/ForBetterOrWorse/gitthreads/commit/6bf8fceb9e86ce1ceb29656a116adacb45cb6aa5))
+* show bot badges and owner avatars in the Auto-done lists ([#182](https://github.com/ForBetterOrWorse/gitthreads/issues/182)) ([d05ae0a](https://github.com/ForBetterOrWorse/gitthreads/commit/d05ae0a0a0f5aa0d03ed6747052af0575892ecc6))
+* show pull requests whose workflows need approval ([#193](https://github.com/ForBetterOrWorse/gitthreads/issues/193)) ([b935104](https://github.com/ForBetterOrWorse/gitthreads/commit/b9351048abf860fe301b91edfaae4587fe67972e))
+
+
+### Bug Fixes
+
+* bring the app to the front after a restart to update ([#178](https://github.com/ForBetterOrWorse/gitthreads/issues/178)) ([e7aab38](https://github.com/ForBetterOrWorse/gitthreads/commit/e7aab38aea6630d75a977458809d248dbd8468d6))
+* clear the update announcement when a thread opens ([#181](https://github.com/ForBetterOrWorse/gitthreads/issues/181)) ([2527e3d](https://github.com/ForBetterOrWorse/gitthreads/commit/2527e3d719b5d4885e8268ba122e206a32fffcee))
+* display link stacks and make timeline links consistent ([#179](https://github.com/ForBetterOrWorse/gitthreads/issues/179)) ([526e091](https://github.com/ForBetterOrWorse/gitthreads/commit/526e0917f0073920e9b24c64f0eccc9443683a22))
+* display of timeline divider and reply line ([#197](https://github.com/ForBetterOrWorse/gitthreads/issues/197)) ([9d6f3c7](https://github.com/ForBetterOrWorse/gitthreads/commit/9d6f3c72a7b8e35e6ec75724a5b3ea2e07f2f4af))
+* explain inbox and need attention and show Done actions as buttons ([#194](https://github.com/ForBetterOrWorse/gitthreads/issues/194)) ([852ae3d](https://github.com/ForBetterOrWorse/gitthreads/commit/852ae3d359ba7ab2de592324f9556c7262b667b7))
+* hide categories turned off in Settings from Need attention ([#186](https://github.com/ForBetterOrWorse/gitthreads/issues/186)) ([27e698e](https://github.com/ForBetterOrWorse/gitthreads/commit/27e698e95089941c5bc12295cc5aa5168d0032a1))
+* mark a Done thread read when it opens ([#176](https://github.com/ForBetterOrWorse/gitthreads/issues/176)) ([427bc40](https://github.com/ForBetterOrWorse/gitthreads/commit/427bc40e7475f82086a234625453e0afcd7106f4))
+* show the latest text of edited comments ([#180](https://github.com/ForBetterOrWorse/gitthreads/issues/180)) ([3ff154b](https://github.com/ForBetterOrWorse/gitthreads/commit/3ff154b84e23ba261e2762bce26238725d4c43f8))
+
 ## [0.8.0](https://github.com/ForBetterOrWorse/gitthreads/compare/v0.7.0...v0.8.0) (2026-12-31)
 
 
