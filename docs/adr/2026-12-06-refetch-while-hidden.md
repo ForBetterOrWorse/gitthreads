@@ -22,7 +22,7 @@ While the main window is hidden (minimized, hidden by the app on close, or repor
 ## Consequences
 
 - On returning to the window, the older copy shows for a moment before the refetch lands.
-- On Windows and Linux, a window fully covered but not minimized still refreshes, because those systems do not tell the page (`docs/platform-notes.md`, "Hidden window signals").
+- On Windows and Linux, a window fully covered but not minimized still refreshes, because those systems do not tell the page ([Window lifecycle](../platform-notes.md#window-lifecycle)).
 
 ## Revisit when
 

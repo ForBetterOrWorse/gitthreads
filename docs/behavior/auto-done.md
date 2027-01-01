@@ -1,6 +1,6 @@
 # Auto-done
 
-Rules that hold across features are in `docs/behavior/README.md`.
+[Find the section for a change](README.md#find-the-section-for-a-change) names the rules that hold across features.
 
 A closed issue the user opened, or a dependency bump from a bot, shouldn't take attention when it asks nothing of the user. In Settings, Auto-done, the user builds rules, and the app marks a matching issue or pull request Done on GitHub. A new install has no rules.
 
@@ -39,7 +39,7 @@ Every rule does the same thing, so rules never conflict, and no rule takes prior
 - **Every rule names its types and its authors.** The user can always see what a rule covers, and that their own threads are in it only when they chose You. A default that skipped the user's own threads without saying so would surprise them.
 - **Something must narrow the rule.** A label, repository, or activity to include does, and so does choosing only some types or statuses. Excluding one doesn't, because such a rule matches nearly everything.
 - **Every thread's author is exactly one of You, Other people, or Any bot.** The user can also name a person or a bot, or exclude one. Excluding authors only takes away from the authors a rule includes, because on its own it would match the user's own threads.
-- **The user can add a bot GitHub doesn't confirm,** because a private bot owned by an organization can be invisible to the user's token (`docs/error-handling.md`, "Auto-done rules").
+- **The user can add a bot GitHub doesn't confirm,** because a private bot owned by an organization can be invisible to the user's token ([Auto-done rules](../error-handling.md#auto-done-rules)).
 - **There is no "pull requests I took part in",** because GitHub's `reason` keeps only one reason by priority, so taking part and watching can't be told apart.
 - **An open thread is newly opened until a person responds, and then opened with responses.** A response is a comment or a review. Choosing both statuses covers every open thread that isn't a draft, whenever it was opened.
 - **Drafts have their own status,** whether or not anyone responded, so a rule hides open drafts only when the user chose Draft or gave no status. A draft can be an issue or a pull request. A closed one counts as closed.
@@ -69,7 +69,7 @@ A rule for newly opened threads marks one Done as soon as the app checks it, so 
 - GitHub's email and mobile notifications still fire for a thread the app marked Done.
 - The thread shows on github.com until the app's next poll sends Done.
 - A thread that keeps matching costs one Done request per real update, so a rule that covers busy open threads sends many.
-- A mention the activity check misses (see "Need attention" in `lists.md`) doesn't keep the thread, and it is marked Done anyway.
+- A mention the activity check misses (see [Need attention](lists.md#need-attention)) doesn't keep the thread, and it is marked Done anyway.
 - A mention the user reads on github.com doesn't keep the thread once it is merged or closed, so a user who meant to reply later can lose track of it.
 - An open thread kept only for a request the user read on github.com has no item in Need attention to clear, so it stays until the user marks it Done.
 - On an open, unread thread, the app reads back only to the last read. A request the user read on github.com before that can be missed, and a rule then marks the thread Done.

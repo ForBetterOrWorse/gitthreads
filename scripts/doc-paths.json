@@ -1,0 +1,6 @@
+{
+  "guides": ["AGENTS.md", "CLAUDE.md", ".claude/rules/*.md"],
+  "records": ["README.md", "docs/adr/**"],
+  "ignored": ["CHANGELOG.md"],
+  "longDocWords": 1000
+}

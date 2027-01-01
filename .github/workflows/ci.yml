@@ -63,6 +63,8 @@ jobs:
       - run: pnpm check:tauri-versions
       # Fails on a second unreleased migration, or a change to a released one.
       - run: pnpm db:migration
+      # Fails on a pointer to a doc or section that doesn't exist, or to a long doc without a section.
+      - run: pnpm check:docs
       - uses: dtolnay/rust-toolchain@v1
         with:
           toolchain: stable

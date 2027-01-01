@@ -16,7 +16,7 @@ Two questions decide how a failure is handled.
 
 **Can the failure pass on its own?**
 
-- **Passing:** offline, a rate limit, a GitHub server error. Waiting fixes it. A GraphQL error with no type counts as a server error, because that is how GitHub reports a query that timed out, unless the answer shows a rate limit (`docs/api-notes.md`).
+- **Passing:** offline, a rate limit, a GitHub server error. Waiting fixes it. A GraphQL error with no type counts as a server error, because that is how GitHub reports a query that timed out, unless the answer shows a rate limit ([GraphQL conversations](api-notes.md#5-graphql-conversations)).
 - **Lasting:** the item is gone, access is denied, or an organization hasn't approved the app. Waiting doesn't fix it, and the message names whose action does.
 - **Fixable by the user:** a saved sign-in the app can't read, or an unknown failure. The user may be able to fix it now, so the app doesn't make them wait.
 - **Rejected token:** the app goes to sign-in.
@@ -30,7 +30,7 @@ Two kinds need more explanation:
 
 These hold across the app (`docs/adr/2026-12-05-retry-limits.md`, `docs/adr/2026-12-07-sync-timing-and-retries.md`):
 
-- **Every failure is recorded.** Whether or not the UI shows it, each failure goes into the diagnostic log as a typed event, never with the error's text (`docs/architecture.md`, "Diagnostic log"). A new failure path adds its event.
+- **Every failure is recorded.** Whether or not the UI shows it, each failure goes into the diagnostic log as a typed event, never with the error's text ([Diagnostic log](architecture.md#diagnostic-log)). A new failure path adds its event.
 - **Work the app starts fails quietly and tries again later.** Only a sync that keeps failing raises a banner, and it raises one at once when no sync has ever worked.
 - **A reason is said once, at its widest scope.** Offline and a rate limit go in the app banner, and the panes below don't repeat them.
 - **Nothing is sent during a rate limit.** The limit belongs to the token, and sending while limited risks a ban. One gate in Rust holds every GitHub API request until the reset.
@@ -44,7 +44,7 @@ These hold across the app (`docs/adr/2026-12-05-retry-limits.md`, `docs/adr/2026
 - **One layer retries.** The pane's retry is the only one for a conversation's first page. A later page is sent once more, because that keeps the pages already fetched. So is each page of a pull request's review replies, because the pane doesn't retry when only the replies are missing.
 - **The user's own action shows its result beside the control they pressed.** A triage press and Restart to update GitThreads have no control that stays on screen, so their results show in a dismissible app banner. Restart to update on the About page uses that same banner, so one failure never shows twice.
 - **The app never repeats an action the user started.** A failed Delete branch or Delete merged branches waits for the user. The action queue is the exception (see "Queued actions").
-- **Errors carry fixed text, never a response body** (`docs/architecture.md`, "GitHub access"). The exception is GitHub's own message when it refuses a branch delete, because that message names the rule that blocked it.
+- **Errors carry fixed text, never a response body** ([GitHub access](architecture.md#github-access)). The exception is GitHub's own message when it refuses a branch delete, because that message names the rule that blocked it.
 
 ## How a message looks
 
@@ -69,7 +69,7 @@ These rules hold for every message:
 
 The sync reports offline whenever it can't connect to GitHub or the connection times out, and the user's internet may work fine then. The wording therefore follows the computer's own report (`navigator.onLine`). When the computer reports no connection, the messages say the user is offline. When it reports one, they say GitHub can't be reached. Two messages are worded to be true under both reports: a conversation or PR checks not loaded yet, and a failed Delete branch, whose text is stored when the press fails.
 
-The report changes wording only. It never makes a control available or unavailable, and never shows or hides a banner, which follow the sync state. The report can't carry those decisions: a report of no connection is reliable, but a report of a connection only means the computer is on some network, so a Wi-Fi sign-in page, a VPN, or a firewall can still block GitHub. The computer reconnecting also prompts an early check, which is separate from the wording (`docs/fetch-strategy.md`).
+The report changes wording only. It never makes a control available or unavailable, and never shows or hides a banner, which follow the sync state. The report can't carry those decisions: a report of no connection is reliable, but a report of a connection only means the computer is on some network, so a Wi-Fi sign-in page, a VPN, or a firewall can still block GitHub. The computer reconnecting also prompts an early check, which is separate from the wording ([Inbox sync](fetch-strategy.md#inbox-sync)).
 
 A banner and the reason on an unavailable button agree, because both follow the report as it changes (`src/hooks/use-offline-cause.ts`). A change of wording doesn't announce the same outage again. When the connection returns, the offline wording stays for a few seconds, because the early check usually ends the outage and new wording would only flash.
 

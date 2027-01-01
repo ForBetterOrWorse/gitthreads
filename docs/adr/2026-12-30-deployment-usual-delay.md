@@ -10,7 +10,7 @@ amends: [2026-12-28-deployment-by-time.md]
 
 `2026-12-28-deployment-by-time.md` names an environment only when one run fits a window of three minutes around the notification. People often deploy two parts of a project, such as an API and its clients, seconds apart. Both runs then fit both notifications, and neither gets a name. GitHub's API doesn't say which run a notification is about.
 
-GitHub sends the notification at a steady pace: seven came 22 to 26 seconds after the deployment began to wait (`docs/api-notes.md`, "Deployment review requests").
+GitHub sends the notification at a steady pace: seven came 22 to 26 seconds after the deployment began to wait ([Deployment review requests](../api-notes.md#deployment-review-requests-workflowrun)).
 
 ## Decision
 

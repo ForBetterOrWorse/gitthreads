@@ -3,7 +3,7 @@
 How much of the user's hourly GitHub allowance GitThreads uses, what uses it, and how much a new feature would add. This doc is for developers.
 
 - When each request runs and how it backs off: `docs/fetch-strategy.md`.
-- What one send costs and how that price is known: `docs/api-notes.md`, "Rate-limit cost summary".
+- What one send costs and how that price is known: [Rate-limit cost summary](api-notes.md#rate-limit-cost-summary).
 
 Two things hold down the totals. Scheduled requests stop while the screen is locked. The check status request asks only about pull requests that have a check status.
 
@@ -19,7 +19,7 @@ In an hour of ordinary use, GitThreads makes 235 requests that count toward GitH
 
 GitHub limits the two APIs separately, so using one leaves the other's allowance untouched, and the shares don't add up to a combined one. GraphQL is limited by points, and each GraphQL request in this example costs 1 point. The app also sends about 90 listing requests that GitHub doesn't count, because nothing changed.
 
-This is an estimate for one example user. GitThreads collects no usage data, so the activity in the example is assumed, not a measured median. Most prices are worked out from GitHub's rules, not measured (`docs/api-notes.md`).
+This is an estimate for one example user. GitThreads collects no usage data, so the activity in the example is assumed, not a measured median. Most prices are worked out from GitHub's rules, not measured ([Rate-limit cost summary](api-notes.md#rate-limit-cost-summary)).
 
 The example user keeps the window visible for the whole hour. The inbox lists 500 threads, 300 of them Done. Every pull request whose conversation loads is assumed to have inline review comments, so the total leans high.
 
@@ -141,7 +141,7 @@ The largest GraphQL bursts are the first sync after sign-in, and the first launc
 5. Does its cost grow with the inbox? Work out what it adds to the typical hour, and to an inbox with thousands of threads.
 6. Can it wait until the user opens something?
 
-A new scheduled request also needs a row in `docs/fetch-strategy.md`, and a new REST call needs an entry in `.github/api-watch.json`.
+A new scheduled request also needs a row in the [Schedule](fetch-strategy.md#schedule), and a new REST call needs an entry in `.github/api-watch.json`.
 
 ## GitHub's limits
 

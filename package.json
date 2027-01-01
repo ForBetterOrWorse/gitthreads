@@ -26,6 +26,7 @@
     "tauri": "tauri",
     "check:new-version": "bash scripts/check-new-version.sh",
     "check:api": "node scripts/api-watch.mjs",
+    "check:docs": "node scripts/check-doc-links.mjs",
     "check:tauri-versions": "node scripts/check-tauri-versions.mjs",
     "db:migration": "node scripts/db-migration.mjs",
     "mock-server": "tsx mock-server/src/server.ts",

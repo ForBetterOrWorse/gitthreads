@@ -11,7 +11,7 @@ How to add or retake a screenshot in `README.md`. The images are taken from the 
 
 - Show a feature when it is a reason to choose the app. Leave out a setting, a small convenience, or anything a reader would expect of every inbox.
 - Features stay in pairs, and the two in a row share a theme, such as reading or triage. To add one, add its partner too, or replace a feature.
-- Each feature has a heading, one or two short sentences, and one image of the full window. The text describes the feature. It doesn't give steps or shortcuts, or repeat what the heading already says. Use the names in `docs/glossary.md`.
+- Each feature has a heading, one or two short sentences, and one image of the full window. The text describes the feature. It doesn't give steps or shortcuts, or repeat what the heading already says. Use the names in the glossary, such as those in [Inbox structure](glossary.md#inbox-structure).
 - Write alt text that says what the image shows, for a reader who can't see it.
 
 ## Images
@@ -45,7 +45,7 @@ All of them are in `docs/images/`. The feature images use the dark dimmed theme,
 
 `scripts/readme-screenshots/capture.config.mjs` holds the window size, the sample data setup, and the steps for every image. When a step stops matching the app, or an image is added, change the config.
 
-1. Start a dev server, or use the one already running (`docs/development/README.md`, "Check the UI in a browser").
+1. Start a dev server, or use the one already running ([Check the UI in a browser](development/README.md#check-the-ui-in-a-browser)).
 2. Run the config from the repository root with a script that drives Playwright. Playwright isn't a dependency of this project, so the script lives outside the repository. For each screen it opens `url` in a new browser context with the config's size, scale, and color scheme, calls `open(page)`, and saves `<name>.png` in `output`, which Git ignores. A new context matters because opening a thread marks it as read and changes the counts.
 3. Take only the images that need it. `themes.png` is the one image made from several screens, the ones named `themes-`.
 

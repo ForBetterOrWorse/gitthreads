@@ -1,17 +1,17 @@
 # Lists
 
-The sidebar, its lists and filters, and the ways to find a thread or come back to it. Rules that hold across features are in `docs/behavior/README.md`.
+The sidebar, its lists and filters, and the ways to find a thread or come back to it. [Find the section for a change](README.md#find-the-section-for-a-change) names the rules that hold across features.
 
 ## Lists and counts
 
-A list holds rows. A row is one notification thread, or a pull request's own thread together with its CI notifications (see "CI notifications" in `conversations.md`). The docs in this folder say thread where the difference doesn't matter.
+A list holds rows. A row is one notification thread, or a pull request's own thread together with its CI notifications (see [CI notifications](conversations.md#ci-notifications)). The docs in this folder say thread where the difference doesn't matter.
 
 The sidebar is Inbox, Bookmarked, Reminders, and Done, then the Priority lists (Your PRs, Your issues, Need attention), then, under Repositories, every owner with its repositories. The user's account comes first, because its repositories are the ones they look after, and organizations and people follow in one list from A to Z. Bookmarked and Reminders sit beside Inbox, as Saved does on GitHub, because they are collections the user keeps, not work waiting on them. Reminders shows only while a thread has a reminder, and a user who has it open when the last one goes lands in Inbox.
 Each thread has one home list, so the user can tell where it went:
 
 - A thread with an Approval request or a Security alert lives in Need attention.
 - A pull request or issue the user opened lives in Your PRs or Your issues.
-- A workflow run of one of the user's pull requests lives in Your PRs (see "CI notifications" in `conversations.md`).
+- A workflow run of one of the user's pull requests lives in Your PRs (see [CI notifications](conversations.md#ci-notifications)).
 - Every other thread lives under its repository. A repository whose threads all live elsewhere is hidden.
 
 Need attention, Bookmarked, Reminders, and Done also list threads that live elsewhere. Done shows only while the user turns it on (see "Done list"). Inbox lists every non-Done thread once, newest first, and is the view the app opens with. An Inbox entry is the whole thread, and Done there marks the thread Done. Inbox rows carry no category labels, because the categories have their own lists. The parent Need attention list keeps the labels, because there the label says why each row is in the list.
@@ -46,7 +46,7 @@ The Done list shows where a thread went after the user or an Auto-done rule mark
 - **A thread can't be moved back to Inbox.** GitHub's documented API marks a thread Done and can't undo it (checked 2026-12-26). New activity still brings the thread back. A Done thread therefore offers only Open on GitHub, the reminder, Bookmark, and Copy link, and the keys for Done, Read, and Subscribe do nothing on it.
 - **Marking a thread Done doesn't mark it read.** An Auto-done rule can do it before the user has seen the thread, and the unread mark shows that. Opening the thread marks it read, as in every other list. The app stores that read and sends GitHub nothing.
 - **The app reads it only while it is open,** apart from the other lists, so months of Done threads don't slow every update and can't enter another list or count.
-- **An info button above the list says what it holds and how long threads stay.** Threads leave on their own (see "Data" in `README.md`), and nothing on a row says so or that a bookmark keeps one. Reminders has the same button for its own cleanup.
+- **An info button above the list says what it holds and how long threads stay.** Threads leave on their own (see [Data](README.md#data)), and nothing on a row says so or that a bookmark keeps one. Reminders has the same button for its own cleanup.
 
 ### Focus
 
@@ -144,7 +144,7 @@ These lists hold every non-Done pull request and issue the user opened, in any s
 
 ## Bookmarks
 
-Bookmarks are local to the user's computer and outlive Done, so a bookmarked thread stays reachable after the user clears it from GitHub (`docs/adr/2026-11-18-local-bookmarks.md`). GitHub news posts have bookmarks of their own (see "GitHub news" in `news-and-status.md`).
+Bookmarks are local to the user's computer and outlive Done, so a bookmarked thread stays reachable after the user clears it from GitHub (`docs/adr/2026-11-18-local-bookmarks.md`). GitHub news posts have bookmarks of their own (see [GitHub news](news-and-status.md#github-news)).
 
 ## Reminders
 
@@ -158,7 +158,7 @@ A reminder is upcoming until its time comes. It is then due until the user opens
 - **Opening the thread marks a due reminder as opened, and showing it doesn't.** When a reminder comes due on the thread already on screen, it stays due until the user clicks the row or the alert, because the window may be in the background. One the user never opens stays due.
 - **An opened reminder stays for some days** because removing it at once could lose a thread the user opened but hasn't dealt with. Keeping it for good would turn Reminders into a second Bookmarked. Done and new activity don't change when it goes.
 - **Only the Reminders list shows reminders.** In every other list they would add noise to rows about other things. The list puts due reminders first, then upcoming ones, then opened ones, and says when an opened one clears.
-- **Everywhere else, a past reminder looks like none.** The action, in Reminders too, offers to set a reminder and not to change one, because nothing is left to change. The conversation says nothing about it, because a reminder button beside the date it clears would read as an offer to be reminded of that date. Until it clears, a past reminder still keeps its thread from Auto-done and from deletion (see "Data" in `README.md`).
+- **Everywhere else, a past reminder looks like none.** The action, in Reminders too, offers to set a reminder and not to change one, because nothing is left to change. The conversation says nothing about it, because a reminder button beside the date it clears would read as an offer to be reminded of that date. Until it clears, a past reminder still keeps its thread from Auto-done and from deletion (see [Data](README.md#data)).
 - **One dialog sets, changes, and removes a reminder,** so every way in works the same and the user sees the current time before changing it. It is for one thread at a time.
 - **With a reminder set, the dialog opens with focus on the current time, not on Remove,** so the user hears or sees it first, and pressing Return right after opening removes nothing.
 - **A reminder can be as far ahead as GitHub keeps notifications.** The limit also stops a mistyped year from putting a reminder out of sight.

@@ -18,7 +18,7 @@ GitThreads runs on macOS 26 or newer (Apple Silicon), Windows 11, and Linux with
 GitThreads is developed on macOS, so macOS is the system every script and check here is known to work on.
 
 - **macOS:** fully supported.
-- **Linux and Windows:** CI builds the Rust core and runs its tests on both (see `ci.md`), but only user reports check the app there, so treat the steps below as untested. `docs/platform-notes.md`, "Windows and Linux", lists how the app differs there: tray icon, badge, alerts, and webview data.
+- **Linux and Windows:** CI builds the Rust core and runs its tests on both (see `ci.md`), but only user reports check the app there, so treat the steps below as untested. [Windows and Linux](../platform-notes.md#windows-and-linux) lists how the app differs there: tray icon, badge, alerts, and webview data.
 
 On Windows, the app creates its files without Unix permission modes. The data folder under `%APPDATA%` inherits the user profile's access list, which already keeps other standard users out.
 
@@ -51,15 +51,16 @@ Install dependencies with `pnpm install`. This also sets up the Git hook that fo
 
 Run them from the repository root. `package.json` lists every script. These need more than their name says:
 
-| Script             | Purpose                                                                                                                                                                           |
-| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pnpm dev`         | Run the app in a Tauri window                                                                                                                                                     |
-| `pnpm dev:web`     | Run the UI in a browser, with no Rust core                                                                                                                                        |
-| `pnpm build`       | macOS only. Build the release `.app`. It builds no DMG, because the DMG bundler drives Finder and needs Automation access                                                         |
-| `pnpm build:debug` | macOS only. Build a debug `.app`                                                                                                                                                  |
-| `pnpm clean`       | Delete the Rust build output ([Build memory and disk space](#build-memory-and-disk-space))                                                                                        |
-| `pnpm gen:types`   | Regenerate `src/ipc/bindings/*.ts` after a change to a Rust type that the UI receives. It leaves the file of a removed type behind, so delete that file by hand                   |
-| `pnpm check:api`   | Report changes in GitHub's REST and GraphQL APIs that touch the app. A monthly workflow runs it too. `docs/api-notes.md`, "API change watch", says how to handle its pull request |
+| Script             | Purpose                                                                                                                                                                                        |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm dev`         | Run the app in a Tauri window                                                                                                                                                                  |
+| `pnpm dev:web`     | Run the UI in a browser, with no Rust core                                                                                                                                                     |
+| `pnpm build`       | macOS only. Build the release `.app`. It builds no DMG, because the DMG bundler drives Finder and needs Automation access                                                                      |
+| `pnpm build:debug` | macOS only. Build a debug `.app`                                                                                                                                                               |
+| `pnpm clean`       | Delete the Rust build output ([Build memory and disk space](#build-memory-and-disk-space))                                                                                                     |
+| `pnpm gen:types`   | Regenerate `src/ipc/bindings/*.ts` after a change to a Rust type that the UI receives. It leaves the file of a removed type behind, so delete that file by hand                                |
+| `pnpm check:docs`  | Check that pointers between docs name a doc and a section that exist, and that a pointer to a long doc names a section. `scripts/doc-paths.json` sets the word limit and which docs are exempt |
+| `pnpm check:api`   | Report changes in GitHub's REST and GraphQL APIs that touch the app. A monthly workflow runs it too. [API change watch](../api-notes.md#api-change-watch) says how to handle its pull request  |
 
 ## Build memory and disk space
 
@@ -87,7 +88,7 @@ pnpm test
 pnpm test:rust
 ```
 
-`scripts/checks.sh` runs all six on macOS or Linux, along with `pnpm db:migration` and `pnpm gen:types`. It prints one line per check and the errors of a failed one. A first build after `pnpm clean` can pass its time limit, so raise the limit with `CHECK_LIMIT`, in seconds.
+`scripts/checks.sh` runs all six on macOS or Linux, along with `pnpm check:docs`, `pnpm db:migration`, and `pnpm gen:types`. It prints one line per check and the errors of a failed one. A first build after `pnpm clean` can pass its time limit, so raise the limit with `CHECK_LIMIT`, in seconds.
 
 While working, run only the affected tests:
 
@@ -135,21 +136,21 @@ In a plain browser the UI shows no data, because its data comes from Rust. `scri
 
 ## Diagnostic log
 
-The log is `gitthreads-mock.log` in mock mode, in the app's log folder (`docs/diagnostic-log.md`, "Where it is and how it leaves"). Settings, About, View diagnostic log shows the same text.
+The log is `gitthreads-mock.log` in mock mode, in the app's log folder ([Where it is and how it leaves](../diagnostic-log.md#where-it-is-and-how-it-leaves)). Settings, About, View diagnostic log shows the same text.
 
 To check that a crash line is written, add a temporary `panic!()` where a command runs, and do not commit it. Run `CARGO_PROFILE_DEV_PANIC=abort pnpm debug:mock-app` on macOS. A release build aborts on a panic, and the abort setting gives the debug build the same behavior, so the line must be flushed before the process ends. The log then ends with `crash at=src/...`, and the next launch writes `app.previous_session`.
 
-To read a webview error, take its frames, such as `index-Bx3k9.js:1:48213`, and look them up in the source maps of the release the reporter ran, for the reporter's system (`docs/releasing.md`, "Source maps").
+To read a webview error, take its frames, such as `index-Bx3k9.js:1:48213`, and look them up in the source maps of the release the reporter ran, for the reporter's system ([Source maps](../releasing.md#source-maps)).
 
 ## Measuring
 
 Measure request counts and local timings in mock mode, so a change can report numbers from before and after it.
 
-- **Inbox size.** `MOCK_THREADS=<n> pnpm dev:mock` generates `<n>` threads per account instead of 200 (see "Environment variables" in `mock-mode.md`).
+- **Inbox size.** `MOCK_THREADS=<n> pnpm dev:mock` generates `<n>` threads per account instead of 200 (see [Environment variables](mock-mode.md#environment-variables)).
 - **Requests.** A debug build prints one line to stderr per GitHub request, from `read_response` in `src-tauri/src/github/mod.rs`: `gitthreads: request <method> <path> (<operation>) -> <status> remaining=<n> resource=<name>`. The operation appears for GraphQL only. The line never carries the token, other headers, or the body. Count requests by counting these lines.
 - **Ticks.** Each sync tick prints `gitthreads: poll <time>` (`run` in `src-tauri/src/sync/poller.rs`), so requests can be grouped per tick.
-- **StrictMode doubles one request.** `src/main.tsx` wraps the app in `StrictMode`, so a dev build mounts the conversation pane twice per open. The conversation requests share one fetch in Rust, but `PullRequestChecks` goes out twice. Halve that count, or measure in a `pnpm build:debug` app (see "Debug build against the mock server" in `mock-mode.md`).
-- **A failing request.** The `ci-runs-error` scenario fails every CI runs lookup, and the mock cases fail one thread's request (see "Scenarios" and "Mock cases" in `mock-mode.md`).
+- **StrictMode doubles one request.** `src/main.tsx` wraps the app in `StrictMode`, so a dev build mounts the conversation pane twice per open. The conversation requests share one fetch in Rust, but `PullRequestChecks` goes out twice. Halve that count, or measure in a `pnpm build:debug` app (see [Debug build against the mock server](mock-mode.md#debug-build-against-the-mock-server)).
+- **A failing request.** The `ci-runs-error` scenario fails every CI runs lookup, and the mock cases fail one thread's request (see [Scenarios](mock-mode.md#scenarios) and [Mock cases](mock-mode.md#mock-cases)).
 - **Refetching an open thread.** Run `pnpm mock:tick new mainuser`, open the new top thread, then update it with `pnpm mock:tick comment mainuser`. The app sees the update within 60 seconds. `new` alone adds a different thread, so it never refetches the open one.
 - **The database.** Open the mock account's `accounts-mock/<id>/gitthreads.sqlite3` (see `local-data.md`) with `sqlite3 -readonly`, so the measurement never writes to the app's data. Use `EXPLAIN QUERY PLAN` to check that a query uses an index.
 

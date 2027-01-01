@@ -32,7 +32,7 @@ How a change reaches users, and what the release machinery needs. Read it as a m
 - It starts only after every check and every build leg passes.
 - It checks that exactly 12 files arrived and writes `latest.json`.
 - It attaches 13 files and flips the draft to published and Latest.
-- Installed apps see it at their next update check (`docs/fetch-strategy.md`).
+- Installed apps see it at their next update check ([Schedule](fetch-strategy.md#schedule)).
 
 **Summary:** Merging feature PRs never builds anything. The release PR merge is the only trigger for a build, and publishing waits for the CI checks on that commit. A failed check or build leaves a draft that users can't see (see "If a release fails").
 
@@ -153,7 +153,7 @@ A release uses three private keys. Each proves something different to a differen
 
 - **The App's key** lets the workflow act on the repository: open the release pull request and publish the release. GitHub checks it.
 - **The updater signing key** signs each update package. Installed copies on every system install only packages it signed.
-- **The macOS signing certificate** signs the app itself, so macOS sees each release as the same app and the Keychain keeps the user's **Always Allow** (`docs/platform-notes.md`, "Build and signing").
+- **The macOS signing certificate** signs the app itself, so macOS sees each release as the same app and the Keychain keeps the user's **Always Allow** ([Build and signing](platform-notes.md#build-and-signing)).
 
 The two signing keys each have a password secret alongside them.
 

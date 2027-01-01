@@ -27,12 +27,13 @@ one() {
     echo "$name exit=$status $((SECONDS - start))s"
     if [ $status -ne 0 ]; then
       touch "$out/failed"
-      grep -E "error|warning:|FAIL|panicked|failed|\[warn\]|TIMED OUT" "$out/$name.log" | grep -v "^stderr" | cut -c1-300 | head -40
+      grep -E "error|warning:|FAIL|panicked|failed|\[warn\]|TIMED OUT|^[^ ]+\.(md|json):" "$out/$name.log" | grep -v "^stderr" | cut -c1-300 | head -40
     fi
   } > "$out/$name.summary"
   cat "$out/$name.summary"
 }
 one db-migration pnpm -s db:migration
+one docs pnpm -s check:docs
 # First, because the type check reads the bindings it writes.
 one gen-types pnpm -s gen:types
 {
