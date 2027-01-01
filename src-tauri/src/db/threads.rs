@@ -1971,4 +1971,5 @@ pub fn count_unread(rows: &[Thread]) -> i64 {
 }
 
 #[cfg(test)]
+#[path = "threads_tests.rs"]
 mod tests;

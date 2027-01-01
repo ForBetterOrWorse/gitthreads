@@ -945,4 +945,5 @@ pub async fn run_checks(
 }
 
 #[cfg(test)]
+#[path = "activity_check_tests.rs"]
 mod tests;

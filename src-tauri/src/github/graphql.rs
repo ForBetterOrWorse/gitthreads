@@ -2325,4 +2325,5 @@ pub async fn find_discussion_number(
 }
 
 #[cfg(test)]
+#[path = "graphql_tests.rs"]
 mod tests;
