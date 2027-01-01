@@ -13,7 +13,7 @@ import { formatRelative, ROW_HEIGHT, rowHeight } from './list-metrics';
 import { reminderText } from './reminder-text';
 import { RowActions } from './row-actions';
 import { CHECK_VISUALS, subjectVisual } from './subject-icon';
-import { UPDATE_LABELS, updateSummary } from './update-labels';
+import { UPDATE_LABELS, updateSummary, WORKFLOWS_NEED_APPROVAL } from './update-labels';
 import styles from './list-row.module.css';
 
 /** A team of the repository's own org shows by its slug, since the repository name beside it gives the org. Past the first team, the label counts the rest. */
@@ -93,7 +93,8 @@ export const ThreadRow = memo(function ThreadRow({
   const { icon: SubjectIcon, tone, state } = subjectVisual(thread);
   // An attention item has its own read state, so a read item shows no updates even while the thread has some.
   const updates = unread ? thread.updates : [];
-  const updateNames = updates.map((kind) => UPDATE_LABELS[kind]);
+  // First, because it is the one thing here that waits on the user.
+  const updateNames = [...(thread.workflowsNeedApproval ? [WORKFLOWS_NEED_APPROVAL] : []), ...updates.map((kind) => UPDATE_LABELS[kind])];
   const { authorLogin, authorAssociation } = thread;
   const reminder = reminderDay === undefined || thread.reminder === null ? null : { state: reminderState(thread.reminder), text: reminderText(thread.reminder, reminderDay) };
   // The text alone doesn't say that it is about a reminder. On screen, the icon does.
@@ -130,7 +131,7 @@ export const ThreadRow = memo(function ThreadRow({
       unread={reminder === null && unread}
       due={reminder?.state === 'due'}
       time={time}
-      update={updateSummary(updates)}
+      update={updateSummary(updateNames)}
       layout={layout}
       tall={rowHeight(thread, showRepoName, reminder !== null) > ROW_HEIGHT}
       corner={

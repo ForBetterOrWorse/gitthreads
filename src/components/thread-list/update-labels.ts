@@ -19,11 +19,13 @@ export const UPDATE_LABELS: Record<UpdateKind, string> = {
   'workflow-failed': 'Workflow failed',
 };
 
-/** The newest kind, then a count of the other kinds: "Commented +2". `updates` comes distinct and newest first. */
-export function updateSummary(updates: readonly UpdateKind[]): string | null {
-  if (updates.length === 0) {
+/** Not an update kind, because it stays true after the row is read. */
+export const WORKFLOWS_NEED_APPROVAL = 'Workflows need approval';
+
+/** The first label, then a count of the others: "Commented +2". */
+export function updateSummary(labels: readonly string[]): string | null {
+  if (labels.length === 0) {
     return null;
   }
-  const newest = UPDATE_LABELS[updates[0]];
-  return updates.length === 1 ? newest : `${newest} +${updates.length - 1}`;
+  return labels.length === 1 ? labels[0] : `${labels[0]} +${labels.length - 1}`;
 }

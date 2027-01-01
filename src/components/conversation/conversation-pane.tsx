@@ -340,6 +340,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
               className={styles.endBox}
               shown={!isFinished}
               isDraft={thread.isDraft}
+              workflowsNeedApproval={thread.workflowsNeedApproval}
               threadId={thread.id}
               updatedAt={thread.updatedAt}
               checksUrl={`${conversation.htmlUrl}/checks`}
