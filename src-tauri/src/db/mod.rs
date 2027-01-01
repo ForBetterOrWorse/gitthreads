@@ -19,7 +19,7 @@ use rusqlite::{Connection, OpenFlags};
 use crate::diagnostics::event::{DbFailureKind, DbOp};
 use crate::diagnostics::{self, DiagEvent};
 
-pub const SCHEMA_VERSION: i32 = 16;
+pub const SCHEMA_VERSION: i32 = 17;
 
 const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [
     include_str!("migrations/0001_initial.sql"),
@@ -38,6 +38,7 @@ const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [
     include_str!("migrations/0014_project_permissions.sql"),
     include_str!("migrations/0015_thread_author_and_checks.sql"),
     include_str!("migrations/0016_deployment_recheck.sql"),
+    include_str!("migrations/0017_workflow_wait.sql"),
 ];
 
 /// Why opening the app's database failed.

@@ -232,6 +232,7 @@ mod tests {
         "opened_by_bot",
         "reminder_is_due",
         "revive_pending",
+        "workflow_wait",
     ];
 
     fn snake_case(camel: &str) -> String {

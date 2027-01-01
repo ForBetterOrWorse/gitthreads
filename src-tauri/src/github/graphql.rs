@@ -16,7 +16,7 @@ use crate::classify::attention::is_after;
 use crate::classify::{ActivityEvent, ActivityFacts, HeadCommit, ReviewState, StateChange};
 use crate::diagnostics::event::{Api as LoggedApi, GqlErrorType};
 use crate::dto::{
-    AuthorAssociation, CloseReason, SubjectState, ThreadCheckStatus, normalize_bot_login,
+    AuthorAssociation, CloseReason, OwnerType, SubjectState, ThreadCheckStatus, normalize_bot_login,
 };
 
 /// The page fragments of an issue's and a pull request's timeline, shared by the first read and the
@@ -1080,6 +1080,29 @@ pub struct LinkedPullRequest {
     pub number: i64,
     pub title: String,
     pub facts: StateFacts,
+}
+
+/// A pull request whose workflows GitHub holds until a maintainer approves them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkflowWait {
+    pub repository: WaitRepository,
+    pub pull_request: LinkedPullRequest,
+    /// The pull request's head commit id.
+    pub head_oid: String,
+    /// The newest `createdAt` among the waiting check suites.
+    pub since: String,
+}
+
+/// The repository of a pull request whose workflows wait for approval.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WaitRepository {
+    pub full_name: String,
+    pub name: String,
+    pub owner_login: String,
+    pub owner_avatar_url: String,
+    pub owner_type: OwnerType,
+    pub is_private: bool,
+    pub html_url: String,
 }
 
 /// The pull requests that use one branch as their head branch.

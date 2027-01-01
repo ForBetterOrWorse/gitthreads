@@ -13,7 +13,9 @@ use crate::dto::{
     AuthorAssociation, CiRunOutcome, CloseReason, NewSince, OwnerType, ParseEnumError,
     SubjectState, SubjectType, Thread, ThreadCheckStatus, ThreadReminder, UpdateKind,
 };
-use crate::github::graphql::{BotAuthor, LinkedPullRequest, PullRequestStatus, ThreadAuthor};
+use crate::github::graphql::{
+    BotAuthor, LinkedPullRequest, PullRequestStatus, ThreadAuthor, WorkflowWait,
+};
 use crate::github::notification::Notification;
 use crate::timestamp::rfc3339_secs;
 
@@ -959,6 +961,117 @@ fn store_ci_pull_request(
         ],
     )?;
     Ok(())
+}
+
+/// Stores each pull request whose workflows wait for approval as a row the app makes itself, shaped
+/// like a CI notification tied to that pull request, and ends the stored waits that `waits` leaves
+/// out. An incomplete answer ends none, because the pull request it lacks may still be waiting.
+/// Returns whether anything the inbox shows changed.
+pub fn store_workflow_waits(
+    tx: &Transaction,
+    waits: &[WorkflowWait],
+    complete: bool,
+) -> rusqlite::Result<bool> {
+    let mut changed = false;
+    let mut listed = HashSet::new();
+    for wait in waits {
+        let id = format!(
+            "workflow-wait:{}#{}",
+            wait.repository.full_name, wait.pull_request.number
+        );
+        changed |= store_workflow_wait(tx, &id, wait)?;
+        listed.insert(id);
+    }
+    if complete {
+        changed |= end_workflow_waits(tx, &listed)?;
+    }
+    Ok(changed)
+}
+
+/// Stores one wait. Another head commit than the stored one makes it a new wait, which is unread and
+/// not Done, whatever the user did with the last one.
+fn store_workflow_wait(tx: &Transaction, id: &str, wait: &WorkflowWait) -> rusqlite::Result<bool> {
+    let stored = tx
+        .query_row(
+            "SELECT ci_run_head_sha, ci_pr_title, is_draft, subject_state FROM thread WHERE id = ?1",
+            params![id],
+            |row| {
+                Ok((
+                    row.get::<_, Option<String>>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, bool>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                ))
+            },
+        )
+        .optional()?;
+    let pull_request = &wait.pull_request;
+    let changed = match stored {
+        Some((head_oid, title, is_draft, state))
+            if head_oid.as_deref() == Some(wait.head_oid.as_str()) =>
+        {
+            tx.execute(
+                "UPDATE thread SET subject_title = ?2 WHERE id = ?1",
+                params![id, pull_request.title],
+            )?;
+            title.as_deref() != Some(pull_request.title.as_str())
+                || is_draft != pull_request.facts.is_draft
+                || state.as_deref() != pull_request.facts.state.map(SubjectState::as_str)
+        }
+        _ => {
+            let repository = &wait.repository;
+            tx.execute(
+                "INSERT INTO thread (
+                    id, workflow_wait, subject_type, reason, subject_title, ci_from_viewer_pr,
+                    ci_run_head_sha, updated_at, activity_at, ci_pr_checked_for, unread_remote,
+                    local_unread, repo_full_name, repo_name, repo_owner, repo_owner_avatar_url,
+                    owner_type, repo_private, repo_html_url
+                ) VALUES (?1, 1, ?2, 'ci_activity', ?3, 1, ?4, ?5, ?5, ?5, 1, 0,
+                    ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                ON CONFLICT (id) DO UPDATE SET
+                    subject_title = ?3, ci_run_head_sha = ?4, updated_at = ?5, activity_at = ?5,
+                    ci_pr_checked_for = ?5, unread_remote = 1, local_unread = 0, is_done = 0,
+                    last_read_at = NULL, unread_since = NULL, never_read_before = 0,
+                    ci_passed_since = 0, check_status = NULL, repo_full_name = ?6, repo_name = ?7,
+                    repo_owner = ?8, repo_owner_avatar_url = ?9, owner_type = ?10,
+                    repo_private = ?11, repo_html_url = ?12",
+                params![
+                    id,
+                    SubjectType::CheckSuite.as_str(),
+                    pull_request.title,
+                    wait.head_oid,
+                    wait.since,
+                    repository.full_name,
+                    repository.name,
+                    repository.owner_login,
+                    repository.owner_avatar_url,
+                    repository.owner_type.as_str(),
+                    repository.is_private,
+                    repository.html_url,
+                ],
+            )?;
+            true
+        }
+    };
+    store_ci_pull_request(tx, id, Some(pull_request))?;
+    Ok(changed)
+}
+
+/// Drops the waits that are not in `listed`, as threads GitHub no longer lists. A row that stays
+/// forgets its head commit, so a wait that comes back on the same commit is a new one.
+fn end_workflow_waits(tx: &Transaction, listed: &HashSet<String>) -> rusqlite::Result<bool> {
+    let mut ended = tx
+        .prepare("SELECT id FROM thread WHERE workflow_wait = 1")?
+        .query_map([], |row| row.get(0))?
+        .collect::<rusqlite::Result<Vec<String>>>()?;
+    ended.retain(|id| !listed.contains(id));
+    let changed = !not_done_among(tx, &ended)?.is_empty();
+    drop_unlisted_in_tx(tx, &ended)?;
+    let mut forget = tx.prepare("UPDATE thread SET ci_run_head_sha = NULL WHERE id = ?1")?;
+    for id in &ended {
+        forget.execute(params![id])?;
+    }
+    Ok(changed)
 }
 
 /// Puts every thread that is not Done back in the activity-check queue. Stored update events and head

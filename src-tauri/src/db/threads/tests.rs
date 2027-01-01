@@ -2,6 +2,7 @@ use super::*;
 use crate::db::attention_events::NewAttentionEvent;
 use crate::db::test_support::temp_db;
 use crate::dto::{AttentionCategory, UpdateKind};
+use crate::github::graphql::WaitRepository;
 use crate::github::test_support::linked_pull_request;
 
 fn notification(id: &str, updated_at: &str, unread: bool) -> Notification {
@@ -2582,4 +2583,193 @@ fn should_list_a_bookmarked_done_run_that_was_never_looked_up() {
     mark_done_local(&conn, &ids(&["ci"])).unwrap();
 
     assert_eq!(list_for_ui(&conn).unwrap().len(), 1);
+}
+
+const WAIT_ID: &str = "workflow-wait:octo-org/octo-repo#7";
+
+fn workflow_wait(head_oid: &str, since: &str) -> WorkflowWait {
+    WorkflowWait {
+        repository: WaitRepository {
+            full_name: "octo-org/octo-repo".to_owned(),
+            name: "octo-repo".to_owned(),
+            owner_login: "octo-org".to_owned(),
+            owner_avatar_url: "https://avatars.githubusercontent.com/u/1?v=4".to_owned(),
+            owner_type: OwnerType::Organization,
+            is_private: true,
+            html_url: "https://github.com/octo-org/octo-repo".to_owned(),
+        },
+        pull_request: linked_pull_request(7, "Add a feature"),
+        head_oid: head_oid.to_owned(),
+        since: since.to_owned(),
+    }
+}
+
+fn store_waits(conn: &mut Connection, waits: &[WorkflowWait], complete: bool) -> bool {
+    let tx = conn.transaction().unwrap();
+    let changed = store_workflow_waits(&tx, waits, complete).unwrap();
+    tx.commit().unwrap();
+    changed
+}
+
+#[test]
+fn should_store_and_end_workflow_waits() {
+    const FIRST: &str = "2026-11-16T06:00:00Z";
+    const SECOND: &str = "2026-11-17T06:00:00Z";
+    // Later than `SECOND`, so a read time that outlives its wait would keep the next one read.
+    const READ_AT: &str = "2026-11-18T06:00:00Z";
+
+    #[derive(Clone, Copy)]
+    enum Before {
+        Nothing,
+        Stored,
+        Done,
+        Bookmarked,
+        BookmarkedAndEnded,
+    }
+    #[derive(Debug, PartialEq)]
+    struct Row {
+        title: String,
+        unread: bool,
+        done: bool,
+        updated_at: String,
+        activity_at: String,
+    }
+    fn row(title: &str, unread: bool, done: bool, at: &str) -> Option<Row> {
+        Some(Row {
+            title: title.to_owned(),
+            unread,
+            done,
+            updated_at: at.to_owned(),
+            activity_at: at.to_owned(),
+        })
+    }
+
+    let again = || workflow_wait("aaa", SECOND);
+    let mut renamed = again();
+    renamed.pull_request.title = "Add a better feature".to_owned();
+    let mut drafted = again();
+    drafted.pull_request.facts.is_draft = true;
+    let mut closed = again();
+    closed.pull_request.facts.state = Some(SubjectState::Closed);
+    let pushed = workflow_wait("bbb", SECOND);
+    let title = "Add a feature";
+
+    // Name, what happened before, the answer, whether it is complete, the row, and "changed".
+    let cases = [
+        (
+            "first seen",
+            Before::Nothing,
+            Some(workflow_wait("aaa", FIRST)),
+            true,
+            row(title, true, false, FIRST),
+            true,
+        ),
+        (
+            "seen again",
+            Before::Done,
+            Some(again()),
+            true,
+            row(title, false, true, FIRST),
+            false,
+        ),
+        (
+            "renamed",
+            Before::Done,
+            Some(renamed),
+            true,
+            row("Add a better feature", false, true, FIRST),
+            true,
+        ),
+        (
+            "turned into a draft",
+            Before::Done,
+            Some(drafted),
+            true,
+            row(title, false, true, FIRST),
+            true,
+        ),
+        (
+            "closed",
+            Before::Done,
+            Some(closed),
+            true,
+            row(title, false, true, FIRST),
+            true,
+        ),
+        (
+            "another head commit",
+            Before::Done,
+            Some(pushed),
+            true,
+            row(title, true, false, SECOND),
+            true,
+        ),
+        ("ended", Before::Stored, None, true, None, true),
+        ("ended while Done", Before::Done, None, true, None, false),
+        (
+            "missing from a partial answer",
+            Before::Stored,
+            None,
+            false,
+            row(title, true, false, FIRST),
+            false,
+        ),
+        (
+            "bookmarked and ended",
+            Before::Bookmarked,
+            None,
+            true,
+            row(title, false, true, FIRST),
+            true,
+        ),
+        (
+            "bookmarked, ended, and back on the same commit",
+            Before::BookmarkedAndEnded,
+            Some(again()),
+            true,
+            row(title, true, false, SECOND),
+            true,
+        ),
+    ];
+
+    for (name, before, wait, complete, expected_row, expected_changed) in cases {
+        let (_dir, mut conn) = temp_db();
+        upsert(&mut conn, &notification("1", FIRST, true), Some(42));
+        let wait_ids = ids(&[WAIT_ID]);
+        if !matches!(before, Before::Nothing) {
+            store_waits(&mut conn, &[workflow_wait("aaa", FIRST)], true);
+        }
+        match before {
+            Before::Nothing | Before::Stored => {}
+            Before::Done => {
+                mark_read_local(&conn, &wait_ids, READ_AT).unwrap();
+                mark_done_local(&conn, &wait_ids).unwrap();
+            }
+            Before::Bookmarked | Before::BookmarkedAndEnded => {
+                mark_read_local(&conn, &wait_ids, READ_AT).unwrap();
+                set_bookmarked(&conn, &wait_ids, true).unwrap();
+            }
+        }
+        if matches!(before, Before::BookmarkedAndEnded) {
+            store_waits(&mut conn, &[], true);
+        }
+
+        let changed = store_waits(&mut conn, wait.as_slice(), complete);
+
+        let stored = search_rows(&conn, &wait_ids)
+            .unwrap()
+            .into_iter()
+            .next()
+            .map(|thread| Row {
+                title: thread.title,
+                unread: thread.unread,
+                done: thread.is_done,
+                updated_at: thread.updated_at,
+                activity_at: thread.activity_at,
+            });
+        assert_eq!(stored, expected_row, "{name}");
+        assert_eq!(changed, expected_changed, "{name}");
+        let other = &search_rows(&conn, &ids(&["1"])).unwrap()[0];
+        assert!(other.unread && !other.is_done, "{name}");
+    }
 }
