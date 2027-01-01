@@ -4,14 +4,23 @@ GitThreads is a desktop inbox for GitHub notifications. It polls GitHub, stores 
 
 The docs in this folder are the behavior spec. For each core feature they say what the feature is for, the model behind it, the decisions that had a real alternative and why, and the known gaps. They leave out what the app and the tests already show: exact wording, placement, colors, timing, and edge cases. `docs/architecture.md` covers how the code is organized, `docs/error-handling.md` covers failures, `docs/fetch-strategy.md` covers request schedules, and [the glossary](../glossary.md) names each term.
 
-The specs for the larger features are in their own docs. Read this doc, then only the ones that cover the change:
+Find the change in this table and read only the sections it names. A section includes its subsections unless the table says otherwise.
 
-| Doc                                          | Covers                                                                                                                         |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| [Lists](lists.md)                            | The sidebar, counts, filters, thread rows, Need attention, Your PRs and Your issues, bookmarks, reminders, the command palette |
-| [Conversations and CI](conversations.md)     | The conversation pane, project changes, pull request checks, CI notifications                                                  |
-| [Auto-done](auto-done.md)                    | The rules that mark threads Done, and what keeps a matching thread                                                             |
-| [GitHub news and status](news-and-status.md) | The news screen, the status page, the outage banner                                                                            |
+| Change                                                                                             | Doc                                          | Section                                                               |
+| -------------------------------------------------------------------------------------------------- | -------------------------------------------- | --------------------------------------------------------------------- |
+| What a list holds, its order, badge, or search                                                     | [Lists](lists.md)                            | "Lists and counts", up to its first subheading                        |
+| Filters, the Done list, focus, the sidebar, update types, author and check status on a row, labels | [Lists](lists.md)                            | The subsection of "Lists and counts" on it                            |
+| Need attention, Your PRs and Your issues, bookmarks, reminders, the command palette                | [Lists](lists.md)                            | The section on it                                                     |
+| Which category a thread gets, or a difference from GitHub                                          | This doc                                     | "GitThreads and GitHub's inbox"                                       |
+| What makes a thread unread, or what Read, Done, or Open on GitHub does                             | This doc                                     | "Read, unread, and Done"                                              |
+| What a sync may change on screen while the user reads                                              | This doc                                     | "New notifications and posts"                                         |
+| The conversation pane, project changes, details                                                    | [Conversations and CI](conversations.md)     | "Conversations", up to its first subheading, and the subsection on it |
+| Pull request checks, stacks                                                                        | [Conversations and CI](conversations.md)     | The subsection of "Conversations" on it                               |
+| CI notifications                                                                                   | [Conversations and CI](conversations.md)     | "CI notifications"                                                    |
+| The rules that mark threads Done                                                                   | [Auto-done](auto-done.md)                    | The opening text, and the section on it                               |
+| The news screen, the status page, the outage banner                                                | [GitHub news and status](news-and-status.md) | The section on it                                                     |
+| A setting, or other data that only the user has                                                    | This doc                                     | "Data", for backups, and the section on the feature it changes        |
+| Alerts, accounts, shortcuts, zoom, new versions, tips, and the rest of the app                     | This doc                                     | The section on it                                                     |
 
 ## GitThreads and GitHub's inbox
 
@@ -154,7 +163,8 @@ The app keeps its own default keys: one key does something, and `Shift` with tha
 | Unsubscribe    | `Shift+M` | `m`                |
 | Subscribe      | None      | `Shift+M`          |
 
-- **The list can be searched by action or key,** in Settings and in the Keyboard shortcuts dialog, with the same matching.\n- **Every action can be changed on its own.** An action has one key or none, and a key belongs to one action on every screen, so taking a key from another action swaps the two.
+- **The list can be searched by action or key,** in Settings and in the Keyboard shortcuts dialog, with the same matching.
+- **Every action can be changed on its own.** An action has one key or none, and a key belongs to one action on every screen, so taking a key from another action swaps the two.
 - **A key the user chose wins over a default,** so a new action whose default is taken starts with no key.
 - **Some keys can't be chosen.** `g` alone starts the two-key shortcuts. Some keys with `Cmd` on macOS, or `Ctrl` elsewhere, belong to the system and text editing. Space presses buttons. `Alt` (Option on macOS) takes only letters and numbers, because it turns a symbol key into another character.
 - **Some keys are fixed:** the arrows, `Enter`, `Tab`, `Esc`, and Back.

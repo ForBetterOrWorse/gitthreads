@@ -2,19 +2,21 @@
 
 GitThreads is a desktop inbox for GitHub notifications on macOS, Windows, and Linux. It is a Tauri 2 app: a Rust core in `src-tauri/` and a React + TypeScript UI in `src/`.
 
-Source of truth (read before changing behavior):
+## What to read before a change
 
-- `docs/behavior/README.md`: what each core feature is for, its model and key decisions, known gaps, and how the app differs from GitHub's inbox. Read it, then only the docs in its folder that cover your change. Its table says which.
-- `docs/error-handling.md`: how each failure is handled: who started the work, who retries, and where the user sees it. Read it before adding a request, an action, or an error message.
-- `docs/glossary.md`: one name per concept, with its UI label and code name.
-- `docs/fetch-strategy.md`: when the app sends each request, how often, and how it backs off. Read it before adding a request or changing a schedule.
-- `docs/api-usage.md`: how much of the user's hourly GitHub allowance the app uses, what uses it, and what makes it grow. Read it before adding a request.
-- `docs/architecture.md`: module map, how data flows between modules, the rules that hold across files, and the token security boundary.
-- `docs/diagnostic-log.md`: what the diagnostic log records and never records, and when and how to add an event. Read it before adding a failure path.
-- `docs/development/README.md`: setup, scripts, checks before a commit, checking the UI in a browser, test fixtures. Read it, then only the docs in its folder that cover your task: the mock server, local data and how to reset it, CI, UI memory on macOS, testing updates.
-- `docs/readme-screenshots.md`: when and how to add or retake a README screenshot. Read it after a visible change to a screen the README shows.
-- `docs/releasing.md`: release batching, the release workflow, and its keys.
-- `docs/adr/`: why key decisions were made. Before changing a behavior, read the ADRs that cover it and are not `superseded`. `docs/adr/README.md` says when to add one and how.
+These docs are the source of truth. Read only the sections that cover the change, not the whole doc. `grep -n '^#' <doc>` lists a doc's headings with their line numbers, and a section runs to the next heading of the same level. Follow a pointer to another section only when the change touches what it covers.
+
+- **Behavior:** the table at the top of `docs/behavior/README.md` names the section for each feature.
+- **An error message, banner, or empty state:** "Rules" and "How a message looks" in `docs/error-handling.md`, and the section on the feature, if it has one.
+- **A request or an action that can fail:** "The model" and "Rules" in `docs/error-handling.md`, and the work's row in "Where failures show".
+- **A new request, or a schedule:** "Rules" in `docs/fetch-strategy.md` and the request's row in "Schedule". For a new request, also "Questions to answer before adding a request" in `docs/api-usage.md`.
+- **A new failure path:** "What the log never holds", "Field kinds", and "Adding an event" in `docs/diagnostic-log.md`.
+- **Code that crosses modules:** the section on that area in `docs/architecture.md`. "Module map" says which module owns what.
+- **A name for a concept:** search `docs/glossary.md` for the term. Read its "Rules" before naming something new or writing UI text.
+- **Key decisions:** before changing a behavior, read the ADRs in `docs/adr/` that cover it and are not `superseded`. The sections above name most of them, and the filenames show the rest. Read `docs/adr/README.md` before adding or changing one.
+- **Checks and tools:** "Checks before a commit" in `docs/development/README.md`, and "Check the UI in a browser" for a UI change. The table at its top lists the docs for the mock server, local data and how to reset it, CI, UI memory on macOS, and testing updates.
+- **A visible change to a screen the README shows:** "When to retake one" in `docs/readme-screenshots.md`. Read the rest only to add or retake an image.
+- **A release:** `docs/releasing.md`.
 
 ## Conventions
 
@@ -28,7 +30,7 @@ Source of truth (read before changing behavior):
 - **Generated code.** `src/ipc/bindings/*.ts` comes from ts-rs (`pnpm gen:types`). Never edit it by hand.
 - **Database schema.** Before changing the schema or the backup code, read `.claude/rules/db.md`.
 - **Compatibility during beta.** Breaking changes are fine. Write no compatibility code (serde defaults, old-shape parsing, fallbacks) for data the app can fetch or rebuild, such as cached conversations and derived thread data; make it refetch or rebuild instead (`CONVERSATION_FORMAT`, `CHECK_VERSION`). Data only the user has (bookmarks, read and cleared flags, alert settings, backups, the database file) follows the schema rules, because losing it cannot be undone.
-- **Platform behavior.** See `docs/platform-notes.md` before touching keyboard handling, alerts, or the dock badge. Verify alerts only in a `pnpm build:debug` app with another app frontmost.
+- **Platform behavior.** Before touching keyboard handling, alerts, or the dock badge, read the section on it in `docs/platform-notes.md`. Verify alerts only in a `pnpm build:debug` app with another app frontmost.
 - **Mock mode first.** Develop and test against the mock server and the fixture tokens in `docs/development/mock-mode.md`. A maintainer checks behavior that needs the real GitHub API.
 
 ## Rust or webview

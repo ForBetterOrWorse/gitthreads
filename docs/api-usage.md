@@ -1,6 +1,6 @@
 # API usage
 
-How much of the user's hourly GitHub allowance GitThreads uses, what uses it, and how much a new feature would add. This doc is for developers. Read it before adding a request.
+How much of the user's hourly GitHub allowance GitThreads uses, what uses it, and how much a new feature would add. This doc is for developers.
 
 - When each request runs and how it backs off: `docs/fetch-strategy.md`.
 - What one send costs and how that price is known: `docs/api-notes.md`, "Rate-limit cost summary".

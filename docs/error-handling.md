@@ -1,6 +1,6 @@
 # Error handling
 
-This doc says how GitThreads handles a failure: who started the work, what kind of failure it is, who retries, and where the user sees it. Read it before adding a request, an action, or an error message.
+This doc says how GitThreads handles a failure: who started the work, what kind of failure it is, who retries, and where the user sees it.
 
 Two things live elsewhere. The wording is in the copy catalog (`src/components/feedback/github-errors.ts`). Every wait, interval, and retry count is in `docs/fetch-strategy.md`.
 

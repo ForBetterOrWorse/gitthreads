@@ -2,7 +2,7 @@
 
 How to build, run, and check GitThreads. Conventions for code and docs are in `AGENTS.md`.
 
-Read this doc, then only the ones that cover the task:
+Larger topics have their own docs:
 
 | Doc                                   | Covers                                                                                                            |
 | ------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
