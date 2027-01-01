@@ -38,8 +38,34 @@ import { useSectionedVirtualizer } from './use-sectioned-virtualizer';
 
 const SKELETON_ROWS = 6;
 
-const DONE_INFO = ['This list shows threads that are marked as done. GitThreads keeps them for up to 3 months.', 'To keep a thread longer, bookmark it.'];
-const REMINDERS_INFO = ['This list shows threads you set a reminder for. After a reminder is due and you open its thread, the thread stays in this list for 7 days.'];
+/** What the info button above the open list explains, or `null` for a list whose name says enough. */
+function listInfo(nav: NavKey): { label: string; paragraphs: string[] } | null {
+  switch (nav.kind) {
+    case 'inbox':
+      return {
+        label: 'About Inbox',
+        paragraphs: ['This list shows threads from all your repositories, except the ones marked as done.', 'Specific events, such as mentions and review requests, are tracked separately in Need attention.'],
+      };
+    case 'attention':
+      return nav.category === undefined
+        ? {
+            label: 'About Need attention',
+            paragraphs: ['This list shows events that need your attention, such as mentions, review requests, and security alerts.', 'Full threads are tracked separately in Inbox.'],
+          }
+        : null;
+    case 'reminders':
+      return {
+        label: 'About Reminders',
+        paragraphs: ['This list shows threads you set a reminder for. After a reminder is due and you open its thread, the thread stays in this list for 7 days.'],
+      };
+    case 'done':
+      return { label: 'About Done', paragraphs: ['This list shows threads that are marked as done. GitThreads keeps them for up to 3 months.', 'To keep a thread longer, bookmark it.'] };
+    case 'bookmarked':
+    case 'authored':
+    case 'repo':
+      return null;
+  }
+}
 
 function viewName(nav: NavKey): string {
   switch (nav.kind) {
@@ -134,6 +160,8 @@ export function ThreadList() {
   // A thread opened from the command palette or an alert can be anywhere in the list, and in Done before the rows load, so the list
   // scrolls to it once it has the row. Only once per opened thread, so a sync doesn't pull the reader back.
   const inDone = showsDone(nav, scope, query);
+  // A search of all repositories shows more than the open list, so the list's explanation would be wrong.
+  const info = scope === 'all' && query.trim() !== '' ? null : listInfo(nav);
   const loadingDone = inDone && doneThreads === null;
   const scrolledTo = useRef<string | null>(null);
   // A restored list keeps its own position, so its open thread counts as scrolled to already.
@@ -296,8 +324,7 @@ export function ThreadList() {
         viewActions={
           <>
             <DeleteMergedBranchesButton action={mergedBranches} />
-            {inDone ? <InfoPopupButton key="done" icon={InfoIcon} label="About Done" paragraphs={DONE_INFO} /> : null}
-            {inReminders ? <InfoPopupButton key="reminders" icon={InfoIcon} label="About Reminders" paragraphs={REMINDERS_INFO} /> : null}
+            {info === null ? null : <InfoPopupButton key={info.label} icon={InfoIcon} {...info} />}
           </>
         }
         bulkActions={

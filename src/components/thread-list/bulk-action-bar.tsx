@@ -2,6 +2,7 @@ import { BellIcon, BellSlashIcon, BookmarkIcon, CheckIcon, DotFillIcon, KebabHor
 import { ActionBar, ActionList, ActionMenu, IconButton, Stack } from '@primer/react';
 import { reasonFor } from '../../inbox/github-availability';
 import type { TriageKind } from '../../store/inbox-store';
+import { OPENS_BROWSER_ICON } from '../external-button';
 import { ShortcutIconButton } from '../shortcut-icon-button';
 import { ActionMenuItem, OpenOnGithubMenuItem } from './action-menu-items';
 import styles from './bulk-action-bar.module.css';
@@ -31,38 +32,43 @@ type BulkActionBarProps = {
   unavailableReason?: string | null;
   /** Whether any selected thread has a subscription to change. Without one, Subscribe and Unsubscribe are not offered. */
   canUnsubscribe?: boolean;
-  /** Only Done threads can be acted on, which offer Bookmark and Open on GitHub. */
+  /** Only Done threads can be acted on. They offer Bookmark and Open on GitHub, which fit in the bar without a menu. */
   doneOnly?: boolean;
 };
 
 export function BulkActionBar({ onAction, onOpen, unavailableReason = null, canUnsubscribe = true, doneOnly = false }: BulkActionBarProps) {
-  const isOffered = ({ kind }: BulkAction) => (!doneOnly || kind === 'bookmark') && (canUnsubscribe || (kind !== 'subscribe' && kind !== 'unsubscribe'));
-  const barActions = BAR_ACTIONS.filter(isOffered);
+  if (doneOnly) {
+    return (
+      <ActionBar aria-label="Bulk actions" size="small" flush className={styles.bar}>
+        <ShortcutIconButton inActionBar icon={BookmarkIcon} aria-label="Bookmark" shortcut="bookmark" onClick={() => onAction('bookmark')} />
+        <ShortcutIconButton inActionBar icon={OPENS_BROWSER_ICON} aria-label="Open on GitHub" shortcut="openOnGithub" onClick={onOpen} />
+      </ActionBar>
+    );
+  }
+  const isOffered = ({ kind }: BulkAction) => canUnsubscribe || (kind !== 'subscribe' && kind !== 'unsubscribe');
   return (
     <Stack direction="horizontal" align="center" gap="condensed">
-      {barActions.length > 0 ? (
-        <ActionBar aria-label="Bulk actions" size="small" flush className={styles.bar}>
-          {barActions.map(({ kind, label, icon }) => {
-            const reason = reasonFor(kind, unavailableReason);
-            return (
-              <ShortcutIconButton
-                key={kind}
-                inActionBar
-                icon={icon}
-                aria-label={label}
-                description={reason ?? undefined}
-                shortcut={kind}
-                aria-disabled={reason !== null}
-                onClick={() => {
-                  if (reason === null) {
-                    onAction(kind);
-                  }
-                }}
-              />
-            );
-          })}
-        </ActionBar>
-      ) : null}
+      <ActionBar aria-label="Bulk actions" size="small" flush className={styles.bar}>
+        {BAR_ACTIONS.filter(isOffered).map(({ kind, label, icon }) => {
+          const reason = reasonFor(kind, unavailableReason);
+          return (
+            <ShortcutIconButton
+              key={kind}
+              inActionBar
+              icon={icon}
+              aria-label={label}
+              description={reason ?? undefined}
+              shortcut={kind}
+              aria-disabled={reason !== null}
+              onClick={() => {
+                if (reason === null) {
+                  onAction(kind);
+                }
+              }}
+            />
+          );
+        })}
+      </ActionBar>
       <ActionMenu>
         <ActionMenu.Anchor>
           <IconButton icon={KebabHorizontalIcon} aria-label="More bulk actions" size="small" variant="invisible" />
