@@ -188,11 +188,13 @@ fn read_news_bookmarks(conn: &Connection) -> rusqlite::Result<Vec<BackupNewsPost
 
 #[cfg(test)]
 mod tests {
+    use serde::Serialize;
+
     use super::*;
-    use crate::db::test_support::temp_db;
+    use crate::db::test_support::{YOUR_PR_MERGED, add_auto_done_rule, temp_db};
 
     /// The `thread` columns a backup leaves out, because the app rebuilds them.
-    const REBUILT: &[&str] = &[
+    const REBUILT_THREAD_COLUMNS: &[&str] = &[
         "activity_at",
         "advisory_checked_for",
         "advisory_id",
@@ -270,37 +272,86 @@ mod tests {
         assert_eq!(ids, ["1"]);
     }
 
-    #[test]
-    fn should_export_or_exclude_every_thread_column() {
-        let (_dir, conn) = temp_db();
-        conn.execute(
-            "INSERT INTO thread (id, repo_full_name, repo_owner, repo_name, repo_private,
-                repo_html_url, subject_type, subject_title, reason, unread_remote, updated_at)
-             VALUES ('1', 'octo/repo', 'octo', 'repo', 0, 'https://github.com/octo/repo', 'Issue',
-                'Title', 'mention', 1, '2026-01-01T00:00:00Z')",
-            [],
-        )
-        .unwrap();
-        let exported = serde_json::to_value(&read_threads(&conn).unwrap()[0]).unwrap();
-        let mut accounted: Vec<String> = exported
+    fn exported_fields(row: &impl Serialize) -> Vec<String> {
+        let value = serde_json::to_value(row).unwrap();
+        value
             .as_object()
             .unwrap()
             .keys()
             .map(|field| snake_case(field))
-            .chain(REBUILT.iter().map(|&column| column.to_owned()))
-            .collect();
-        accounted.sort();
-        let mut columns: Vec<String> = conn
-            .prepare("SELECT name FROM pragma_table_info('thread')")
-            .unwrap()
-            .query_map([], |row| row.get(0))
-            .unwrap()
-            .collect::<rusqlite::Result<_>>()
-            .unwrap();
-        columns.sort();
+            .collect()
+    }
 
-        // A column missing on the left is neither exported nor listed. One extra on the left is
-        // both, or is listed and does not exist.
-        assert_eq!(accounted, columns);
+    /// One row in each table whose rows hold something only the user has.
+    fn add_one_row_each(conn: &Connection) {
+        conn.execute_batch(
+            "INSERT INTO thread (id, repo_full_name, repo_owner, repo_name, repo_private,
+                repo_html_url, subject_type, subject_title, reason, unread_remote, updated_at)
+             VALUES ('1', 'octo/repo', 'octo', 'repo', 0, 'https://github.com/octo/repo', 'Issue',
+                'Title', 'mention', 1, '2026-01-01T00:00:00Z');
+             INSERT INTO attention_event (thread_id, event_id, category, created_at)
+             VALUES ('1', 'e1', 'mention', '2026-01-01T00:00:00Z');
+             INSERT INTO alert_rule (scope, key, enabled) VALUES ('repo', 'octo/repo', 0);
+             INSERT INTO news_post (guid, source, title, url, published_at, labels, body_html,
+                bookmarked)
+             VALUES ('g1', 'changelog', 'Title', 'https://github.blog/changelog/1',
+                '2026-01-01T00:00:00Z', '[]', '<p>Body</p>', 1);",
+        )
+        .unwrap();
+        add_auto_done_rule(conn, YOUR_PR_MERGED, Timestamp::UNIX_EPOCH);
+    }
+
+    #[test]
+    fn should_export_or_exclude_every_column_of_the_tables_with_user_data() {
+        let (_dir, conn) = temp_db();
+        add_one_row_each(&conn);
+        let cases: [(&str, Vec<String>, &[&str]); 5] = [
+            (
+                "thread",
+                exported_fields(&read_threads(&conn).unwrap()[0]),
+                REBUILT_THREAD_COLUMNS,
+            ),
+            (
+                "attention_event",
+                exported_fields(&read_attention_events(&conn).unwrap()[0]),
+                // An activity check reads the teams from GitHub.
+                &["teams"],
+            ),
+            (
+                "alert_rule",
+                exported_fields(&read_alert_rules(&conn).unwrap()[0]),
+                &[],
+            ),
+            (
+                "auto_done_filter",
+                exported_fields(&read_auto_done_filters(&conn).unwrap()[0]),
+                // An imported rule gets its own id, and acts only on activity after the import.
+                &["id", "active_since"],
+            ),
+            (
+                "news_post",
+                exported_fields(&read_news_bookmarks(&conn).unwrap()[0]),
+                // Every exported post is bookmarked, and an import marks the posts it adds as seen.
+                &["bookmarked", "seen"],
+            ),
+        ];
+
+        for (table, exported, left_out) in cases {
+            let mut accounted = exported;
+            accounted.extend(left_out.iter().map(|&column| column.to_owned()));
+            accounted.sort();
+            let mut columns: Vec<String> = conn
+                .prepare("SELECT name FROM pragma_table_info(?1)")
+                .unwrap()
+                .query_map([table], |row| row.get(0))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap();
+            columns.sort();
+
+            // A column missing on the left is neither exported nor listed. One extra on the left is
+            // both, or is listed and does not exist.
+            assert_eq!(accounted, columns, "{table}");
+        }
     }
 }
