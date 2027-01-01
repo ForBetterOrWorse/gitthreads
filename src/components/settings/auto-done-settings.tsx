@@ -22,7 +22,7 @@ import { SettingSection } from './setting-section';
 const INTRO = [
   'Choose which issues and pull requests to mark as done automatically.',
   "When an issue or pull request meets a rule's conditions, it's marked as done on GitHub and hidden in GitThreads, regardless of new updates.",
-  'A rule takes effect only for activity that happens after you turn it on.',
+  'A rule applies only to threads updated after you turn it on.',
 ];
 
 type Suggestion = { name: string; description: string; conditions: AutoDoneFilterConditions };
