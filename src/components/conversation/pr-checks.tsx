@@ -186,7 +186,7 @@ function ChecksBox({ checks, isDraft, workflowsNeedApproval }: { checks: PullReq
             </div>
           </>
         )}
-        {workflowsNeedApproval && <MergeNotice icon={AlertFillIcon} title="Workflows need your approval" description="GitHub runs them after you approve them on the pull request's page." />}
+        {workflowsNeedApproval && <MergeNotice icon={AlertFillIcon} title="Workflows need your approval" description="Approve them on GitHub." />}
         {checks.mergeConflicts && <MergeNotice icon={AlertFillIcon} title="This branch has conflicts that must be resolved" />}
         {isDraft && <MergeNotice icon={GitPullRequestDraftIcon} title="This pull request is still a work in progress" description="Draft pull requests can't be merged." />}
         {blockedByDraft && <MergeNotice icon={StackRemoveIcon} title="This pull request can't be merged yet" description="A pull request below it in the stack is still a draft." />}

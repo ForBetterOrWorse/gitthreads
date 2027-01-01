@@ -46,8 +46,8 @@ describe('ThreadRow', () => {
   });
 
   it.each([
-    ['alone on a read row', { unread: false }, 'Workflows need approval', /Workflows need approval$/],
-    ['before the updates of an unread row', { unread: true, updates: ['commented', 'pushed'] }, 'Workflows need approval +2', /Workflows need approval, Commented, Pushed$/],
+    ['alone on a read row', { unread: false }, 'Needs your approval', /Needs your approval$/],
+    ['before the updates of an unread row', { unread: true, updates: ['commented', 'pushed'] }, 'Needs your approval +2', /Needs your approval, Commented, Pushed$/],
   ] satisfies [string, Parameters<typeof makeThread>[0], string, RegExp][])('should say that workflows need approval %s', (_, overrides, text, name) => {
     setupRow({ key: 't1', thread: makeThread({ id: 't1', workflowsNeedApproval: true, ...overrides }), attention: null });
 

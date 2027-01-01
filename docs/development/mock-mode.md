@@ -139,7 +139,7 @@ The CI ticks act on two pull requests that `mainuser` and `otheruser` each opene
 - **The first CI pull request** has its own notification and a CI notification. It is on the branch `feat/login-form` in `<account>/notes`. In `mainuser`'s default inbox it is #16.
 - **The CI-only pull request** has a CI notification and none of its own. It is "feat: export the list as CSV", on the branch `feat/export-csv` in `<account>/side-project`.
 
-Each of these accounts also has two open pull requests whose workflows wait for approval, so their rows are labeled "Workflows need approval". Run `pnpm mock:tick workflows-approved <account>`, then press Refresh:
+Each of these accounts also has two open pull requests whose workflows wait for approval, so their rows are labeled "Needs your approval". Run `pnpm mock:tick workflows-approved <account>`, then press Refresh:
 
 - **The first CI pull request** loses the label.
 - **"feat: follow the system's dark mode"**, on the branch `feat/dark-mode` in `<account>/side-project`, has no notification, so it leaves the list.

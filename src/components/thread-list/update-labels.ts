@@ -20,7 +20,7 @@ export const UPDATE_LABELS: Record<UpdateKind, string> = {
 };
 
 /** Not an update kind, because it stays true after the row is read. */
-export const WORKFLOWS_NEED_APPROVAL = 'Workflows need approval';
+export const WORKFLOWS_NEED_APPROVAL = 'Needs your approval';
 
 /** The first label, then a count of the others: "Commented +2". */
 export function updateSummary(labels: readonly string[]): string | null {
