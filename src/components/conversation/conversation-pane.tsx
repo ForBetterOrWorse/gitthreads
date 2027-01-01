@@ -9,6 +9,7 @@ import { isRestoring, useRestoredContentScroll, useRestoreStore } from '../../st
 import { useSessionStore } from '../../store/session-store';
 import { useSyncStore } from '../../store/sync-store';
 import { type MarkedRead, useViewStore } from '../../store/view-store';
+import { useWhatsNewStore } from '../../store/whats-new-store';
 import { useWindowFocusStore } from '../../store/window-focus-store';
 import { type ActionId, type DescribableError, type ErrorEntry, describeGithubError, REPLIES_MISSING } from '../feedback/github-errors';
 import type { Message, MessageAction } from '../feedback/message';
@@ -99,6 +100,12 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
       useViewStore.getState().closeDetails();
     }
   }, [detailsOpen, showsDetails]);
+  // Opening a thread ends the announcement of an update, so closing the thread leaves the prompt.
+  useEffect(() => {
+    if (rowKey !== null) {
+      useWhatsNewStore.getState().dismiss();
+    }
+  }, [rowKey]);
   const missingRef = useRef<HTMLDivElement>(null);
   useRestoredContentScroll(savedSettled, bodyRef);
   // A restored thread has no row until the inbox is read.
