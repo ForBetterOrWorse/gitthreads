@@ -372,7 +372,7 @@ GitHub marks a GitHub App account, such as Dependabot, Renovate, or GitHub Actio
 
 ## API change watch
 
-The app's tests run against the mock server, which does not model GitHub's API versions or schema, so a change on GitHub's side leaves CI green. A monthly workflow, "GitHub API watch", fills that gap for both APIs. It reads only public files from the `github/docs` repository and never calls `api.github.com`, so it needs no token. When either API changed in a way that touches the app, it opens one pull request titled "GitHub API watch: changes to review". The report on both APIs is the pull request body. Merging the pull request advances the recorded markers. The decision is in `docs/adr/2026-12-06-api-change-watch.md`.
+The app's tests run against the mock server, which does not model GitHub's API versions or schema, so a change on GitHub's side leaves CI green. A monthly workflow, "GitHub API watch", fills that gap for both APIs. It reads only public files from the `github/docs` repository and never calls `api.github.com`, so it needs no token. When either API changed in a way that touches the app, it opens one pull request titled "chore: GitHub API changes for review". The report on both APIs is the pull request body. Merging the pull request advances the recorded markers. The decision is in `docs/adr/2026-12-06-api-change-watch.md`.
 
 ### Sources
 
