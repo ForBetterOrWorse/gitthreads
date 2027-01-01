@@ -102,7 +102,7 @@ export function NavTree() {
               <NavItem
                 navKey={{ kind: 'attention' }}
                 label="Need attention"
-                count={tree.attention.unread}
+                count={shown.needAttentionUnread}
                 current={current}
                 icon={PRIORITY_ICONS['need-attention']}
                 expansion={shown.categories.length > 0 ? expansionOf(expansion, ATTENTION_PARENT_ID) : undefined}

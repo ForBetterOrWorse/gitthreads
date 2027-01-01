@@ -3,11 +3,12 @@ import type { AttentionCategory } from '../ipc/bindings/AttentionCategory';
 import { isSidebarRowOn, type SidebarRows } from '../store/preferences-store';
 import type { NavKey } from '../store/view-store';
 import { ATTENTION_ORDER, type NavTree, type OwnerNode } from './build-nav-tree';
+import { countsTowardUnread } from './home-of';
 import { ruleId } from './rule-id';
 
 /**
- * The rows the sidebar draws. An owner counts only its repos that are On, because it has no list of its own where the user
- * could find the rest. Every other count stays in the unfiltered `NavTree`, so turning a row off doesn't change it.
+ * The rows the sidebar draws. An owner and Need attention count only their rows that are On, because neither has a list
+ * where the user could find the rest. Every other count stays in the unfiltered `NavTree`, so turning a row off doesn't change it.
  */
 export type SidebarShown = {
   bookmarked: boolean;
@@ -19,6 +20,8 @@ export type SidebarShown = {
   needAttention: boolean;
   /** Empty while Need attention is Off. */
   categories: AttentionCategory[];
+  /** Unread items of `categories`, leaving out those that never count. */
+  needAttentionUnread: number;
   /** Empty while Repositories is Off. */
   owners: OwnerNode[];
 };
@@ -39,16 +42,22 @@ function shownOwners(rows: SidebarRows, owners: OwnerNode[]): OwnerNode[] {
     });
 }
 
+/** The Need attention categories that are On. None while Need attention is Off. */
+export function shownCategories(rows: SidebarRows): AttentionCategory[] {
+  return isOn(rows, 'group', 'need-attention') ? ATTENTION_ORDER.filter((category) => isOn(rows, 'category', category)) : [];
+}
+
 export function sidebarShown(tree: NavTree, rows: SidebarRows): SidebarShown {
-  const needAttention = isOn(rows, 'group', 'need-attention');
+  const categories = shownCategories(rows);
   return {
     bookmarked: isOn(rows, 'group', 'bookmarked'),
     reminders: tree.hasReminders,
     done: isOn(rows, 'group', 'done'),
     yourPrs: isOn(rows, 'group', 'your-prs'),
     yourIssues: isOn(rows, 'group', 'your-issues'),
-    needAttention,
-    categories: needAttention ? ATTENTION_ORDER.filter((category) => isOn(rows, 'category', category)) : [],
+    needAttention: isOn(rows, 'group', 'need-attention'),
+    categories,
+    needAttentionUnread: categories.filter((category) => countsTowardUnread({ category, unread: true })).reduce((total, category) => total + tree.attention.categories[category], 0),
     owners: shownOwners(rows, tree.owners),
   };
 }

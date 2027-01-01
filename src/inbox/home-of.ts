@@ -30,7 +30,7 @@ export function isThreadUnread(thread: Thread): boolean {
  * Whether an unread attention item makes its thread unread and counts toward Need attention and the app icon badge. Requested your
  * team's review never does: it shows unread only in its own list. Mirrors the same rule in Rust.
  */
-export function countsTowardUnread(item: ThreadAttention): boolean {
+export function countsTowardUnread(item: Pick<ThreadAttention, 'category' | 'unread'>): boolean {
   return item.unread && item.category !== 'team-review-requested';
 }
 

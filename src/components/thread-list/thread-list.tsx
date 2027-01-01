@@ -13,8 +13,10 @@ import { useShortcutKey } from '../../hooks/use-shortcut-key';
 import { runTriageAction } from '../../inbox/run-triage-action';
 import { sectionStarts } from '../../inbox/date-sections';
 import { openItem } from '../../inbox/open-item';
+import { shownCategories } from '../../inbox/sidebar-rows';
 import { isTeamList, listNoun, selectItems, showsReminders, showsRepoName, teamsInList, showsDone, type ListNoun } from '../../inbox/select-items';
 import { listRows, useInboxStore, type TriageKind } from '../../store/inbox-store';
+import { usePreferencesStore } from '../../store/preferences-store';
 import { useRestoreStore } from '../../store/restore-store';
 import { selectLoadingInbox, useSyncStore } from '../../store/sync-store';
 import { NO_FILTERS, useViewStore, type NavKey } from '../../store/view-store';
@@ -91,11 +93,13 @@ export function ThreadList() {
   const focusedId = useViewStore((state) => state.focusedId);
   const openId = useViewStore((state) => state.openId);
   const selection = useViewStore((state) => state.selection);
+  const sidebarRows = usePreferencesStore((state) => state.sidebarRows);
   const unavailableReason = useGithubUnavailableReason();
   const firstSync = useSyncStore(selectLoadingInbox);
 
   const visible = useMemo(() => listRows(threads, pending, doneThreads, { nav, scope, query }), [threads, pending, doneThreads, nav, scope, query]);
-  const items = useMemo(() => selectItems(visible, { nav, filters, query, scope }), [visible, nav, filters, query, scope]);
+  const categories = useMemo(() => shownCategories(sidebarRows), [sidebarRows]);
+  const items = useMemo(() => selectItems(visible, { nav, filters, query, scope, categories }), [visible, nav, filters, query, scope, categories]);
   const ids = useMemo(() => items.map((item) => item.key), [items]);
   const showRepoName = showsRepoName(nav, scope, query);
   const inReminders = showsReminders(nav, scope, query);
@@ -196,7 +200,7 @@ export function ThreadList() {
       const view = useViewStore.getState();
       // Only a group the menu shows counts, so a choice hidden in this list neither narrows it nor is offered to clear.
       const narrowsByKind = filterGroups.some(({ id }) => id !== 'readStates' && filters[id as keyof typeof filters].length > 0);
-      if (narrowsByKind && selectItems(visible, { nav, filters: NO_FILTERS, query, scope }).length > 0) {
+      if (narrowsByKind && selectItems(visible, { nav, filters: NO_FILTERS, query, scope, categories }).length > 0) {
         // The read state stays, as when the user opens another list, so clearing a type keeps an Unread reader in Unread.
         return <EmptyList heading={`No ${noun}s match the filters`} action={{ label: 'Clear filters', onClick: () => view.setFilters({ ...NO_FILTERS, readStates: filters.readStates, reminders: inReminders ? [] : filters.reminders }) }} />;
       }
@@ -209,7 +213,7 @@ export function ThreadList() {
       }
       // Read and Unread together show every entry, so only one of them alone can empty the list.
       const allReadStates = { ...filters, readStates: [] };
-      if (filters.readStates.length === 1 && selectItems(visible, { nav, filters: allReadStates, query, scope }).length > 0) {
+      if (filters.readStates.length === 1 && selectItems(visible, { nav, filters: allReadStates, query, scope, categories }).length > 0) {
         return <EmptyList heading={`No ${filters.readStates[0]} ${noun}s`} action={{ label: 'Show all', onClick: () => view.setFilters(allReadStates) }} />;
       }
       return <EmptyList heading={emptyHeading(nav, noun)} />;

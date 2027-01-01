@@ -97,14 +97,14 @@ describe('buildNavTree', () => {
       'me'
     );
 
-    expect(tree.attention).toEqual({ unread: 4, categories: { mention: 2, 'team-mention': 0, 'review-requested': 1, 'team-review-requested': 0, assign: 0, 'approval-requested': 1, 'security-alert': 0 } });
+    expect(tree.attention).toEqual({ categories: { mention: 2, 'team-mention': 0, 'review-requested': 1, 'team-review-requested': 0, assign: 0, 'approval-requested': 1, 'security-alert': 0 } });
   });
 
   it('should leave Done threads out of every count except Bookmarked', () => {
     const tree = buildNavTree([makeThread({ isDone: true }), makeThread({ isDone: true, attention: [item('mention')] }), makeThread({ isDone: true, bookmarked: true }), makeThread({ bookmarked: true })], 'me');
 
     expect(tree.owners[0].unread).toBe(1);
-    expect(tree.attention.unread).toBe(0);
+    expect(tree.attention.categories.mention).toBe(0);
     expect(tree.bookmarkedUnread).toBe(2);
   });
 
@@ -196,7 +196,7 @@ describe('buildNavTree', () => {
 
       expect(tree.owners).toEqual([]);
       expect(tree.authored).toEqual({ prs: 0, issues: 0 });
-      expect(tree.attention.unread).toBe(2);
+      expect(tree.attention.categories).toMatchObject({ 'approval-requested': 1, 'security-alert': 1 });
     });
 
     it('should keep a thread with only event items in its repo list count', () => {

@@ -92,6 +92,19 @@ describe('sidebarShown', () => {
     expect(sidebarShown(tree, { 'group:repositories': false }).owners).toEqual([]);
   });
 
+  it.each([
+    ['every default', {}, 2],
+    ['a category Off', { 'category:mention': false }, 1],
+    ['Need attention Off', { 'group:need-attention': false }, 0],
+    ['Requested team review On, which never counts', { 'category:team-review-requested': true }, 2],
+  ])('should count in Need attention only the categories that are On: %s', (_, rows, unread) => {
+    const item = (category: 'mention' | 'assign' | 'team-review-requested') => ({ category, events: [{ id: category, createdAt: '2026-01-01T00:00:00Z' }], latestEventAt: '2026-01-01T00:00:00Z', unread: true, teams: [] });
+    const counted = buildNavTree([makeThread('e', { attention: [item('mention'), item('assign'), item('team-review-requested')] })], 'me');
+
+    expect(sidebarShown(counted, rows).needAttentionUnread).toBe(unread);
+    expect(counted.inboxUnread).toBe(1);
+  });
+
   it('should count only the repos that are On in their owner', () => {
     const shown = sidebarShown(tree, { 'repo:acme/api': false });
 

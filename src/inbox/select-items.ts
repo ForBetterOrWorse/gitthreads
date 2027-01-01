@@ -15,7 +15,8 @@ import { reminderState, type ReminderState } from './reminder-state';
  */
 export type ListItem = { key: string; thread: Thread; attention: ThreadAttention | null };
 
-type SelectOptions = { nav: NavKey; filters: ListFilters; query: string; scope: 'view' | 'all' };
+/** `categories` are the ones Settings leaves On. The Need attention lists hold no item of any other. */
+type SelectOptions = { nav: NavKey; filters: ListFilters; query: string; scope: 'view' | 'all'; categories: readonly AttentionCategory[] };
 
 export function itemKey({ rowKey }: Pick<Thread, 'rowKey'>, category: AttentionCategory | null | undefined): string {
   return category ? `${rowKey}:${category}` : rowKey;
@@ -172,14 +173,14 @@ function byNewest(a: string, b: string): number {
 
 type AttentionListItem = ListItem & { attention: ThreadAttention };
 
-function attentionItems(threads: Thread[], category: AttentionCategory | undefined, filters: ListFilters, terms: string[]): AttentionListItem[] {
+function attentionItems(threads: Thread[], categories: readonly AttentionCategory[], filters: ListFilters, terms: string[]): AttentionListItem[] {
   const items: AttentionListItem[] = [];
   for (const thread of threads) {
     if (thread.isDone || !matchesFilters(thread, filters) || !matchesQuery(thread, terms)) {
       continue;
     }
     for (const attention of thread.attention) {
-      if ((category === undefined || attention.category === category) && matchesReadState(attention.unread, filters.readStates) && matchesTeams(attention, filters.teams)) {
+      if (categories.includes(attention.category) && matchesReadState(attention.unread, filters.readStates) && matchesTeams(attention, filters.teams)) {
         items.push({ key: itemKey(thread, attention.category), thread, attention });
       }
     }
@@ -240,7 +241,7 @@ export function itemTime(item: ListItem): string {
 }
 
 /**
- * Attention views give one item per uncleared attention item, and the other views one item per thread. Inbox gives every non-Done
+ * Attention views give one item per uncleared attention item of an On category, and the other views one item per thread. Inbox gives every non-Done
  * thread once, Bookmarked every bookmarked thread, Reminders every thread with a reminder, Done or not, and Done every Done thread; the
  * rest give the threads whose home is that list. Reminders is ordered by reminder (`byReminder`), and every other list newest first.
  * Searching all repositories gives every non-Done thread once.
@@ -248,7 +249,7 @@ export function itemTime(item: ListItem): string {
  * started there only Type. Done, and a search started there, takes Type, Status, and Author. An attention item filters by its thread's type and status, and by its own read state and teams.
  */
 export function selectItems(threads: Thread[], options: SelectOptions): ListItem[] {
-  const { nav, filters, query, scope } = options;
+  const { nav, filters, query, scope, categories } = options;
   const terms = parseTerms(query);
   // The other filters are hidden in Reminders, and one carried over from another list must not narrow what the user can't clear.
   let applied = filters;
@@ -264,7 +265,8 @@ export function selectItems(threads: Thread[], options: SelectOptions): ListItem
   if (scope === 'all' && terms.length > 0) {
     items = threadItems(threads, (thread) => !thread.isDone, applied, terms);
   } else if (nav.kind === 'attention') {
-    items = attentionItems(threads, nav.category, applied, terms);
+    const listed = nav.category === undefined ? categories : categories.filter((category) => category === nav.category);
+    items = attentionItems(threads, listed, applied, terms);
   } else {
     items = threadItems(threads, (thread) => matchesThreadNav(thread, nav), applied, terms);
   }

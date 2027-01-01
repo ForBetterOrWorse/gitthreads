@@ -8,7 +8,7 @@ import { SectionIntro } from './section-intro';
 
 const WORDING: GroupWording = {
   done: 'The Done list shows threads that are marked as done.',
-  needAttention: "Turning this off hides Need attention from the sidebar, but you'll still get its notifications in Inbox.",
+  needAttention: 'Turning this off hides Need attention from the sidebar, and turning off a category hides its items. Their threads stay in Inbox.',
   repositories: "Turning this off hides all repositories from the sidebar, but you'll still get their notifications in Inbox.",
 };
 
