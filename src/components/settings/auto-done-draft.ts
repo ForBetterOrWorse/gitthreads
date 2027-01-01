@@ -34,7 +34,7 @@ export function isRequired(field: DraftField): boolean {
 
 export const TYPES: AutoDoneFilterType[] = ['issue', 'pull-request'];
 
-export const ACTIVITIES: AutoDoneFilterActivity[] = ['team-review-requested', 'team-mention'];
+const ACTIVITIES: AutoDoneFilterActivity[] = ['team-review-requested', 'team-mention'];
 
 const STATUSES: AutoDoneFilterStatus[] = ['new', 'open', 'draft', 'merged', 'closed'];
 
@@ -50,11 +50,19 @@ function valuesOf(draft: DraftRow[], field: DraftField): string[] {
   return draft.find((row) => row.field === field)?.values ?? [];
 }
 
+function isIssuesOnly(draft: DraftRow[]): boolean {
+  const types = valuesOf(draft, 'type');
+  return types.length === 1 && types[0] === 'issue';
+}
+
 /** The statuses that fit the draft's types. An issue is never merged. */
 export function statusOptions(draft: DraftRow[]): AutoDoneFilterStatus[] {
-  const types = valuesOf(draft, 'type');
-  const issuesOnly = types.length === 1 && types[0] === 'issue';
-  return issuesOnly ? STATUSES.filter((status) => !isPullRequestOnly(status)) : STATUSES;
+  return isIssuesOnly(draft) ? STATUSES.filter((status) => !isPullRequestOnly(status)) : STATUSES;
+}
+
+/** The activities that fit the draft's types. Only a pull request can request a review. */
+export function activityOptions(draft: DraftRow[]): AutoDoneFilterActivity[] {
+  return isIssuesOnly(draft) ? ACTIVITIES.filter((activity) => activity !== 'team-review-requested') : ACTIVITIES;
 }
 
 /** What each status covers, for the draft's types. */
@@ -76,11 +84,11 @@ export function statusDescriptions(draft: DraftRow[]): Record<AutoDoneFilterStat
   };
 }
 
-/** Puts a changed row in the draft, and drops the chosen statuses that its types rule out. */
+/** Puts a changed row in the draft, and drops the chosen statuses and activities that its types rule out. */
 export function replaceRow(draft: DraftRow[], changed: DraftRow): DraftRow[] {
   const next = draft.map((row) => (row.key === changed.key ? changed : row));
-  const options: string[] = statusOptions(next);
-  return next.map((row) => (row.field === 'status' ? { ...row, values: row.values.filter((status) => options.includes(status)) } : row));
+  const options: string[] = [...statusOptions(next), ...activityOptions(next)];
+  return next.map((row) => (row.field === 'status' || row.field === 'activity' ? { ...row, values: row.values.filter((value) => options.includes(value)) } : row));
 }
 
 /** An id's kind and name, split at the first colon, because a label may hold one. */

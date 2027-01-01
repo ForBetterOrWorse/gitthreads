@@ -137,7 +137,7 @@ describe('the Auto-done rule form', () => {
   async function toggle(user: User, field: string, values: string[]) {
     await user.click(picker(field));
     for (const name of values) {
-      await user.click(await screen.findByRole(field === 'Type' || field === 'Status' ? 'menuitemcheckbox' : 'option', { name }));
+      await user.click(await screen.findByRole(['Type', 'Status', 'Activity'].includes(field) ? 'menuitemcheckbox' : 'option', { name }));
     }
     await user.keyboard('{Escape}');
   }
@@ -189,6 +189,21 @@ describe('the Auto-done rule form', () => {
 
     expect(conditionsOf('type')).toEqual([{ field: 'type', op: 'any', values: ['issue'] }]);
     expect(conditionsOf('status')).toEqual([{ field: 'status', op: 'any', values: ['closed'] }]);
+  });
+
+  it('should offer no team review request once Type is Issue alone, and drop a chosen one', async () => {
+    const user = await addRule();
+    await chooseField(user, 3, 'Activity');
+    await toggle(user, 'Activity', ['Requested team review', 'Mentioned your team']);
+    await toggle(user, 'Type', ['Pull request']);
+
+    await user.click(picker('Activity'));
+    expect(await screen.findAllByRole('menuitemcheckbox')).toHaveLength(1);
+    expect(screen.getByRole('menuitemcheckbox', { name: 'Mentioned your team' })).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    await save(user);
+
+    expect(conditionsOf('activity')).toEqual([{ field: 'activity', op: 'any', values: ['team-mention'] }]);
   });
 
   it('should exclude the people and bots chosen in a second Author condition, and offer it no groups', async () => {

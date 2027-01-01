@@ -9,7 +9,7 @@ import { lookUpBot } from '../../ipc/commands';
 import { useSessionStore } from '../../store/session-store';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
 import { BotLogo, OwnerLogo } from '../nav-icons';
-import { ACTIVITIES, authorValue, labelId, repositoryId, repositoryValue, splitId, typedLogin, TYPES, type DraftField } from './auto-done-draft';
+import { authorValue, labelId, repositoryId, repositoryValue, splitId, typedLogin, TYPES, type DraftField } from './auto-done-draft';
 import { authorName, cased, repositoryName, STATUS_WORDS, TYPE_WORDS } from './auto-done-sentence';
 import { ChosenValue } from './chosen-value';
 
@@ -300,6 +300,7 @@ type ValuePickerProps = {
   statuses: string[];
   /** The text under each status's name. */
   statusDescriptions: Record<string, string>;
+  activities: string[];
   choices: AutoDoneFilterChoices;
   onChange: (values: string[]) => void;
 };
@@ -308,7 +309,7 @@ type ValuePickerProps = {
  * One button that shows a condition's values and opens the list to change them.
  * The changes apply when the list closes, because Primer doesn't move an open list when its button grows.
  */
-export function ValuePicker({ field, label, title, describedBy, values, statuses, statusDescriptions, choices, onChange }: ValuePickerProps) {
+export function ValuePicker({ field, label, title, describedBy, values, statuses, statusDescriptions, activities, choices, onChange }: ValuePickerProps) {
   const [selection, setSelection] = useState<string[] | null>(null);
   const names = values.map((id) => valueName(field, id, choices));
   const shared: ChooseProps = {
@@ -344,7 +345,7 @@ export function ValuePicker({ field, label, title, describedBy, values, statuses
   };
 
   return field === 'type' || field === 'status' || field === 'activity' ? (
-    <ShortListPicker field={field} options={{ type: TYPES, status: statuses, activity: ACTIVITIES }[field]} descriptions={field === 'status' ? statusDescriptions : undefined} {...shared} />
+    <ShortListPicker field={field} options={{ type: TYPES, status: statuses, activity: activities }[field]} descriptions={field === 'status' ? statusDescriptions : undefined} {...shared} />
   ) : (
     <SearchPicker field={field} values={values} {...shared} />
   );
