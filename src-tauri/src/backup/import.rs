@@ -1477,13 +1477,14 @@ mod tests {
     fn should_leave_the_credential_out_of_the_export() {
         let (_a, conn) = populated();
         let token = "ghp_fixture_secret_token";
-        account::set_token_expires_at(&conn, Some("2027-01-01T00:00:00Z")).unwrap();
+        // A past date, so the export's own `exportedAt` never matches it.
+        account::set_token_expires_at(&conn, Some("2001-02-03T00:00:00Z")).unwrap();
 
         let text = String::from_utf8(export_bytes(&conn, prefs())).unwrap();
 
         assert!(!text.contains(token));
         assert!(!text.contains("\"token"));
-        assert!(!text.contains("2027-01-01"));
+        assert!(!text.contains("2001-02-03"));
     }
 
     #[test]

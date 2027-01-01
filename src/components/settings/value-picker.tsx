@@ -1,5 +1,5 @@
 import { TriangleDownIcon } from '@primer/octicons-react';
-import { ActionList, ActionMenu, Button, SelectPanel, Spinner, Stack } from '@primer/react';
+import { ActionList, ActionMenu, Button, Label, SelectPanel, Spinner, Stack } from '@primer/react';
 import { FeatureFlags } from '@primer/react/experimental';
 import { useEffect, useMemo, useState, type ComponentPropsWithoutRef, type ReactNode } from 'react';
 import type { AutoDoneFilterChoices } from '../../ipc/bindings/AutoDoneFilterChoices';
@@ -101,7 +101,12 @@ type PickerItem = {
   groupId?: string;
   disabled?: boolean;
   selected?: undefined;
+  description?: string;
+  descriptionVariant?: 'inline';
 };
+
+// Primer types a description as text, and it is the only slot beside an item's name. It renders any node.
+const BOT_LABEL = (<Label variant="secondary">Bot</Label>) as unknown as string;
 
 const SEARCH_LABELS: Record<SearchKind, string> = {
   author: 'Search or type a login',
@@ -116,7 +121,15 @@ function authorItem(kind: 'person' | 'bot', login: string, avatarUrl: string): P
     text: login,
     groupId: 'people',
     leadingVisual: kind === 'bot' ? () => <BotLogo avatarUrl={avatarUrl} /> : () => <OwnerLogo avatarUrl={avatarUrl} square={false} />,
+    ...(kind === 'bot' ? { description: BOT_LABEL, descriptionVariant: 'inline' as const } : {}),
   };
+}
+
+/** A repository, or all of an owner's, behind the owner's logo. */
+function repositoryItem(id: string, text: string, choices: AutoDoneFilterChoices): PickerItem {
+  const owner = splitId(id).name.split('/')[0];
+  const known = choices.owners.find(({ login }) => login.toLowerCase() === owner);
+  return { id, text, leadingVisual: () => <OwnerLogo avatarUrl={known?.avatarUrl ?? ''} square={known?.isOrganization ?? true} /> };
 }
 
 /** Everything the stored threads offer for a field, and every chosen value they don't. */
@@ -126,7 +139,7 @@ function knownItems(field: SearchKind, choices: AutoDoneFilterChoices, values: s
     offered = choices.labels.map((label) => ({ id: `label:${label.toLowerCase()}`, text: label }));
   } else if (field === 'repository') {
     const owners = choices.repositories.map((repository) => repository.split('/')[0]);
-    offered = [...owners.map((owner) => ({ id: `owner:${owner.toLowerCase()}`, text: `${owner}/*` })), ...choices.repositories.map((repository) => ({ id: `repo:${repository.toLowerCase()}`, text: repository }))].sort((a, b) =>
+    offered = [...owners.map((owner) => repositoryItem(`owner:${owner.toLowerCase()}`, `${owner}/*`, choices)), ...choices.repositories.map((repository) => repositoryItem(`repo:${repository.toLowerCase()}`, repository, choices))].sort((a, b) =>
       a.text.localeCompare(b.text)
     );
   } else {
@@ -138,7 +151,13 @@ function knownItems(field: SearchKind, choices: AutoDoneFilterChoices, values: s
     .filter((id) => !items.has(id))
     .forEach((id) => {
       const { kind, name } = splitId(id);
-      items.set(id, kind === 'person' || kind === 'bot' ? authorItem(kind, name, '') : { id, text: valueName(field, id, choices) });
+      if (kind === 'person' || kind === 'bot') {
+        items.set(id, authorItem(kind, name, ''));
+      } else if (field === 'repository') {
+        items.set(id, repositoryItem(id, valueName(field, id, choices), choices));
+      } else {
+        items.set(id, { id, text: valueName(field, id, choices) });
+      }
     });
   return items;
 }

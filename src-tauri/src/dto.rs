@@ -327,8 +327,20 @@ pub struct AutoDoneFilterChoices {
     pub labels: Vec<String>,
     /// `owner/name`.
     pub repositories: Vec<String>,
+    /// The owners of `repositories`.
+    pub owners: Vec<AutoDoneFilterOwnerChoice>,
     /// Who opened the threads, other than the user.
     pub authors: Vec<AutoDoneFilterAuthorChoice>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct AutoDoneFilterOwnerChoice {
+    pub login: String,
+    /// Empty until a sync stores it.
+    pub avatar_url: String,
+    pub is_organization: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]

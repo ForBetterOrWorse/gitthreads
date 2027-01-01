@@ -201,22 +201,8 @@ export function draftSubject(draft: DraftRow[]): string {
   return PLURALS[subjectNoun(draft)];
 }
 
-/** "a", "a or b", or "a, b, or c". */
-function orList(items: string[]): string {
-  if (items.length < 3) {
-    return items.join(' or ');
-  }
-  return `${items.slice(0, -1).join(', ')}, or ${items[items.length - 1]}`;
-}
-
-/**
- * Which matches the rule leaves in the inbox. `ended` stops before the name of the group that lists them, which
- * the form sets apart. With both, each is a list item. With one, it is a sentence without its period.
- */
-export type StillShown = { open: string; ended: string } | { open: string; ended: null } | { open: null; ended: string };
-
-/** What a complete draft does, and which of its matches the user still sees. */
-export function describeDraft(draft: DraftRow[]): { effect: string; stillShown: StillShown } {
+/** What saving a complete draft does. */
+export function describeDraft(draft: DraftRow[]): string {
   const noun = subjectNoun(draft);
   const statuses = STATUSES.filter((status) => valuesOf(draft, 'status').includes(status));
   const authors = valuesOf(draft, 'author');
@@ -241,28 +227,7 @@ export function describeDraft(draft: DraftRow[]): { effect: string; stillShown: 
     sentences.push('Your merged pull requests are hidden only after their branch is deleted.');
   }
 
-  return { effect: sentences.join(' '), stillShown: describeStillShown(noun, statuses, onlyYou) };
-}
-
-/** Which matches stay: open ones that ask something of the user, and ended ones with a listed mention. */
-function describeStillShown(noun: Noun, statuses: string[], onlyYou: boolean): StillShown {
-  const canBe = (status: string) => statuses.length === 0 || statuses.includes(status);
-  const ended = [...(noun !== 'issue' && canBe('merged') ? ['merged'] : []), ...(canBe('closed') ? ['closed'] : [])];
-  const canBeOpen = ['new', 'open', 'draft'].some(canBe);
-  if (!canBeOpen) {
-    return { open: null, ended: `This rule won't mark ${PLURALS[noun]} as done while they're listed in` };
-  }
-  // Nobody is asked to review an issue, or their own pull request.
-  const reviews = noun !== 'issue' && !onlyYou;
-  const reasons = orList(['mention you', ...(reviews ? ['request your review'] : []), 'are assigned to you']);
-  if (ended.length === 0) {
-    return { open: `This rule won't mark ${PLURALS[noun]} as done if they ${reasons}`, ended: null };
-  }
-  const endedStatuses = ended.join(' or ');
-  return {
-    open: `Open ${PLURALS[noun]} that ${reasons}`,
-    ended: `${endedStatuses[0].toUpperCase()}${endedStatuses.slice(1)} ones still listed in`,
-  };
+  return sentences.join(' ');
 }
 
 /** How many threads in the app a complete draft matches. */

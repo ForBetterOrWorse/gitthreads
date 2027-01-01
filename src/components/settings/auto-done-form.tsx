@@ -12,7 +12,7 @@ import { checkAutoDoneOverlaps, countAutoDoneMatches, saveAutoDoneRule } from '.
 import { AUTO_DONE_RULE_EXISTS, AUTO_DONE_RULE_SAVE_FAILED, describeAutoDoneCovered, describeAutoDoneOverlap, type ExistingRulesText } from '../feedback/github-errors';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
 import { Title } from '../title';
-import { conditionsFromDraft, describeDraft, describeMatches, draftProblems, draftSubject, emptyRow, isComplete, replaceRow, type DraftRow, type StillShown } from './auto-done-draft';
+import { conditionsFromDraft, describeDraft, describeMatches, draftProblems, draftSubject, emptyRow, isComplete, replaceRow, type DraftRow } from './auto-done-draft';
 import styles from './auto-done-form.module.css';
 import { describeAutoDoneRule, sentenceText } from './auto-done-sentence';
 import { ConditionRow } from './condition-row';
@@ -54,33 +54,6 @@ function askOverlaps({ id, conditions }: OverlapQuestion): Promise<number[]> {
 
 /** Why saving failed: a message, or the id of the rule that already covers the draft. */
 type SaveError = { text: string } | { coveredBy: number };
-
-/** The matches that stay in the inbox: a list when both open and ended ones can, else one sentence. */
-function StillShownText({ open, ended }: StillShown) {
-  const listedIn = (
-    <>
-      {ended} <Text weight="semibold">Mentioned you</Text>
-    </>
-  );
-  if (open === null || ended === null) {
-    return (
-      <Text as="p" size="medium" className={styles.line}>
-        {open ?? listedIn}.
-      </Text>
-    );
-  }
-  return (
-    <div>
-      <Text as="p" size="medium" className={styles.line}>
-        This rule won't mark these as done:
-      </Text>
-      <ul className={styles.stillShown}>
-        <li>{open}</li>
-        <li>{listedIn}</li>
-      </ul>
-    </div>
-  );
-}
 
 type AutoDoneFormProps = {
   /** The rule being edited, or `null` for a new one. */
@@ -221,13 +194,10 @@ export function AutoDoneForm({ ruleId, rules, initialRows, choices, onSaved, onC
           </InlineMessage>
         ) : null}
         {description ? (
-          <Stack gap="condensed">
-            <Text as="p" size="medium" className={styles.line}>
-              {count === null ? null : `${describeMatches(rows, count)} `}
-              {description.effect}
-            </Text>
-            <StillShownText {...description.stillShown} />
-          </Stack>
+          <Text as="p" size="medium" className={styles.line}>
+            {count === null ? null : `${describeMatches(rows, count)} `}
+            {description}
+          </Text>
         ) : null}
         {coveredText ? <ExistingRulesBanner variant="critical" text={coveredText} rules={covering} choices={choices} /> : overlapText ? <ExistingRulesBanner variant="warning" text={overlapText} rules={overlapping} choices={choices} /> : null}
         <Stack direction="horizontal" align="center" gap="condensed" wrap="wrap">

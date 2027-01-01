@@ -23,17 +23,17 @@ import { SettingSaveError } from './setting-save-error';
 
 const INTRO = [
   'Choose which issues and pull requests to mark as done automatically.',
-  "When an issue or pull request meets a rule's conditions, it's marked as done on GitHub and hidden in GitThreads. A rule takes effect only for activity that happens after you turn it on.",
+  "When an issue or pull request meets a rule's conditions, it's marked as done on GitHub and hidden in GitThreads, regardless of new updates.",
+  'A rule takes effect only for activity that happens after you turn it on.',
 ];
 
-/** The description runs on into "unless it has a mention of you that's still in Mentioned you.", because that holds for every suggestion. */
 type Suggestion = { name: string; description: string; conditions: AutoDoneFilterConditions };
 
 /** The name is plain text, so a suggestion doesn't look like a saved rule. */
 const SUGGESTIONS: Suggestion[] = [
   {
     name: 'Merged or closed pull requests authored by bots',
-    description: "When a pull request from a bot, such as Dependabot, is merged or closed, it's marked as done",
+    description: "When a pull request from a bot, such as Dependabot, is merged or closed, it's marked as done.",
     conditions: {
       match: 'all',
       conditions: [
@@ -45,7 +45,7 @@ const SUGGESTIONS: Suggestion[] = [
   },
   {
     name: 'Merged or closed pull requests authored by other people',
-    description: "When someone else's pull request is merged or closed, it's marked as done",
+    description: "When someone else's pull request is merged or closed, it's marked as done.",
     conditions: {
       match: 'all',
       conditions: [
@@ -57,7 +57,7 @@ const SUGGESTIONS: Suggestion[] = [
   },
   {
     name: 'Merged pull requests authored by you',
-    description: "After your pull request is merged, it stays in your inbox until its branch is deleted. Then it's marked as done",
+    description: "After your pull request is merged and its branch is deleted, it's marked as done.",
     conditions: {
       match: 'all',
       conditions: [
@@ -68,6 +68,28 @@ const SUGGESTIONS: Suggestion[] = [
     },
   },
 ];
+
+/** What keeps a matching thread in the inbox, whichever rule matches it. */
+function Exceptions() {
+  const leadId = useId();
+  return (
+    <Stack gap="tight">
+      <Text id={leadId} as="p" size="medium" className={styles.line}>
+        Even when a thread matches a rule, it isn't marked as done if:
+      </Text>
+      <ul aria-labelledby={leadId} className={styles.exceptions}>
+        <li>
+          It's still in <Text weight="semibold">Mentioned you</Text>.
+        </li>
+        <li>It has a reminder.</li>
+        <li>
+          Its status isn't merged or closed, and it's still in <Text weight="semibold">Requested your review</Text> or <Text weight="semibold">Assigned you</Text>.
+        </li>
+        <li>It's your merged pull request, and its branch still exists.</li>
+      </ul>
+    </Stack>
+  );
+}
 
 // Selectors rather than elements, because Add rule and an edited rule's button leave the page while the form is open.
 const ADD_BUTTON = '[data-auto-done-add]';
@@ -190,7 +212,7 @@ function SuggestionRow({ name, description, addFailed, onAdd }: SuggestionRowPro
           <Stack gap="tight">
             <Text size="medium">{name}</Text>
             <Text id={descriptionId} size="small" className={styles.suggestionDescription}>
-              {description} unless it has a mention of you that's still in <Text weight="semibold">Mentioned you</Text>.
+              {description}
             </Text>
           </Stack>
         </Stack.Item>
@@ -341,7 +363,10 @@ export function AutoDoneSettings({ headingRef }: AutoDoneSettingsProps) {
 
   return (
     <Stack gap="spacious">
-      <SectionIntro paragraphs={INTRO} />
+      <Stack gap="condensed">
+        <SectionIntro paragraphs={INTRO} />
+        <Exceptions />
+      </Stack>
       {choices ? (
         <Stack gap={addingRule ? 'spacious' : 'normal'}>
           {rules.length > 0 ? (

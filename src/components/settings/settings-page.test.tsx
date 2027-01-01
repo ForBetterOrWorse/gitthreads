@@ -123,7 +123,7 @@ describe('SettingsPage', () => {
 
   it('should open the Auto-done page from the sidebar', async () => {
     const user = userEvent.setup();
-    installTauriMocks({ get_auto_done_rules: () => [], get_auto_done_choices: () => ({ labels: [], repositories: [], authors: [] }) });
+    installTauriMocks({ get_auto_done_rules: () => [], get_auto_done_choices: () => ({ labels: [], repositories: [], owners: [], authors: [] }) });
     render(<SettingsPage onBack={closeSettings} />);
 
     await user.click(within(screen.getByRole('navigation', { name: 'Settings sections' })).getByRole('treeitem', { name: 'Auto-done' }));

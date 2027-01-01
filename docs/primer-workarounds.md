@@ -248,6 +248,19 @@ Confirmed by reading the source of 38.49.0 and 38.50.0 on 2026-12-22. Upstream: 
 - **Recheck:** pass `keybindingHint` directly, then run `pnpm typecheck`.
 - **If fixed:** pass the prop directly and remove `CLEAR_HINT`.
 
+## Lists
+
+### A `SelectPanel` item's description is typed as text
+
+- **Primer:** an item's `description` is the only slot right beside its name, and its type is `string`. `trailingVisual` sits at the far end of the row.
+- **Without the workaround:** the Bot label in the author list of an Auto-done rule can't be passed without a type error.
+- **Workaround:** `BOT_LABEL` in `src/components/settings/value-picker.tsx` casts the `Label` to `string`. Primer renders it as any node.
+- **Kind:** missing option.
+- **Confirmed:** 38.49.0, 2027-01-01.
+- **Upstream:** not searched.
+- **Recheck:** remove the cast, then run `pnpm typecheck`.
+- **If fixed:** pass the `Label` directly.
+
 ## Tests only
 
 `src/test/setup.ts` stubs `scrollIntoView` for `TreeView` and the Popover API for `Tooltip`. jsdom lacks both, so the stubs depend on jsdom, not on a Primer fix.

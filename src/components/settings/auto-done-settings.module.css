@@ -45,6 +45,11 @@
   line-height: var(--base-size-24);
 }
 
+.exceptions {
+  margin: 0;
+  padding-inline-start: var(--base-size-24);
+}
+
 .empty {
   margin: 0;
 }

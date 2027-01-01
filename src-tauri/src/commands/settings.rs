@@ -13,9 +13,10 @@ use crate::db::permissions;
 use crate::diagnostics::event::DbOp;
 use crate::dto::{
     AlertRule, AlertScope, AuthMethod, AutoDoneFilter, AutoDoneFilterAuthorChoice,
-    AutoDoneFilterAuthorKind, AutoDoneFilterChoices, AutoDoneFilterConditions, AutoDoneFilterSave,
-    BotLookup, CanonicalAutoDoneFilter, DeviceCode, DeviceSignInFailure, ProjectScopeStatus,
-    ReadProjectChangesSettings, SessionStatus, SignInError, StorageCause, validate_bot_login,
+    AutoDoneFilterAuthorKind, AutoDoneFilterChoices, AutoDoneFilterConditions,
+    AutoDoneFilterOwnerChoice, AutoDoneFilterSave, BotLookup, CanonicalAutoDoneFilter, DeviceCode,
+    DeviceSignInFailure, ProjectScopeStatus, ReadProjectChangesSettings, SessionStatus,
+    SignInError, StorageCause, validate_bot_login,
 };
 use crate::error::AppError;
 use crate::github::bots;
@@ -346,6 +347,20 @@ fn read_auto_done_choices(conn: &Connection) -> rusqlite::Result<AutoDoneFilterC
         conn,
         "SELECT repo_full_name FROM thread ORDER BY repo_full_name",
     )?;
+    let owners = conn
+        .prepare(
+            "SELECT repo_owner, MAX(repo_owner_avatar_url), MAX(owner_type = 'Organization')
+             FROM thread
+             GROUP BY repo_owner COLLATE NOCASE",
+        )?
+        .query_map([], |row| {
+            Ok(AutoDoneFilterOwnerChoice {
+                login: row.get(0)?,
+                avatar_url: row.get(1)?,
+                is_organization: row.get(2)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     // One login is one GitHub account, so any of its threads has the right avatar.
     let mut authors = conn
         .prepare(
@@ -374,6 +389,7 @@ fn read_auto_done_choices(conn: &Connection) -> rusqlite::Result<AutoDoneFilterC
     Ok(AutoDoneFilterChoices {
         labels,
         repositories,
+        owners,
         authors,
     })
 }
@@ -550,7 +566,7 @@ mod tests {
             (
                 "1",
                 r#"author_login = 'Zed', author_avatar_url = 'https://avatars/zed',
-                   labels = '["bug","Étude"]'"#,
+                   labels = '["bug","Étude"]', repo_owner_avatar_url = 'https://avatars/acme'"#,
             ),
             (
                 "2",
@@ -591,6 +607,14 @@ mod tests {
         );
         assert_eq!(choices.labels, ["Area", "Bug", "Étude"]);
         assert_eq!(choices.repositories, ["acme/Api", "Acme/Web"]);
+        assert_eq!(
+            choices.owners,
+            [AutoDoneFilterOwnerChoice {
+                login: "Acme".to_owned(),
+                avatar_url: "https://avatars/acme".to_owned(),
+                is_organization: true,
+            }]
+        );
     }
 
     #[test]
