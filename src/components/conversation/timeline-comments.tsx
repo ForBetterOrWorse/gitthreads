@@ -229,7 +229,6 @@ function ThreadComment({ entry, focusId = null, isFirstNew = false }: { entry: C
           inThread
           header={
             <div className={styles.threadHeader}>
-              <Avatar loading="lazy" className={styles.threadHeaderAvatar} src={sizedAvatarUrl(author.avatarUrl)} size={24} alt="" />
               <AccountName login={author.login} isBot={author.isBot} /> <RelativeTime date={new Date(entry.createdAt)} />
               <EditedMark entry={entry} />
               <HeaderTag author={author} />

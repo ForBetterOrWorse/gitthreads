@@ -3136,6 +3136,8 @@ export const MOCK_CASES_REPO = 'mock-org/mock-cases';
 type MockCaseType = 'Issue' | 'PullRequest' | 'Discussion' | 'Commit' | 'Release' | 'CheckSuite';
 
 interface MockCase {
+  /** A discussion comment with a minimized reply between two plain ones. */
+  minimizedReply?: true;
   /** The issue or pull request number, and the source of the thread id. Fixed per case, so a case keeps its thread id when cases are added. */
   number: number;
   title: string;
@@ -3284,6 +3286,7 @@ const manyLabels = ['bug', ...repositoryLabels];
  * latest work is the first of the cases. Each title names the request it is about and the case.
  */
 const mockCases: readonly MockCase[] = [
+  { number: 61, title: 'Conversation: hidden reply between two replies', type: 'Discussion', minimizedReply: true },
   { number: 60, title: 'Conversation: links', type: 'Issue', links: true },
   { number: 59, title: 'Conversation: edited comments', type: 'Issue', editedComments: true },
   { ...REVIEWERS_CASE, type: 'PullRequest', details: 'reviewers' },
@@ -3358,7 +3361,10 @@ const protectionDescriptions: Record<MockBranchProtection, string> = {
   ruleset: "A ruleset forbids deleting this merged pull request's branch, so the app offers no Delete branch.",
 };
 
-function mockCaseDescription({ failure, branchChange, protection, unreadableReference, deletable, closedUnmerged, labels, codeBlocks: hasCodeBlocks, unreportedChecks, stack, details, editedComments, links }: MockCase): string {
+function mockCaseDescription({ failure, branchChange, protection, unreadableReference, deletable, closedUnmerged, labels, codeBlocks: hasCodeBlocks, unreportedChecks, stack, details, editedComments, links, minimizedReply }: MockCase): string {
+  if (minimizedReply) {
+    return 'One comment has three replies, and the middle one is minimized.';
+  }
   if (editedComments) {
     return 'This description was edited. So were two of the three comments, one by its author and one by someone else.';
   }
@@ -3507,6 +3513,16 @@ function editedCaseComments({ self, other, createdAt, updatedAt }: MockCaseConte
   ];
 }
 
+function minimizedReplyComments({ self, other, createdAt }: MockCaseContext): MockDiscussionComment[] {
+  const comment = (name: string, author: MockAuthor, text: string): MockComment => ({ id: `DC_mock_case_minimized_${name}`, author, createdAt, ...paragraph(text) });
+  return [
+    {
+      ...comment('parent', other, 'Should the next release include the new sync?'),
+      replies: [comment('before', self, 'I can take a look tomorrow.'), { ...comment('hidden', other, 'This one is not worth reading.'), minimized: { reason: 'abuse' } }, comment('after', self, 'Rebased and pushed, please take another look.')],
+    },
+  ];
+}
+
 /** The conversation of a case and its notification's subject URL, as GitHub gives each type. */
 function mockCaseSubject(mockCase: MockCase, context: MockCaseContext): { conversation: MockConversation; subjectUrl: string | null } {
   const { number, title, type, labels = [] } = mockCase;
@@ -3551,7 +3567,20 @@ function mockCaseSubject(mockCase: MockCase, context: MockCaseContext): { conver
       return { conversation: mockCasePullRequest(mockCase, context), subjectUrl: `${api}/pulls/${number}` };
     case 'Discussion':
       return {
-        conversation: { kind: 'discussion', title, number, closed: false, htmlUrl: `${repo.html_url}/discussions/${number}`, body, bodyHtml, author: other, createdAt, updatedAt, labels, comments: [] },
+        conversation: {
+          kind: 'discussion',
+          title,
+          number,
+          closed: false,
+          htmlUrl: `${repo.html_url}/discussions/${number}`,
+          body,
+          bodyHtml,
+          author: other,
+          createdAt,
+          updatedAt,
+          labels,
+          comments: mockCase.minimizedReply ? minimizedReplyComments(context) : [],
+        },
         subjectUrl: null,
       };
     case 'Commit': {
