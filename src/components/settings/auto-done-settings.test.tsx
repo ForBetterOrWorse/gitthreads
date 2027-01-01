@@ -42,7 +42,7 @@ describe('AutoDoneSettings', () => {
     useSessionStore.setState({ session: { status: 'signedIn', account: { id: 1, login: 'octocat', avatarUrl: '' }, authMethod: 'pat', tokenExpiresAt: null, mockMode: true } });
     installTauriMocks({
       get_auto_done_rules: () => stored,
-      get_auto_done_choices: () => ({ labels: [], repositories: [], authors: [] }),
+      get_auto_done_choices: () => ({ labels: [], repositories: [], owners: [], authors: [] }),
       set_auto_done_rule_enabled: (args) => {
         if (failing) {
           throw new Error('disk full');

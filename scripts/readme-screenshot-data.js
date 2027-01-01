@@ -347,7 +347,7 @@
     rule(4, true, is('repository', { repo: 'larkmoor/docs' }), is('author', { group: 'people' }), is('type', 'issue'), is('status', 'closed')),
     rule(5, false, is('label', 'dependencies'), is('author', { group: 'bots' }), is('type', 'issue'), is('status', 'closed')),
   ];
-  overrides.get_auto_done_choices = () => ({ labels: ['dependencies'], repositories: ['larkmoor/api', 'larkmoor/docs', 'larkmoor/web-app'], authors: [] });
+  overrides.get_auto_done_choices = () => ({ labels: ['dependencies'], repositories: ['larkmoor/api', 'larkmoor/docs', 'larkmoor/web-app'], owners: [{ login: 'larkmoor', avatarUrl: avatar('larkmoor'), isOrganization: true }], authors: [] });
   const groups = ['bookmarked', 'need-attention', 'your-prs', 'your-issues', 'repositories', 'reminders'];
   const categories = ['mention', 'team-mention', 'review-requested', 'team-review-requested', 'assign', 'approval-requested', 'security-alert'];
   state.alertRules = [...groups.map((key) => ({ scope: 'group', key, enabled: true })), ...categories.map((key) => ({ scope: 'category', key, enabled: key !== 'team-review-requested' }))];

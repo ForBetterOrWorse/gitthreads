@@ -4,7 +4,7 @@ import type { AutoDoneFilterChoices } from '../../ipc/bindings/AutoDoneFilterCho
 import type { AutoDoneFilterCondition } from '../../ipc/bindings/AutoDoneFilterCondition';
 import { describeAutoDoneRule, sentenceText } from './auto-done-sentence';
 
-const NO_CHOICES: AutoDoneFilterChoices = { labels: [], repositories: [], authors: [] };
+const NO_CHOICES: AutoDoneFilterChoices = { labels: [], repositories: [], owners: [], authors: [] };
 
 function by(...values: AutoDoneFilterAuthorValue[]): AutoDoneFilterCondition {
   return { field: 'author', op: 'any', values };
@@ -93,6 +93,7 @@ describe('describeAutoDoneRule', () => {
   const CHOICES: AutoDoneFilterChoices = {
     labels: ['WIP'],
     repositories: ['Acme/Web'],
+    owners: [],
     authors: [
       { kind: 'person', login: 'OctoCat', avatarUrl: '' },
       { kind: 'bot', login: 'Renovate', avatarUrl: '' },

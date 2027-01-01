@@ -62,6 +62,7 @@ describe('the Auto-done rule form', () => {
       get_auto_done_choices: () => ({
         labels: ['bugfix', 'Deps', 'stale'],
         repositories: ['Acme/web'],
+        owners: [],
         authors: [
           { kind: 'bot', login: 'dependabot', avatarUrl: '' },
           { kind: 'person', login: 'Hubot', avatarUrl: '' },

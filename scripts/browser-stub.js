@@ -428,7 +428,7 @@
     fetch_comment_revisions: () => ({ revisions: [], hasOriginal: false }),
     get_read_project_changes: () => ({ enabled: false, turnedOffByApp: false, scopeStatus: 'missing' }),
     get_auto_done_rules: () => structuredClone(state.autoDoneRules),
-    get_auto_done_choices: () => ({ labels: [], repositories: [], authors: [] }),
+    get_auto_done_choices: () => ({ labels: [], repositories: [], owners: [], authors: [] }),
     queued_action_count: () => 0,
     set_zoom: () => undefined,
     count_auto_done_matches: () => 2,

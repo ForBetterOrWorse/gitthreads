@@ -125,6 +125,13 @@ function authorItem(kind: 'person' | 'bot', login: string, avatarUrl: string): P
   };
 }
 
+/** A repository, or all of an owner's, behind the owner's logo. */
+function repositoryItem(id: string, text: string, choices: AutoDoneFilterChoices): PickerItem {
+  const owner = splitId(id).name.split('/')[0];
+  const known = choices.owners.find(({ login }) => login.toLowerCase() === owner);
+  return { id, text, leadingVisual: () => <OwnerLogo avatarUrl={known?.avatarUrl ?? ''} square={known?.isOrganization ?? true} /> };
+}
+
 /** Everything the stored threads offer for a field, and every chosen value they don't. */
 function knownItems(field: SearchKind, choices: AutoDoneFilterChoices, values: string[]): Map<string, PickerItem> {
   let offered: PickerItem[];
@@ -132,7 +139,7 @@ function knownItems(field: SearchKind, choices: AutoDoneFilterChoices, values: s
     offered = choices.labels.map((label) => ({ id: `label:${label.toLowerCase()}`, text: label }));
   } else if (field === 'repository') {
     const owners = choices.repositories.map((repository) => repository.split('/')[0]);
-    offered = [...owners.map((owner) => ({ id: `owner:${owner.toLowerCase()}`, text: `${owner}/*` })), ...choices.repositories.map((repository) => ({ id: `repo:${repository.toLowerCase()}`, text: repository }))].sort((a, b) =>
+    offered = [...owners.map((owner) => repositoryItem(`owner:${owner.toLowerCase()}`, `${owner}/*`, choices)), ...choices.repositories.map((repository) => repositoryItem(`repo:${repository.toLowerCase()}`, repository, choices))].sort((a, b) =>
       a.text.localeCompare(b.text)
     );
   } else {
@@ -144,7 +151,13 @@ function knownItems(field: SearchKind, choices: AutoDoneFilterChoices, values: s
     .filter((id) => !items.has(id))
     .forEach((id) => {
       const { kind, name } = splitId(id);
-      items.set(id, kind === 'person' || kind === 'bot' ? authorItem(kind, name, '') : { id, text: valueName(field, id, choices) });
+      if (kind === 'person' || kind === 'bot') {
+        items.set(id, authorItem(kind, name, ''));
+      } else if (field === 'repository') {
+        items.set(id, repositoryItem(id, valueName(field, id, choices), choices));
+      } else {
+        items.set(id, { id, text: valueName(field, id, choices) });
+      }
     });
   return items;
 }
