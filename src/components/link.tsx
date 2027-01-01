@@ -9,6 +9,9 @@ import styles from './link.module.css';
  * - `inline`: inside running text. Accent color, underlined, with no underline on hover.
  * - `text`: what a timeline event names, such as `#12`. Default text color, underlined, accent color on hover.
  * - `muted`: secondary, such as a commit hash. Muted text, underlined, accent color on hover.
+ *
+ * GitHub's own pages disagree on hover: its issue pages remove the underline from links that aren't blue. The looks follow Primer's
+ * code instead: its `Link.module.css` for blue links, and the `WithActions` story of `Timeline` for the rest.
  */
 export type LinkVariant = 'standalone' | 'inline' | 'text' | 'muted';
 
