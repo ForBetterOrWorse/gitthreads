@@ -1645,4 +1645,5 @@ pub fn normalize_release(
 }
 
 #[cfg(test)]
+#[path = "normalize_tests.rs"]
 mod tests;

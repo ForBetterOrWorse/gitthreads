@@ -1188,4 +1188,5 @@ async fn fetch_and_store(
 }
 
 #[cfg(test)]
+#[path = "fetch_tests.rs"]
 pub(super) mod tests;

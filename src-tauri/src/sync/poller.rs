@@ -1774,4 +1774,5 @@ pub async fn run(
 }
 
 #[cfg(test)]
+#[path = "poller_tests.rs"]
 mod tests;
