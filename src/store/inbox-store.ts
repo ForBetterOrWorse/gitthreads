@@ -11,7 +11,7 @@ import { isWholeThread } from '../inbox/home-of';
 import { hasReminder } from '../inbox/reminder-state';
 import { isItemUnread, itemKey, parseItemKey, resolveItem, selectItems, showsDone, type ListItem } from '../inbox/select-items';
 import { buildNavTree } from '../inbox/build-nav-tree';
-import { isNavShown } from '../inbox/sidebar-rows';
+import { isNavShown, shownCategories } from '../inbox/sidebar-rows';
 import { describeLocalFailure, describeReminderFailure, type Noun } from '../components/feedback/github-errors';
 import { usePreferencesStore } from './preferences-store';
 import { useRestoreStore } from './restore-store';
@@ -467,7 +467,7 @@ async function execute(kind: TriageKind, targets: Target[], threads: Thread[]): 
 }
 
 function inboxItems(threads: Thread[]): ListItem[] {
-  return selectItems(threads, { nav: { kind: 'inbox' }, filters: NO_FILTERS, query: '', scope: 'view' });
+  return selectItems(threads, { nav: { kind: 'inbox' }, filters: NO_FILTERS, query: '', scope: 'view', categories: [] });
 }
 
 /** The ids of a thread's attention events. A new mention or request can arrive without moving the thread's `activityAt`. */
@@ -821,7 +821,8 @@ function applyToSnapshots(apply: (threads: Thread[]) => Thread[]) {
 function deselectUnlisted(rowKey: string) {
   const view = useViewStore.getState();
   const { threads, pending, doneThreads } = useInboxStore.getState();
-  const listed = new Set(selectItems(listRows(threads, pending, doneThreads, view), view).map((item) => item.key));
+  const categories = shownCategories(usePreferencesStore.getState().sidebarRows);
+  const listed = new Set(selectItems(listRows(threads, pending, doneThreads, view), { ...view, categories }).map((item) => item.key));
   const kept = [...view.selection].filter((key) => parseItemKey(key).rowKey !== rowKey || listed.has(key));
   if (kept.length < view.selection.size) {
     view.setSelection(new Set(kept));

@@ -1,17 +1,19 @@
 import { describeNewUpdatesRefusal } from '../components/feedback/github-errors';
 import type { Thread } from '../ipc/bindings/Thread';
 import { listRows, useInboxStore, type TriageKind, type TriageOptions } from '../store/inbox-store';
+import { usePreferencesStore } from '../store/preferences-store';
 import { useViewStore } from '../store/view-store';
 import { unavailableReasonNow } from './github-availability';
 import { isWholeThread } from './home-of';
 import { loadHeldItems } from './load-held-items';
 import { parseItemKey, selectItems, type ListItem } from './select-items';
+import { shownCategories } from './sidebar-rows';
 
 /** The items the list shows right now, with optimistic edits applied. */
 export function currentItems(): ListItem[] {
   const { threads, pending, doneThreads } = useInboxStore.getState();
   const view = useViewStore.getState();
-  return selectItems(listRows(threads, pending, doneThreads, view), { nav: view.nav, filters: view.filters, query: view.query, scope: view.scope });
+  return selectItems(listRows(threads, pending, doneThreads, view), { nav: view.nav, filters: view.filters, query: view.query, scope: view.scope, categories: shownCategories(usePreferencesStore.getState().sidebarRows) });
 }
 
 /**

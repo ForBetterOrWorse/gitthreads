@@ -1,6 +1,6 @@
 import type { AttentionCategory } from '../ipc/bindings/AttentionCategory';
 import type { Thread } from '../ipc/bindings/Thread';
-import { countsTowardUnread, homeOf, isThreadUnread } from './home-of';
+import { homeOf, isThreadUnread } from './home-of';
 import { reminderState } from './reminder-state';
 
 /** `avatarUrl` is empty until a sync has stored the owner's logo for one of the owner's threads. */
@@ -10,7 +10,7 @@ export type OwnerNode = { login: string; avatarUrl: string; square: boolean; unr
 export type NavTree = {
   /** Unread threads in Inbox, which shows each thread once. The dock badge counts the same. */
   inboxUnread: number;
-  attention: { unread: number; categories: Record<AttentionCategory, number> };
+  attention: { categories: Record<AttentionCategory, number> };
   bookmarkedUnread: number;
   /** Whether any thread, Done or not, has a reminder. */
   hasReminders: boolean;
@@ -49,7 +49,6 @@ function byName(a: RepoNode, b: RepoNode): number {
  */
 export function buildNavTree(threads: Thread[], accountLogin: string | undefined): NavTree {
   const categories: Record<AttentionCategory, number> = { mention: 0, 'team-mention': 0, 'review-requested': 0, 'team-review-requested': 0, assign: 0, 'approval-requested': 0, 'security-alert': 0 };
-  let attentionUnread = 0;
   let inboxUnread = 0;
   let bookmarkedUnread = 0;
   let hasReminders = false;
@@ -74,9 +73,6 @@ export function buildNavTree(threads: Thread[], accountLogin: string | undefined
     for (const item of thread.attention) {
       if (item.unread) {
         categories[item.category] += 1;
-      }
-      if (countsTowardUnread(item)) {
-        attentionUnread += 1;
       }
     }
     if (unread) {
@@ -115,5 +111,5 @@ export function buildNavTree(threads: Thread[], accountLogin: string | undefined
     owner.repos.sort(byName);
   }
 
-  return { inboxUnread, attention: { unread: attentionUnread, categories }, bookmarkedUnread, hasReminders, remindersDue, authored, owners };
+  return { inboxUnread, attention: { categories }, bookmarkedUnread, hasReminders, remindersDue, authored, owners };
 }

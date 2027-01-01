@@ -73,12 +73,13 @@ The sidebar collapses to a narrow strip of icons, for a user who wants the width
 
 Settings, Sidebar, lets the user choose which rows the sidebar shows. A row shows only while it and every row above it are On, as in the Desktop alerts settings.
 
-- **The switches change what the sidebar shows, not what the app holds.** Inbox, Need attention, their counts, the dock badge, and desktop alerts treat a row that is Off as if it were On. Leaving threads out of the app is a different feature, and it would belong in the Rust core, because the counts and alerts come from there.
-- **An owner counts only its repositories that are On.** An owner has no list of its own, so a count that included a hidden repository would lead nowhere. Need attention keeps counting a category that is Off, because its list shows those items.
+- **The switches change what the sidebar and Need attention show, not what the app holds.** Inbox, its count, the dock badge, and desktop alerts treat a row that is Off as if it were On. Leaving threads out of the app is a different feature, and it would belong in the Rust core, because that count, the badge, and alerts come from there.
+- **A category that is Off leaves Need attention:** its items are out of the list and its count, and Need attention being Off does that for every category. Their threads stay in Inbox, and a clicked alert for one opens its thread there. Otherwise a category the user turned off would keep showing as rows that no count includes.
+- **An owner counts only its repositories that are On.** An owner has no list of its own, so a count that included a hidden repository would lead nowhere.
 - **Inbox has no switch.** The app opens there, and lands there when the open list's row is turned off or a clicked alert's thread is gone.
 - **Done starts Off.** Most users don't look back at cleared threads, the palette still finds them, and the row would take space above the repositories.
 - **Reminders has no switch.** Its row shows only while the user has a reminder, so setting and removing reminders already decides it.
-- **The switches are a preference of the webview, not a database table,** because only the UI reads them: the sidebar, and the command palette when it picks where a Done thread opens. The webview keeps one data store per account (`docs/adr/2026-12-02-webview-data-folders.md`), so each account keeps its own choices.
+- **The switches are a preference of the webview, not a database table,** because only the UI reads them: the sidebar, the Need attention list, and the command palette and a clicked alert when they pick where a thread opens. The webview keeps one data store per account (`docs/adr/2026-12-02-webview-data-folders.md`), so each account keeps its own choices.
 
 ### Update types
 

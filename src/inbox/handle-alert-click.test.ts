@@ -6,6 +6,7 @@ import { installTauriMocks } from '../test/tauri-mocks';
 import type { AttentionCategory } from '../ipc/bindings/AttentionCategory';
 import type { Thread } from '../ipc/bindings/Thread';
 import { useInboxStore } from '../store/inbox-store';
+import { usePreferencesStore } from '../store/preferences-store';
 import { useViewStore } from '../store/view-store';
 import { useWindowFocusStore } from '../store/window-focus-store';
 import { handleAlertClick } from './handle-alert-click';
@@ -63,6 +64,7 @@ describe('handleAlertClick', () => {
   beforeEach(() => {
     useInboxStore.setState(useInboxStore.getInitialState(), true);
     useViewStore.setState(useViewStore.getInitialState(), true);
+    usePreferencesStore.setState({ sidebarRows: {} });
     useWindowFocusStore.setState({ focused: true });
   });
 
@@ -77,6 +79,21 @@ describe('handleAlertClick', () => {
     expect(view.openId).toBe('t1:mention');
     expect(view.focusedId).toBe('t1:mention');
     expect(view.query).toBe('');
+  });
+
+  it.each([
+    ['its category', { 'category:mention': false }],
+    ['Need attention', { 'group:need-attention': false }],
+  ])('should open the whole thread in Inbox when the alert is for a mention and %s is Off', (_, sidebarRows) => {
+    usePreferencesStore.setState({ sidebarRows });
+    useInboxStore.setState({ threads: [thread('t1', { attention: [attentionItem('mention')] })] });
+
+    handleAlertClick({ target: { kind: 'thread', threadId: 't1', category: 'mention' } });
+
+    const view = useViewStore.getState();
+    expect(view.nav).toEqual({ kind: 'inbox' });
+    expect(view.openId).toBe('t1');
+    expect(view.focusedId).toBe('t1');
   });
 
   it('should open the repo list when a repo thread desktop alert is clicked', () => {

@@ -7,6 +7,7 @@ import { openItem } from './open-item';
 import { ruleId } from './rule-id';
 import { currentItems } from './run-triage-action';
 import { selectItems, type ListItem } from './select-items';
+import { shownCategories } from './sidebar-rows';
 
 /** The list a thread of the snapshot opens in when the open list doesn't hold it: Inbox until it is Done, then the list its reminder or bookmark keeps it in. */
 function listOf(thread: Thread): NavKey {
@@ -49,13 +50,14 @@ export function openSearchResult(result: Thread, input: OpenInput) {
     focusOpenedContent(input);
     return;
   }
-  const inOpenList = selectItems(threads, { nav: view.nav, filters: NO_FILTERS, query: '', scope: 'view' }).find(isResult);
+  const categories = shownCategories(usePreferencesStore.getState().sidebarRows);
+  const inOpenList = selectItems(threads, { nav: view.nav, filters: NO_FILTERS, query: '', scope: 'view', categories }).find(isResult);
   const nav = inOpenList === undefined ? listOf(thread) : view.nav;
   view.setQuery('');
   view.setNav(nav);
   // The read state filter survives `setNav`, and can hide the row.
   const { filters } = useViewStore.getState();
-  if (!selectItems(threads, { nav, filters, query: '', scope: 'view' }).some(isResult)) {
+  if (!selectItems(threads, { nav, filters, query: '', scope: 'view', categories }).some(isResult)) {
     view.setFilters(NO_FILTERS);
   }
   openItem(inOpenList?.key ?? thread.rowKey, input);

@@ -5,7 +5,7 @@ import type { ThreadAttention } from '../ipc/bindings/ThreadAttention';
 import type { ThreadCheckStatus } from '../ipc/bindings/ThreadCheckStatus';
 import { NO_FILTERS, type ListFilters, type NavKey, type ReadFilter, type StatusFilter } from '../store/view-store';
 import searchFixture from '../test/thread-search-fixture.json';
-import { buildNavTree } from './build-nav-tree';
+import { ATTENTION_ORDER, buildNavTree } from './build-nav-tree';
 import { isItemUnread, itemKey, listNoun, parseItemKey, resolveItem, selectItems, showsRepoName, teamsInList } from './select-items';
 
 let nextId = 0;
@@ -60,7 +60,7 @@ function item(category: AttentionCategory, overrides: Partial<ThreadAttention> =
 }
 
 function select(threads: Thread[], options: Partial<Parameters<typeof selectItems>[1]> = {}): string[] {
-  return selectItems(threads, { nav: { kind: 'inbox' }, filters: NO_FILTERS, query: '', scope: 'view', ...options }).map((entry) => entry.key);
+  return selectItems(threads, { nav: { kind: 'inbox' }, filters: NO_FILTERS, query: '', scope: 'view', categories: ATTENTION_ORDER, ...options }).map((entry) => entry.key);
 }
 
 describe('selectItems', () => {
@@ -90,7 +90,7 @@ describe('selectItems', () => {
       const after = { ...before, attention: [item('mention', { unread: false })] };
 
       for (const thread of [before, after]) {
-        const items = selectItems([thread], { nav: { kind: 'inbox' }, filters: NO_FILTERS, query: '', scope: 'view' });
+        const items = selectItems([thread], { nav: { kind: 'inbox' }, filters: NO_FILTERS, query: '', scope: 'view', categories: ATTENTION_ORDER });
         expect(items.map((entry) => [entry.key, isItemUnread(entry)])).toEqual([[thread.id, true]]);
       }
     });
@@ -130,9 +130,18 @@ describe('selectItems', () => {
       const both = makeThread({ attention: [item('mention'), item('review-requested')] });
       const team = makeThread({ attention: [item('team-mention')] });
 
-      const items = selectItems([both, team], { nav: { kind: 'attention', category: 'review-requested' }, filters: NO_FILTERS, query: '', scope: 'view' });
+      const items = selectItems([both, team], { nav: { kind: 'attention', category: 'review-requested' }, filters: NO_FILTERS, query: '', scope: 'view', categories: ATTENTION_ORDER });
 
       expect(items.map((entry) => [entry.key, entry.attention?.category])).toEqual([[`${both.id}:review-requested`, 'review-requested']]);
+    });
+
+    it('should leave out items of a category that is Off, in the parent view and in its own', () => {
+      const both = makeThread({ attention: [item('mention'), item('team-review-requested')] });
+      const categories: AttentionCategory[] = ['mention'];
+
+      expect(select([both], { nav: { kind: 'attention' }, categories })).toEqual([`${both.id}:mention`]);
+      expect(select([both], { nav: { kind: 'attention', category: 'team-review-requested' }, categories })).toEqual([]);
+      expect(select([both], { categories })).toEqual([both.id]);
     });
 
     it('should leave out Done threads', () => {

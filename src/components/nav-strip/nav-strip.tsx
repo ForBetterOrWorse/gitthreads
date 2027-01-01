@@ -49,10 +49,10 @@ export function NavStrip() {
           {shown.yourPrs ? listButton({ kind: 'authored', subject: 'pr' }, 'Your PRs', tree.authored.prs, ICONS.yourPrs) : null}
           {shown.yourIssues ? listButton({ kind: 'authored', subject: 'issue' }, 'Your issues', tree.authored.issues, ICONS.yourIssues) : null}
           {shown.needAttention ? (
-            <NavStripMenuButton label="Need attention" count={tree.attention.unread} icon={ICONS.needAttention} current={current.kind === 'attention'}>
+            <NavStripMenuButton label="Need attention" count={shown.needAttentionUnread} icon={ICONS.needAttention} current={current.kind === 'attention'}>
               <ActionList.Group>
                 <ActionList.GroupHeading>Need attention</ActionList.GroupHeading>
-                {menuItem({ kind: 'attention' }, 'All items', tree.attention.unread)}
+                {menuItem({ kind: 'attention' }, 'All items', shown.needAttentionUnread)}
                 {shown.categories.map((category) => menuItem({ kind: 'attention', category }, ATTENTION_LABELS[category], tree.attention.categories[category]))}
               </ActionList.Group>
             </NavStripMenuButton>
