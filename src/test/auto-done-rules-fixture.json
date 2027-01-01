@@ -64,6 +64,14 @@
         { "field": "type", "op": "any", "values": ["issue", "pull-request"] },
         { "field": "status", "op": "any", "values": ["closed"] }
       ]
+    },
+    {
+      "match": "all",
+      "conditions": [
+        { "field": "author", "op": "any", "values": [{ "group": "people" }] },
+        { "field": "type", "op": "any", "values": ["issue", "pull-request"] },
+        { "field": "activity", "op": "any", "values": ["team-review-requested"] }
+      ]
     }
   ],
   "refused": [
@@ -166,6 +174,14 @@
       "conditions": [
         { "field": "author", "op": "any", "values": [{ "group": "people" }] },
         { "field": "label", "op": "any", "values": ["stale"] }
+      ]
+    },
+    {
+      "match": "all",
+      "conditions": [
+        { "field": "author", "op": "any", "values": [{ "group": "people" }] },
+        { "field": "type", "op": "any", "values": ["issue", "pull-request"] },
+        { "field": "activity", "op": "none", "values": ["team-mention"] }
       ]
     }
   ]

@@ -22,7 +22,7 @@ import { SettingSection } from './setting-section';
 const INTRO = [
   'Choose which issues and pull requests to mark as done automatically.',
   "When an issue or pull request meets a rule's conditions, it's marked as done on GitHub and hidden in GitThreads, regardless of new updates.",
-  'A rule takes effect only for activity that happens after you turn it on.',
+  'A rule applies only to threads updated after you turn it on.',
 ];
 
 type Suggestion = { name: string; description: string; conditions: AutoDoneFilterConditions };
@@ -77,11 +77,11 @@ function Exceptions() {
       </Text>
       <ul aria-labelledby={leadId} className={styles.exceptions}>
         <li>
-          It's still in <Text weight="semibold">Mentioned you</Text>.
+          It's listed under <Text weight="semibold">Mentioned you</Text>, and you haven't marked the item as done.
         </li>
         <li>It has a reminder.</li>
         <li>
-          Its status isn't merged or closed, and it's still in <Text weight="semibold">Requested your review</Text> or <Text weight="semibold">Assigned you</Text>.
+          Its status isn't merged or closed, it's listed under <Text weight="semibold">Requested your review</Text> or <Text weight="semibold">Assigned you</Text>, and you haven't marked the item as done.
         </li>
         <li>It's your merged pull request, and its branch still exists.</li>
       </ul>

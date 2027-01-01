@@ -5,22 +5,22 @@ import { useId } from 'react';
 import type { AutoDoneFilterChoices } from '../../ipc/bindings/AutoDoneFilterChoices';
 import type { AutoDoneFilterOp } from '../../ipc/bindings/AutoDoneFilterOp';
 import { ChoiceMenu } from '../choice-menu';
-import { emptyRow, FIELD_NAMES, isRequired, statusDescriptions, statusOptions, type DraftField, type DraftRow } from './auto-done-draft';
+import { activityOptions, emptyRow, FIELD_NAMES, isRequired, statusDescriptions, statusOptions, type DraftField, type DraftRow } from './auto-done-draft';
 import styles from './condition-row.module.css';
 import { ValuePicker } from './value-picker';
 
-const OPTIONAL_FIELDS: DraftField[] = ['label', 'except-author', 'repository', 'status'];
+const OPTIONAL_FIELDS: DraftField[] = ['label', 'except-author', 'repository', 'status', 'activity'];
 
 const OPERATORS: { value: AutoDoneFilterOp; label: string }[] = [
   { value: 'any', label: 'is any of' },
   { value: 'none', label: 'is none of' },
 ];
 
-const PLURALS: Record<DraftField, string> = { author: 'authors', 'except-author': 'authors', label: 'labels', repository: 'repositories', type: 'types', status: 'statuses' };
+const PLURALS: Record<DraftField, string> = { author: 'authors', 'except-author': 'authors', label: 'labels', repository: 'repositories', type: 'types', status: 'statuses', activity: 'activity' };
 
 type ConditionRowProps = {
   row: DraftRow;
-  /** Every row, to leave out the fields the others use, tell apart two rows with one name, and fit the statuses to the types. */
+  /** Every row, to leave out the fields the others use, tell apart two rows with one name, and fit the statuses and activities to the types. */
   rows: DraftRow[];
   choices: AutoDoneFilterChoices;
   error: string | undefined;
@@ -34,7 +34,7 @@ export function ConditionRow({ row, rows, choices, error, onChange, onRemove }: 
   const repeated = rows.filter((other) => FIELD_NAMES[other.field] === FIELD_NAMES[row.field]).length > 1;
   const fieldName = FIELD_NAMES[row.field].toLowerCase();
   const required = isRequired(row.field);
-  const negatable = row.field === 'label' || row.field === 'repository';
+  const negatable = row.field === 'label' || row.field === 'repository' || row.field === 'activity';
 
   return (
     <li className={styles.row}>
@@ -83,6 +83,7 @@ export function ConditionRow({ row, rows, choices, error, onChange, onRemove }: 
                   values={row.values}
                   statuses={statusOptions(rows)}
                   statusDescriptions={statusDescriptions(rows)}
+                  activities={activityOptions(rows)}
                   choices={choices}
                   onChange={(values) => onChange({ ...row, values })}
                 />

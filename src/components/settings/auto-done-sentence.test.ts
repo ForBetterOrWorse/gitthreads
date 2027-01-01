@@ -22,6 +22,14 @@ function describeRule(conditions: AutoDoneFilterCondition[], choices = NO_CHOICE
 
 describe('describeAutoDoneRule', () => {
   it.each<[string, AutoDoneFilterCondition[]]>([
+    [
+      'Author is Other people, type is pull request, status is newly opened, and activity is Requested team review',
+      [by(PEOPLE), { field: 'type', op: 'any', values: ['pull-request'] }, { field: 'status', op: 'any', values: ['new'] }, { field: 'activity', op: 'any', values: ['team-review-requested'] }],
+    ],
+    [
+      "Author is Other people, type is issue or pull request, label isn't wip, and activity isn't Requested team review or Mentioned your team",
+      [by(PEOPLE), BOTH, { field: 'activity', op: 'none', values: ['team-review-requested', 'team-mention'] }, { field: 'label', op: 'none', values: ['wip'] }],
+    ],
     ['Author is Any bot, type is pull request, and status is merged', [by(BOTS), { field: 'type', op: 'any', values: ['pull-request'] }, { field: 'status', op: 'any', values: ['merged'] }]],
     ['Author is Other people, type is issue, and status is closed', [by(PEOPLE), { field: 'type', op: 'any', values: ['issue'] }, { field: 'status', op: 'any', values: ['closed'] }]],
     ['Author is You, type is pull request, and status is merged or closed', [by(YOU), { field: 'type', op: 'any', values: ['pull-request'] }, { field: 'status', op: 'any', values: ['merged', 'closed'] }]],

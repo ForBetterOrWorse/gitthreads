@@ -780,6 +780,28 @@ mod tests {
         }
     }
 
+    #[test]
+    fn should_round_trip_an_activity_rule() {
+        let rule = filter(json!([
+            { "field": "author", "op": "any", "values": [{ "group": "people" }] },
+            { "field": "type", "op": "any", "values": ["pull-request"] },
+            { "field": "activity", "op": "any", "values": ["team-review-requested"] },
+        ]));
+        let (_a, source) = temp_db();
+        add_account(&source, 1, "octo");
+        add_filter(&source, &rule, true, now());
+        let bytes = export_bytes(&source, prefs());
+        let (_b, mut target) = temp_db();
+        add_account(&target, 1, "octo");
+
+        merge_into(&mut target, &validate(&bytes, &RULES).unwrap()).unwrap();
+
+        assert_eq!(
+            stored_filters(&target),
+            [stored(&rule, true, "2026-02-03T04:05:06Z")]
+        );
+    }
+
     fn news_file(url: &str) -> Value {
         old_file(
             BACKUP_VERSION,

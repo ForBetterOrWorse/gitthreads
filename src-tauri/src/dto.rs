@@ -402,6 +402,10 @@ pub enum AutoDoneFilterCondition {
         op: AutoDoneFilterAnyOp,
         values: Vec<AutoDoneFilterStatus>,
     },
+    Activity {
+        op: AutoDoneFilterOp,
+        values: Vec<AutoDoneFilterActivity>,
+    },
 }
 
 /// Who opened the thread. Only `any` takes a group of authors.
@@ -500,6 +504,15 @@ impl AutoDoneFilterStatus {
     ];
 }
 
+/// A request to one of the user's teams on a thread.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum AutoDoneFilterActivity {
+    TeamReviewRequested,
+    TeamMention,
+}
+
 /// A rule's conditions, checked and in canonical form, so equal rules have identical JSON.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CanonicalAutoDoneFilter(AutoDoneFilterConditions);
@@ -530,7 +543,8 @@ impl CanonicalAutoDoneFilter {
                 }
                 AutoDoneFilterCondition::Author(AutoDoneFilterAuthor::None { .. }) => {}
                 AutoDoneFilterCondition::Label { op, .. }
-                | AutoDoneFilterCondition::Repository { op, .. } => {
+                | AutoDoneFilterCondition::Repository { op, .. }
+                | AutoDoneFilterCondition::Activity { op, .. } => {
                     narrowed |= *op == AutoDoneFilterOp::Any;
                 }
                 AutoDoneFilterCondition::Type { values, .. } => {
@@ -571,7 +585,8 @@ fn is_same_slot(a: &AutoDoneFilterCondition, b: &AutoDoneFilterCondition) -> boo
         }
         (Condition::Repository { .. }, Condition::Repository { .. })
         | (Condition::Type { .. }, Condition::Type { .. })
-        | (Condition::Status { .. }, Condition::Status { .. }) => true,
+        | (Condition::Status { .. }, Condition::Status { .. })
+        | (Condition::Activity { .. }, Condition::Activity { .. }) => true,
         _ => false,
     }
 }
@@ -638,6 +653,7 @@ fn canonicalize_condition(condition: &mut AutoDoneFilterCondition) -> Result<(),
         }
         AutoDoneFilterCondition::Type { values, .. } => sort_values(values),
         AutoDoneFilterCondition::Status { values, .. } => sort_values(values),
+        AutoDoneFilterCondition::Activity { values, .. } => sort_values(values),
     }
 }
 

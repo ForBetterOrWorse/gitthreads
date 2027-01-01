@@ -1021,6 +1021,194 @@ async fn should_queue_a_closed_or_merged_thread_as_done_only_when_every_conditio
     }
 }
 
+/// Turns on a rule for others' pull requests with these statuses and an Activity condition.
+fn add_activity_rule(conn: &Connection, statuses: &[&str], op: &str, value: &str) {
+    let document = json!({"match": "all", "conditions": [
+        {"field": "author", "op": "any", "values": [{"group": "people"}]},
+        {"field": "type", "op": "any", "values": ["pull-request"]},
+        {"field": "status", "op": "any", "values": statuses},
+        {"field": "activity", "op": op, "values": [value]},
+    ]});
+    let filter = CanonicalAutoDoneFilter::new(serde_json::from_value(document).unwrap()).unwrap();
+    auto_done_filters::add(conn, &filter, "2026-10-01T00:00:00Z".parse().unwrap()).unwrap();
+}
+
+fn team_review_request() -> Value {
+    review_request(
+        "RRE_1",
+        json!({"__typename": "Team", "combinedSlug": "mock-org/frontend"}),
+        "2026-11-04T00:00:00Z",
+    )
+}
+
+#[tokio::test]
+async fn should_apply_an_activity_rule_to_team_requests_read_or_not() {
+    const REVIEW: &str = "team-review-requested";
+    const MENTION: &str = "team-mention";
+    const READ: Option<&str> = Some("2026-11-10T00:00:00Z");
+    let mention = || comment("cc @mock-org/frontend", "2026-11-04T00:00:00Z");
+    let mut own_mention = mention();
+    own_mention["author"] = json!({"__typename": "User", "login": "mockuser"});
+    let personal = review_request(
+        "RRE_2",
+        json!({"__typename": "User", "login": "mockuser"}),
+        "2026-11-04T00:00:00Z",
+    );
+    // (name, operator, value, last read, events, cleared event, Done)
+    let cases = [
+        (
+            "include, new",
+            "any",
+            REVIEW,
+            None,
+            vec![team_review_request()],
+            None,
+            true,
+        ),
+        (
+            "include, read on GitHub first",
+            "any",
+            REVIEW,
+            READ,
+            vec![team_review_request()],
+            None,
+            true,
+        ),
+        (
+            "include, cleared",
+            "any",
+            REVIEW,
+            READ,
+            vec![team_review_request()],
+            Some("RRE_1"),
+            true,
+        ),
+        (
+            "include, team mention",
+            "any",
+            MENTION,
+            READ,
+            vec![mention()],
+            None,
+            true,
+        ),
+        (
+            "include, the user's own mention",
+            "any",
+            MENTION,
+            READ,
+            vec![own_mention],
+            None,
+            false,
+        ),
+        (
+            "include, not asked",
+            "any",
+            REVIEW,
+            None,
+            vec![],
+            None,
+            false,
+        ),
+        (
+            "include, with a personal request",
+            "any",
+            REVIEW,
+            READ,
+            vec![team_review_request(), personal],
+            None,
+            false,
+        ),
+        (
+            "exclude, read request",
+            "none",
+            REVIEW,
+            READ,
+            vec![team_review_request()],
+            None,
+            false,
+        ),
+        (
+            "exclude, cleared request",
+            "none",
+            REVIEW,
+            READ,
+            vec![team_review_request()],
+            Some("RRE_1"),
+            true,
+        ),
+    ];
+    for (name, op, value, last_read_at, events, cleared, done) in cases {
+        let row = Row {
+            subject_type: "PullRequest",
+            last_read_at,
+            ..Row::issue("1", "2026-11-16T06:00:00Z")
+        };
+        let response = pull_request(false, "OPEN", json!(events));
+        let (run, db) = run_one_prepared(&row, "ActivityBatch", response, |conn| {
+            add_activity_rule(conn, &["new", "open"], op, value);
+            if let Some(id) = cleared {
+                let event = NewAttentionEvent {
+                    event_id: id.to_owned(),
+                    category: AttentionCategory::TeamReviewRequested,
+                    created_at: "2026-11-04T00:00:00Z".to_owned(),
+                    fragment: None,
+                    teams: Vec::new(),
+                };
+                attention_events::insert_new(conn, "1", &[event]).unwrap();
+                attention_events::clear(conn, "1", None).unwrap();
+            }
+        })
+        .await;
+
+        assert_eq!(run.tally.unreadable, 0, "{name}");
+        assert_eq!(queued_done(&db, "1"), done, "{name}");
+    }
+}
+
+#[tokio::test]
+async fn should_keep_an_activity_match_done_after_a_push_but_not_after_a_reply() {
+    let row = Row {
+        subject_type: "PullRequest",
+        ..Row::issue("1", "2026-11-16T06:00:00Z")
+    };
+    let mut reply = comment("thanks", "2026-11-15T00:00:00Z");
+    reply["author"] = json!({"__typename": "User", "login": "someone"});
+    // (name, events on the recheck, stays Done)
+    let cases = [
+        ("push", json!([team_review_request()]), true),
+        ("reply", json!([team_review_request(), reply]), false),
+    ];
+    for (name, events, stays_done) in cases {
+        let response = pull_request(false, "OPEN", json!([team_review_request()]));
+        let (_run, db) = run_one_prepared(&row, "ActivityBatch", response, |conn| {
+            add_activity_rule(conn, &["new"], "any", "team-review-requested");
+        })
+        .await;
+        assert!(queued_done(&db, "1"), "{name}");
+        lock_db(&db)
+            .as_ref()
+            .unwrap()
+            .execute_batch(
+                "DELETE FROM action_queue;
+                 UPDATE thread SET is_done = 1, revive_pending = 1, head_oid = 'old';",
+            )
+            .unwrap();
+        let mut pushed = subject("PullRequest", false, "OPEN", Value::Null, events);
+        pushed["headRefOid"] = json!("new");
+
+        recheck(&db, issue_response(pushed, 4000)).await;
+
+        assert_eq!(queued_done(&db, "1"), stays_done, "{name}");
+        // It came back before the rules judged it.
+        assert_eq!(
+            column(&db, "1", "CAST(is_done AS TEXT)").as_deref(),
+            Some("0"),
+            "{name}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn should_find_a_mention_older_than_the_latest_25_items_and_not_mark_the_thread_done() {
     let row = Row {

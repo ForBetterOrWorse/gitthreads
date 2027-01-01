@@ -1,3 +1,4 @@
+import type { AutoDoneFilterActivity } from '../../ipc/bindings/AutoDoneFilterActivity';
 import type { AutoDoneFilterAuthorValue } from '../../ipc/bindings/AutoDoneFilterAuthorValue';
 import type { AutoDoneFilterChoices } from '../../ipc/bindings/AutoDoneFilterChoices';
 import type { AutoDoneFilterCondition } from '../../ipc/bindings/AutoDoneFilterCondition';
@@ -7,6 +8,7 @@ import type { AutoDoneFilterOp } from '../../ipc/bindings/AutoDoneFilterOp';
 import type { AutoDoneFilterRepository } from '../../ipc/bindings/AutoDoneFilterRepository';
 import type { AutoDoneFilterStatus } from '../../ipc/bindings/AutoDoneFilterStatus';
 import type { AutoDoneFilterType } from '../../ipc/bindings/AutoDoneFilterType';
+import { ATTENTION_LABELS } from '../../inbox/build-nav-tree';
 
 export const TYPE_WORDS: Record<AutoDoneFilterType, string> = { issue: 'issue', 'pull-request': 'pull request' };
 export const STATUS_WORDS: Record<AutoDoneFilterStatus, string> = { new: 'newly opened', open: 'opened with responses', draft: 'draft', merged: 'merged', closed: 'closed' };
@@ -64,7 +66,7 @@ export function repositoryName(value: AutoDoneFilterRepository, choices: AutoDon
   return `${cased(value.owner, owners)}/*`;
 }
 
-function negatable(field: 'label' | 'repository', op: AutoDoneFilterOp, names: string[]): SentencePart[] {
+function negatable(field: 'label' | 'repository' | 'activity', op: AutoDoneFilterOp, names: string[]): SentencePart[] {
   return [plain(`${field} ${op === 'any' ? 'is' : "isn't"} `), ...either(field, names)];
 }
 
@@ -84,6 +86,7 @@ export function describeAutoDoneRule({ conditions }: AutoDoneFilterConditions, c
   const repositories: Record<AutoDoneFilterOp, SentencePart[][]> = { any: [], none: [] };
   let authors: string[] = [];
   let exceptAuthors: string[] = [];
+  const activities: Record<AutoDoneFilterOp, AutoDoneFilterActivity[]> = { any: [], none: [] };
 
   conditions.forEach((condition: AutoDoneFilterCondition) => {
     switch (condition.field) {
@@ -110,6 +113,9 @@ export function describeAutoDoneRule({ conditions }: AutoDoneFilterConditions, c
             condition.values.map((value) => repositoryName(value, choices))
           )
         );
+        break;
+      case 'activity':
+        activities[condition.op] = condition.values;
         break;
       case 'author':
         if (condition.op === 'any') {
@@ -140,7 +146,17 @@ export function describeAutoDoneRule({ conditions }: AutoDoneFilterConditions, c
       ),
     ]);
   }
-  clauses.push(...repositories.none, ...labels.none);
+  const activity = (op: AutoDoneFilterOp): SentencePart[][] =>
+    activities[op].length > 0
+      ? [
+          negatable(
+            'activity',
+            op,
+            activities[op].map((value) => ATTENTION_LABELS[value])
+          ),
+        ]
+      : [];
+  clauses.push(...activity('any'), ...repositories.none, ...labels.none, ...activity('none'));
 
   // A rule always has a type and an author, so there are at least two clauses, and each starts with plain words.
   const [first, ...rest] = clauses.flatMap((clause, index) => (index === 0 ? clause : [plain(index === clauses.length - 1 ? ', and ' : ', '), ...clause]));
