@@ -110,7 +110,7 @@ export const ConversationTimeline = memo(function ConversationTimeline({ itemKey
     <EditHistoryContext value={editHistory}>
       <LinkDelegation ref={rootRef}>
         <Timeline className={styles.timeline}>
-          {(conversation.branch !== null || events !== undefined) && segments.length > 0 && <Timeline.Break className={styles.timelineBreak} aria-hidden="true" />}
+          {(conversation.branch !== null || events !== undefined) && segments.length > 0 && <Timeline.Break className={styles.startBreak} aria-hidden="true" />}
           {units.map((unit, index) => {
             if (unit.kind === 'commits') {
               const [first] = unit.commits;
@@ -191,7 +191,7 @@ export const ConversationTimeline = memo(function ConversationTimeline({ itemKey
               </Fragment>
             );
           })}
-          {endBreak && segments.length > 0 && <Timeline.Break className={styles.timelineBreak} aria-hidden="true" />}
+          {endBreak && segments.length > 0 && <Timeline.Break className={styles.endBreak} aria-hidden="true" />}
         </Timeline>
       </LinkDelegation>
     </EditHistoryContext>

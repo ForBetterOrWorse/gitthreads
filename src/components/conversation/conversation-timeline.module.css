@@ -511,22 +511,29 @@
   margin-inline-start: calc(var(--base-size-40) - var(--review-body-offset));
 }
 
+/* The line under a merge or close. Primer's break is tall and hides the connector below the line, so this one is only as tall as the line, and the connector carries on to the next badge as on github.com. */
 .timeline > .timelineBreak {
+  block-size: 0;
+  margin-block: 0;
+}
+
+.timeline > .startBreak,
+.timeline > .endBreak {
   margin-block-end: 0;
 }
 
 .timeline > :first-child,
-.timeline > .timelineBreak + * {
+.timeline > .startBreak + * {
   padding-block-start: 0;
 }
 
 .timeline > :first-child::before,
-.timeline > .timelineBreak + *::before {
+.timeline > .startBreak + *::before {
   inset-block-start: var(--base-size-16);
 }
 
 .timeline > .avatarItem:first-child::before,
-.timeline > .timelineBreak + .avatarItem::before {
+.timeline > .startBreak + .avatarItem::before {
   inset-block-start: var(--base-size-20);
 }
 
@@ -540,7 +547,7 @@
 }
 
 .timeline > :only-child::before,
-.timeline > .timelineBreak + :last-child::before {
+.timeline > .startBreak + :last-child::before {
   content: none;
 }
 
@@ -640,6 +647,11 @@
     display: none;
   }
 
+  /* The last line starts at the comment boxes' edge, past the avatar column, as on github.com. */
+  .timeline > .endBreak {
+    margin-inline-start: calc(var(--base-size-40) + var(--base-size-12) + var(--borderWidth-thin));
+  }
+
   [data-minimized-open] .threadHeaderAvatar {
     display: none;
   }
@@ -721,7 +733,7 @@
   }
 
   .timeline > :first-child.reviewItem .reviewAvatar,
-  .timeline > .timelineBreak + .reviewItem .reviewAvatar {
+  .timeline > .startBreak + .reviewItem .reviewAvatar {
     inset-block-start: var(--base-size-16);
   }
 
