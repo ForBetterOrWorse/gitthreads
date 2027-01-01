@@ -335,6 +335,10 @@ function conversationOnlyNode(item: MockConversationOnlyItem, own: OwnConversati
       return { __typename: 'LockedEvent', id: item.id, createdAt: item.createdAt, actor, lockReason: item.lockReason };
     case 'unlocked':
       return { __typename: 'UnlockedEvent', id: item.id, createdAt: item.createdAt, actor };
+    case 'archived':
+      return { __typename: 'ArchivedEvent', id: item.id, createdAt: item.createdAt, actor };
+    case 'unarchived':
+      return { __typename: 'UnarchivedEvent', id: item.id, createdAt: item.createdAt, actor };
     case 'auto-merge-enabled':
     case 'auto-squash-enabled':
     case 'auto-rebase-enabled':
@@ -517,6 +521,8 @@ function filterTimeline(timeline: readonly MockTimelineItem[], events: readonly 
       case 'comment-pinned':
       case 'comment-unpinned':
         return true;
+      case 'archived':
+      case 'unarchived':
       case 'deployed':
       case 'deployment-environment-changed':
         return pullRequest;

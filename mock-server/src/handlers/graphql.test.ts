@@ -1075,6 +1075,8 @@ describe('conversation events', () => {
     'head-ref-restored': 'HeadRefRestoredEvent',
     locked: 'LockedEvent',
     unlocked: 'UnlockedEvent',
+    archived: 'ArchivedEvent',
+    unarchived: 'UnarchivedEvent',
     'auto-merge-enabled': 'AutoMergeEnabledEvent',
     'auto-squash-enabled': 'AutoSquashEnabledEvent',
     'auto-rebase-enabled': 'AutoRebaseEnabledEvent',

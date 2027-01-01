@@ -264,6 +264,8 @@ describe('ConversationTimeline', () => {
     ['hubot locked as too heated and limited conversation to collaborators', { event: 'locked', reason: 'tooHeated' }],
     ['hubot locked and limited conversation to collaborators', { event: 'locked', reason: null }],
     ['hubot unlocked this conversation', { event: 'unlocked' }],
+    ['hubot archived this pull request', { event: 'archived' }],
+    ['hubot unarchived this pull request', { event: 'unarchived' }],
     ['hubot enabled auto-merge', { event: 'autoMergeEnabled', method: 'merge' }],
     ['hubot enabled auto-merge (squash)', { event: 'autoMergeEnabled', method: 'squash' }],
     ['hubot enabled auto-merge (rebase)', { event: 'autoMergeEnabled', method: 'rebase' }],

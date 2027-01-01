@@ -799,6 +799,8 @@ fn should_normalize_each_timeline_event_with_its_own_data() {
             EventKind::Locked { reason: None },
         ),
         ("UnlockedEvent", json!({}), EventKind::Unlocked),
+        ("ArchivedEvent", json!({}), EventKind::Archived),
+        ("UnarchivedEvent", json!({}), EventKind::Unarchived),
         (
             "AutoMergeEnabledEvent",
             json!({"enabler": {"login": "alice"}}),

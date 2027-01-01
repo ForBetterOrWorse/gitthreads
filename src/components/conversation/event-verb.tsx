@@ -303,6 +303,10 @@ export function eventVerb(event: ConversationEvent, kind: ConversationKind, html
       return event.reason === null ? 'locked and limited conversation to collaborators' : `locked as ${LOCK_REASONS[event.reason]} and limited conversation to collaborators`;
     case 'unlocked':
       return 'unlocked this conversation';
+    case 'archived':
+      return 'archived this pull request';
+    case 'unarchived':
+      return 'unarchived this pull request';
     case 'autoMergeEnabled':
       return event.method === 'merge' ? 'enabled auto-merge' : `enabled auto-merge (${event.method})`;
     case 'autoMergeDisabled':
