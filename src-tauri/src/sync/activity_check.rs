@@ -510,7 +510,8 @@ fn store_state(
     threads::store_state(conn, &thread.id, &state, &thread.updated_at)
 }
 
-/// What the thread asks of the user, read or not, leaving out what the user cleared.
+/// What the thread asks of the user and their teams, read or not. A personal request the user
+/// cleared is left out.
 fn asked_of_user(
     conn: &Connection,
     ctx: &SyncContext,
@@ -520,13 +521,15 @@ fn asked_of_user(
     let cleared = attention_events::cleared_ids(conn, &thread.id)?;
     let mut asked = auto_done::Asked::default();
     for event in &facts.events {
-        if cleared.contains(event.id()) {
-            continue;
-        }
+        let is_cleared = cleared.contains(event.id());
         match classify::categorize(event, &ctx.mentions) {
-            Some(AttentionCategory::Mention) => asked.mention = true,
+            Some(AttentionCategory::Mention) => asked.mention |= !is_cleared,
             Some(AttentionCategory::ReviewRequested | AttentionCategory::Assign) => {
-                asked.personal_request = true;
+                asked.personal_request |= !is_cleared;
+            }
+            // The user's own comment can name their team, which asks nothing of it.
+            Some(category) if !classify::is_own(event, &ctx.mentions) => {
+                asked.team_activity.add(category, is_cleared);
             }
             _ => {}
         }

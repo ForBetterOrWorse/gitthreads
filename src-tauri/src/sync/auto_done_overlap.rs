@@ -1,7 +1,8 @@
 use crate::dto::{
-    AutoDoneFilterAuthor, AutoDoneFilterAuthorName, AutoDoneFilterAuthorValue,
-    AutoDoneFilterCondition, AutoDoneFilterConditions, AutoDoneFilterGroup, AutoDoneFilterMatch,
-    AutoDoneFilterOp, AutoDoneFilterRepository, AutoDoneFilterStatus, AutoDoneFilterType,
+    AutoDoneFilterActivity, AutoDoneFilterAuthor, AutoDoneFilterAuthorName,
+    AutoDoneFilterAuthorValue, AutoDoneFilterCondition, AutoDoneFilterConditions,
+    AutoDoneFilterGroup, AutoDoneFilterMatch, AutoDoneFilterOp, AutoDoneFilterRepository,
+    AutoDoneFilterStatus, AutoDoneFilterType,
 };
 
 /// Whether every thread that `b` matches also matches `a`, so `b` does nothing beside `a`. Both
@@ -13,6 +14,7 @@ pub fn covers(a: &AutoDoneFilterConditions, b: &AutoDoneFilterConditions) -> boo
         && covers_authors(&a, &b)
         && covers_labels(&a, &b)
         && covers_repositories(&a, &b)
+        && covers_activity(&a, &b)
 }
 
 /// Whether to warn that `draft` overlaps `other`, a rule that doesn't cover it.
@@ -42,6 +44,9 @@ struct Scope<'a> {
     excluded_labels: Vec<&'a String>,
     /// `None` matches every repository.
     repositories: Option<(AutoDoneFilterOp, &'a [AutoDoneFilterRepository])>,
+    /// `None` takes a thread whatever its teams were asked.
+    activity: Option<&'a [AutoDoneFilterActivity]>,
+    excluded_activity: &'a [AutoDoneFilterActivity],
 }
 
 impl<'a> Scope<'a> {
@@ -54,6 +59,8 @@ impl<'a> Scope<'a> {
             labels: Vec::new(),
             excluded_labels: Vec::new(),
             repositories: None,
+            activity: None,
+            excluded_activity: &[],
         };
         match rule.matching {
             AutoDoneFilterMatch::All => {}
@@ -75,6 +82,10 @@ impl<'a> Scope<'a> {
                 }
                 AutoDoneFilterCondition::Type { values, .. } => scope.types.clone_from(values),
                 AutoDoneFilterCondition::Status { values, .. } => scope.statuses = Some(values),
+                AutoDoneFilterCondition::Activity { op, values } => match op {
+                    AutoDoneFilterOp::Any => scope.activity = Some(values),
+                    AutoDoneFilterOp::None => scope.excluded_activity = values,
+                },
             }
         }
         // An issue is never merged.
@@ -129,7 +140,11 @@ impl<'a> Scope<'a> {
             },
             _ => false,
         };
-        label || author || repository
+        let activity = other.excluded_activity.iter().any(|activity| {
+            !self.excluded_activity.contains(activity)
+                && self.activity.is_none_or(|all| all.contains(activity))
+        });
+        label || author || repository || activity
     }
 
     /// Whether this rule hides threads until someone responds, and `other` hides them from then on.
@@ -211,6 +226,7 @@ fn overlaps_apart_from_status(a: &Scope, b: &Scope) -> bool {
             .any(|author| a.matches_author(author) && b.matches_author(author))
         && overlaps_labels(a, b)
         && overlaps_repositories(a, b)
+        && overlaps_activity(a, b)
 }
 
 fn overlaps_statuses(a: &Scope, b: &Scope) -> bool {
@@ -239,6 +255,36 @@ fn overlaps_labels(a: &Scope, b: &Scope) -> bool {
             .iter()
             .flat_map(|labels| labels.iter())
             .any(|label| b.labels.iter().any(|labels| labels.contains(label)))
+}
+
+fn covers_activity(a: &Scope, b: &Scope) -> bool {
+    let includes_all = a.activity.is_none_or(|allowed| {
+        b.activity
+            .is_some_and(|all| all.iter().all(|activity| allowed.contains(activity)))
+    });
+    let excludes_none = a
+        .excluded_activity
+        .iter()
+        .all(|activity| b.excluded_activity.contains(activity));
+    includes_all && excludes_none
+}
+
+/// As with labels, one thread can hold both kinds of request, but rules for two different kinds
+/// don't count as overlapping.
+fn overlaps_activity(a: &Scope, b: &Scope) -> bool {
+    let ruled_out = |scope: &Scope, other: &Scope| {
+        scope.activity.is_some_and(|all| {
+            all.iter()
+                .all(|activity| other.excluded_activity.contains(activity))
+        })
+    };
+    if ruled_out(a, b) || ruled_out(b, a) {
+        return false;
+    }
+    match (a.activity, b.activity) {
+        (Some(a), Some(b)) => a.iter().any(|activity| b.contains(activity)),
+        _ => true,
+    }
 }
 
 fn overlaps_repositories(a: &Scope, b: &Scope) -> bool {
@@ -575,6 +621,28 @@ mod tests {
                 json!([]),
                 false,
             ),
+            // Activity.
+            (
+                "fewer requests",
+                json!([any(
+                    "activity",
+                    json!(["team-review-requested", "team-mention"])
+                )]),
+                json!([any("activity", json!(["team-mention"]))]),
+                true,
+            ),
+            (
+                "any activity",
+                json!([any("activity", json!(["team-mention"]))]),
+                json!([]),
+                false,
+            ),
+            (
+                "an excluded request the other rule takes",
+                json!([none("activity", json!(["team-mention"]))]),
+                json!([]),
+                false,
+            ),
         ];
         for (case, a, b, expected) in cases {
             assert_eq!(covers(&rule(a), &rule(b)), expected, "{case}");
@@ -692,6 +760,28 @@ mod tests {
                 "one label is excluded",
                 json!([any("label", json!(["bug", "stale"]))]),
                 json!([none("label", json!(["bug"]))]),
+                true,
+            ),
+            // Activity.
+            (
+                "different requests",
+                json!([any("activity", json!(["team-review-requested"]))]),
+                json!([any("activity", json!(["team-mention"]))]),
+                false,
+            ),
+            (
+                "the only request is excluded",
+                json!([any("activity", json!(["team-mention"]))]),
+                json!([none("activity", json!(["team-mention"]))]),
+                false,
+            ),
+            (
+                "one request is excluded",
+                json!([any(
+                    "activity",
+                    json!(["team-review-requested", "team-mention"])
+                )]),
+                json!([none("activity", json!(["team-mention"]))]),
                 true,
             ),
             // Responses.

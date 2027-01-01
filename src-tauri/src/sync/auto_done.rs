@@ -7,11 +7,68 @@ use crate::db::action_queue::{self, Origin, Wanted};
 use crate::db::auto_done_filters::{self, AutoDoneFilterRow};
 use crate::db::threads;
 use crate::dto::{
-    AttentionCategory, AutoDoneFilterAuthor, AutoDoneFilterAuthorName, AutoDoneFilterAuthorValue,
-    AutoDoneFilterCondition, AutoDoneFilterConditions, AutoDoneFilterGroup, AutoDoneFilterMatch,
-    AutoDoneFilterOp, AutoDoneFilterRepository, AutoDoneFilterStatus, AutoDoneFilterType,
-    CanonicalAutoDoneFilter, SubjectState, SubjectType,
+    AttentionCategory, AutoDoneFilterActivity, AutoDoneFilterAuthor, AutoDoneFilterAuthorName,
+    AutoDoneFilterAuthorValue, AutoDoneFilterCondition, AutoDoneFilterConditions,
+    AutoDoneFilterGroup, AutoDoneFilterMatch, AutoDoneFilterOp, AutoDoneFilterRepository,
+    AutoDoneFilterStatus, AutoDoneFilterType, CanonicalAutoDoneFilter, SubjectState, SubjectType,
 };
+
+/// Which requests to the user's teams a thread holds.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TeamRequests {
+    pub review: bool,
+    pub mention: bool,
+}
+
+impl TeamRequests {
+    const ALL: Self = Self {
+        review: true,
+        mention: true,
+    };
+
+    fn holds(self, activity: AutoDoneFilterActivity) -> bool {
+        match activity {
+            AutoDoneFilterActivity::TeamReviewRequested => self.review,
+            AutoDoneFilterActivity::TeamMention => self.mention,
+        }
+    }
+}
+
+/// The team requests of a thread, for a rule that includes them and one that excludes them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TeamActivity {
+    /// Every request, read or cleared.
+    pub any: TeamRequests,
+    /// The requests the user has not cleared.
+    pub uncleared: TeamRequests,
+}
+
+impl TeamActivity {
+    /// Adds a request of `category`. Other categories are not team requests and change nothing.
+    pub fn add(&mut self, category: AttentionCategory, cleared: bool) {
+        let mut request = TeamRequests::default();
+        match category {
+            AttentionCategory::TeamReviewRequested => request.review = true,
+            AttentionCategory::TeamMention => request.mention = true,
+            _ => return,
+        }
+        self.merge(Self {
+            any: request,
+            uncleared: if cleared {
+                TeamRequests::default()
+            } else {
+                request
+            },
+        });
+    }
+
+    fn merge(&mut self, other: Self) {
+        self.any.review |= other.any.review;
+        self.any.mention |= other.any.mention;
+        self.uncleared.review |= other.uncleared.review;
+        self.uncleared.mention |= other.uncleared.mention;
+    }
+}
 
 /// What the sync knows about one thread when deciding whether to mark it Done.
 #[derive(Clone)]
@@ -35,6 +92,7 @@ pub struct AutoDoneFacts {
     pub has_uncleared_mention: bool,
     /// An uncleared personal review request or assignment.
     pub has_uncleared_personal_request: bool,
+    pub team_activity: TeamActivity,
     pub already_done_or_queued: bool,
     /// The user set a reminder on the thread's row.
     pub has_reminder: bool,
@@ -82,7 +140,8 @@ impl AutoDoneRules {
                     // These can match it, depending on the thread.
                     AutoDoneFilterCondition::Author(AutoDoneFilterAuthor::None { .. })
                     | AutoDoneFilterCondition::Label { .. }
-                    | AutoDoneFilterCondition::Repository { .. } => true,
+                    | AutoDoneFilterCondition::Repository { .. }
+                    | AutoDoneFilterCondition::Activity { .. } => true,
                 })
         })
     }
@@ -143,6 +202,14 @@ pub fn matches(conditions: &AutoDoneFilterConditions, facts: &AutoDoneFacts) -> 
                             .iter()
                             .any(|status| has_status(facts, state, *status))
                 }
+                AutoDoneFilterCondition::Activity { op, values } => match op {
+                    AutoDoneFilterOp::Any => values
+                        .iter()
+                        .any(|value| facts.team_activity.any.holds(*value)),
+                    AutoDoneFilterOp::None => !values
+                        .iter()
+                        .any(|value| facts.team_activity.uncleared.holds(*value)),
+                },
             }),
     }
 }
@@ -347,11 +414,12 @@ pub struct Asked {
     pub mention: bool,
     /// A personal review request or assignment that is not cleared.
     pub personal_request: bool,
+    pub team_activity: TeamActivity,
 }
 
-/// `apply` after a full check of the thread, which also holds an open thread back for what it `asked`.
-/// On a merged or closed one, a mention counts only when it is stored, because Need attention lists
-/// that one and the user can clear it.
+/// `apply` after a full check of the thread, which also judges an open thread by what it `asked`.
+/// On a merged or closed one, a mention or a team request counts only when it is stored, because
+/// Need attention lists that one and the user can clear it.
 pub fn apply_after_full_check(
     conn: &Connection,
     thread_id: &str,
@@ -365,6 +433,7 @@ pub fn apply_after_full_check(
     if row.facts.subject_state == Some(SubjectState::Open) {
         row.facts.has_uncleared_mention |= asked.mention;
         row.facts.has_uncleared_personal_request |= asked.personal_request;
+        row.facts.team_activity.merge(asked.team_activity);
     }
     queue_row(conn, &row, rules, Trigger::Sync, now)
 }
@@ -398,8 +467,8 @@ pub enum AfterStateCheck {
 
 /// `apply` after a state check of the thread, which reads no events. That settles a merged or closed
 /// thread. For an open one, only a full check can tell when it was opened, whether a person replied,
-/// and what it asks of the user. So an unknown opening counts as recent here, and a rule may cover the
-/// thread when it would with or without a reply.
+/// and what it asks of the user and their teams. So an unknown opening counts as recent here, and a
+/// rule may cover the thread when it would with or without a reply or a team request.
 pub fn apply_after_state_check(
     conn: &Connection,
     thread_id: &str,
@@ -413,11 +482,13 @@ pub fn apply_after_state_check(
         if row.facts.opened_at.is_none() {
             row.facts.opened_at = Some(row.facts.updated_at.clone());
         }
-        let mut replied = row.facts.clone();
-        replied.has_person_reply = true;
-        let may_match = [&row.facts, &replied]
-            .into_iter()
-            .any(|facts| should_mark_done(facts, rules, Trigger::Sync));
+        let mut requested = row.facts.clone();
+        requested.team_activity.any = TeamRequests::ALL;
+        let may_match = [row.facts, requested].into_iter().any(|mut facts| {
+            let stored = should_mark_done(&facts, rules, Trigger::Sync);
+            facts.has_person_reply = true;
+            stored || should_mark_done(&facts, rules, Trigger::Sync)
+        });
         return Ok(if may_match {
             AfterStateCheck::NeedsFullCheck
         } else {
@@ -451,6 +522,18 @@ fn load_facts(
     thread_id: &str,
     has_reminder: bool,
 ) -> rusqlite::Result<AutoDoneFacts> {
+    let mut team_activity = TeamActivity::default();
+    let mut requests =
+        conn.prepare_cached("SELECT category, cleared FROM attention_event WHERE thread_id = ?1")?;
+    let mut rows = requests.query(params![thread_id])?;
+    while let Some(row) = rows.next()? {
+        let category: String = row.get(0)?;
+        if category == AttentionCategory::TeamReviewRequested.as_str() {
+            team_activity.add(AttentionCategory::TeamReviewRequested, row.get(1)?);
+        } else if category == AttentionCategory::TeamMention.as_str() {
+            team_activity.add(AttentionCategory::TeamMention, row.get(1)?);
+        }
+    }
     conn.query_row(
         "SELECT t.subject_type, t.subject_state, t.is_draft, t.is_author, t.bot_login,
                     t.head_branch_exists, t.updated_at, t.opened_at, t.has_person_reply,
@@ -495,6 +578,7 @@ fn load_facts(
                 has_person_reply: row.get(8)?,
                 has_uncleared_mention: row.get(9)?,
                 has_uncleared_personal_request: row.get(10)?,
+                team_activity,
                 already_done_or_queued: row.get(11)?,
                 has_reminder,
                 labels: row.get::<_, Option<String>>(12)?.map(|text| {
@@ -551,6 +635,7 @@ mod tests {
             has_person_reply: false,
             has_uncleared_mention: false,
             has_uncleared_personal_request: false,
+            team_activity: TeamActivity::default(),
             already_done_or_queued: false,
             has_reminder: false,
             labels: Some(Vec::new()),
@@ -1039,6 +1124,92 @@ mod tests {
             }
             let queued = apply(&conn, id, &rules, Trigger::Sync, now).unwrap();
             assert_eq!(queued, expected, "{id}");
+        }
+    }
+
+    #[test]
+    fn should_match_team_requests_by_any_for_include_and_uncleared_for_exclude() {
+        use AttentionCategory::{TeamMention, TeamReviewRequested};
+        // (name, stored request and whether it is cleared, matched by include, by exclude)
+        let cases = [
+            ("none", None, false, true),
+            (
+                "review request",
+                Some((TeamReviewRequested, false)),
+                true,
+                false,
+            ),
+            (
+                "cleared review request",
+                Some((TeamReviewRequested, true)),
+                true,
+                true,
+            ),
+            ("another kind", Some((TeamMention, false)), false, true),
+        ];
+        let rule = |op: &str| {
+            conditions(json!([
+                {"field": "activity", "op": op, "values": ["team-review-requested"]},
+            ]))
+        };
+        for (name, stored, include, exclude) in cases {
+            let (_dir, conn) = temp_db();
+            insert_of_pull_request(&conn, "own");
+            if let Some((category, cleared)) = stored {
+                conn.execute(
+                    "INSERT INTO attention_event (thread_id, event_id, category, created_at, cleared)
+                     VALUES ('own', 'e1', ?1, ?2, ?3)",
+                    params![category.as_str(), AFTER, cleared],
+                )
+                .unwrap();
+            }
+            let facts = live_row(&conn, "own").unwrap().unwrap().facts;
+            assert_eq!(matches(&rule("any"), &facts), include, "{name}, any");
+            assert_eq!(matches(&rule("none"), &facts), exclude, "{name}, none");
+        }
+    }
+
+    #[test]
+    fn should_need_a_full_check_only_when_an_unstored_team_request_could_decide() {
+        // (name, operator, stored uncleared request, result)
+        let cases = [
+            (
+                "include, none stored",
+                "any",
+                false,
+                AfterStateCheck::NeedsFullCheck,
+            ),
+            (
+                "exclude, none stored",
+                "none",
+                false,
+                AfterStateCheck::NeedsFullCheck,
+            ),
+            ("exclude, one stored", "none", true, AfterStateCheck::Kept),
+        ];
+        for (name, op, stored, expected) in cases {
+            let (_dir, conn) = temp_db();
+            insert_of_pull_request(&conn, "own");
+            conn.execute(
+                "UPDATE thread SET subject_state = 'open', is_author = 0",
+                [],
+            )
+            .unwrap();
+            if stored {
+                conn.execute(
+                    "INSERT INTO attention_event (thread_id, event_id, category, created_at)
+                     VALUES ('own', 'e1', 'team-review-requested', ?1)",
+                    params![AFTER],
+                )
+                .unwrap();
+            }
+            let mut all = simple(json!({"group": "people"}), OTHER_PR_OPENED);
+            all.push(json!({"field": "activity", "op": op, "values": ["team-review-requested"]}));
+
+            let now = AFTER.parse::<Timestamp>().unwrap();
+            let decided = apply_after_state_check(&conn, "own", &rules([json!(all)]), now).unwrap();
+
+            assert_eq!(decided, expected, "{name}");
         }
     }
 
