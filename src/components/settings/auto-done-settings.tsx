@@ -77,11 +77,11 @@ function Exceptions() {
       </Text>
       <ul aria-labelledby={leadId} className={styles.exceptions}>
         <li>
-          It's still in <Text weight="semibold">Mentioned you</Text>.
+          It's listed under <Text weight="semibold">Mentioned you</Text>, and you haven't marked the item as done.
         </li>
         <li>It has a reminder.</li>
         <li>
-          Its status isn't merged or closed, and it's still in <Text weight="semibold">Requested your review</Text> or <Text weight="semibold">Assigned you</Text>.
+          Its status isn't merged or closed, it's listed under <Text weight="semibold">Requested your review</Text> or <Text weight="semibold">Assigned you</Text>, and you haven't marked the item as done.
         </li>
         <li>It's your merged pull request, and its branch still exists.</li>
       </ul>
