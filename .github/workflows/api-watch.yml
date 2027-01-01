@@ -125,7 +125,7 @@ jobs:
           git apply --include='.github/api-watch.json' --include='src-tauri/src/github/mod.rs' "$patch"
       # Minted after the patch is checked, so the token exists only for the commit, push, and pull request.
       - id: app-token
-        uses: actions/create-github-app-token@v3.4.0
+        uses: actions/create-github-app-token@v3.5.0
         with:
           client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
