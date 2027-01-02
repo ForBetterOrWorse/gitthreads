@@ -10,7 +10,7 @@ const AUTO_DONE_TIP = /Auto-done can clear merged pull requests for you/;
 beforeEach(() => {
   // A day whose tip is the Auto-done one while there are no rules. Only the date is faked, so queries can still wait.
   vi.useFakeTimers({ toFake: ['Date'] });
-  vi.setSystemTime(new Date(2027, 0, 5, 12));
+  vi.setSystemTime(new Date(2026, 11, 29, 12));
 });
 
 afterEach(() => {
@@ -38,7 +38,7 @@ it('should drop the Auto-done tip after a rule, even one that is Off, is added i
   rules.push({ id: 1, enabled: false, conditions: { match: 'all', conditions: [] } });
   act(() => useViewStore.getState().closeSettings());
 
-  expect(await screen.findByText(/turning on the Done list/)).toBeInTheDocument();
+  expect(await screen.findByText(/closes it/)).toBeInTheDocument();
   expect(screen.queryByText(AUTO_DONE_TIP)).not.toBeInTheDocument();
 });
 

@@ -91,6 +91,15 @@ const DAILY_TIPS: readonly Tip[] = [
     ),
   },
   {
+    id: 'arrow-keys',
+    pane: 'list',
+    content: (
+      <>
+        You can use the <KeybindingHint keys="ArrowUp" /> and <KeybindingHint keys="ArrowDown" /> keys to move through the list.
+      </>
+    ),
+  },
+  {
     id: 'pane-keys',
     pane: 'conversation',
     actions: ['firstPane', 'secondPane', 'thirdPane'],
@@ -117,6 +126,24 @@ const DAILY_TIPS: readonly Tip[] = [
     content: (
       <>
         When you&apos;re finished with a thread, <KeybindingHint keys="Escape" /> closes it.
+      </>
+    ),
+  },
+  {
+    id: 'clear-selection',
+    pane: 'list',
+    content: (
+      <>
+        With threads selected, you can use <KeybindingHint keys="Escape" /> to clear the selection.
+      </>
+    ),
+  },
+  {
+    id: 'row-actions',
+    pane: 'list',
+    content: (
+      <>
+        From a thread in the list, you can use the <KeybindingHint keys="ArrowLeft" /> and <KeybindingHint keys="ArrowRight" /> keys to reach its actions.
       </>
     ),
   },

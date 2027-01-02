@@ -223,7 +223,7 @@ Decisions:
 - **Only the failed search picks a tip by situation.** It shows clearly what the user wants. Any other event would need guessing.
 - **A tip offers and doesn't explain.** It names the key, the control, or the Settings page in a sentence or two. A feature that needs an explanation gets no tip, which is why bookmarks have none.
 - **No tip for a single action key,** such as `e` for Done. One alone would look arbitrary, and a tip for each would crowd out the rest. The tip for the Keyboard shortcuts dialog covers them all.
-- **About half the tips don't need shortcuts,** so a user who turns shortcuts off still gets a different tip each day.
+- **At least half the tips don't need shortcuts,** so a user who turns shortcuts off still gets a different tip each day.
 - **No tips in other empty lists or in GitHub news.** Several empty lists already offer a button, such as Clear filters, and a tip would compete with it.
 - **No setting turns tips off.** One quiet line a day in unused space doesn't need one.
 
