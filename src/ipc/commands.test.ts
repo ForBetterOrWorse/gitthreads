@@ -79,7 +79,7 @@ describe('commands', () => {
     expect(isExportError(value)).toBe(false);
   });
 
-  it.each([{ kind: 'notABackup' }, { kind: 'tooNew' }, { kind: 'damaged' }, { kind: 'otherAccount', signedIn: 'octocat' }, { kind: 'other' }])('should treat $kind as a BackupError', (value) => {
+  it.each([{ kind: 'notABackup' }, { kind: 'tooNew' }, { kind: 'tooOld' }, { kind: 'damaged' }, { kind: 'otherAccount', signedIn: 'octocat' }, { kind: 'other' }])('should treat $kind as a BackupError', (value) => {
     expect(isBackupError(value)).toBe(true);
   });
 

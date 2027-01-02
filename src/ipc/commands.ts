@@ -218,7 +218,7 @@ export function isExportError(value: unknown): value is ExportError {
   return typeof value === 'object' && value !== null && 'kind' in value && typeof value.kind === 'string' && EXPORT_ERROR_KINDS.has(value.kind);
 }
 
-const BACKUP_ERROR_KINDS: ReadonlySet<string> = new Set(['notABackup', 'tooNew', 'damaged', 'otherAccount', 'other']);
+const BACKUP_ERROR_KINDS: ReadonlySet<string> = new Set(['notABackup', 'tooNew', 'tooOld', 'damaged', 'otherAccount', 'other']);
 
 /** `importData` rejects with a `BackupError`. Use this guard in a `catch`. */
 export function isBackupError(value: unknown): value is BackupError {

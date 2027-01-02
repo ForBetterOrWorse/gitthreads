@@ -2,6 +2,7 @@
 date: 2026-12-25
 status: accepted
 amends: [2026-12-10-auto-done-by-redone.md, 2026-12-07-derived-column-migrations.md]
+amended-by: [2027-01-02-backup-support-from-1-0.md]
 ---
 
 # ADR: Auto-done rule format

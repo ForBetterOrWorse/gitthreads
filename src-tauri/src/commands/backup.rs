@@ -199,9 +199,10 @@ fn import_failure_event(failure: &ImportFailure) -> DiagEvent {
 /// For a failure of the file's content or of the merge. `Other` there is the merge transaction.
 fn import_failure_kind(error: &BackupError) -> FailureKind {
     match error {
-        BackupError::NotABackup | BackupError::TooNew | BackupError::Damaged => {
-            FailureKind::BadBody
-        }
+        BackupError::NotABackup
+        | BackupError::TooNew
+        | BackupError::TooOld
+        | BackupError::Damaged => FailureKind::BadBody,
         BackupError::OtherAccount { .. } => FailureKind::Other,
         BackupError::Other => FailureKind::Database,
     }

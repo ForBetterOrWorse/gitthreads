@@ -3,7 +3,7 @@
 /**
  * Why an import failed.
  */
-export type BackupError = { "kind": "notABackup" } | { "kind": "tooNew" } | { "kind": "damaged" } | { "kind": "otherAccount", 
+export type BackupError = { "kind": "notABackup" } | { "kind": "tooNew" } | { "kind": "tooOld" } | { "kind": "damaged" } | { "kind": "otherAccount", 
 /**
  * The signed-in account's login.
  */
