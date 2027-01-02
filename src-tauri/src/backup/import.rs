@@ -1115,17 +1115,46 @@ mod tests {
                 BackupError::TooNew,
                 ImportRefusal::TooNew,
             ),
-            (
-                BACKUP_VERSION - 1,
-                BackupError::TooOld,
-                ImportRefusal::TooOld,
-            ),
+            (1, BackupError::TooOld, ImportRefusal::TooOld),
         ];
         for (version, error, reason) in cases {
             let mut value = value_of(&conn);
             value["version"] = json!(version);
             value["accounts"] = json!("a shape this version cannot read");
             assert_eq!(validate_value(&value), Err(refusal(error, reason)));
+        }
+    }
+
+    /// `pnpm db:migration` requires a sample of each format a stable release writes. Before the first
+    /// stable release there are none.
+    #[test]
+    fn should_import_every_sample_backup() {
+        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/src/backup/samples");
+        let current = format!("v{BACKUP_VERSION}.json");
+        if std::env::var_os("GITTHREADS_WRITE_BACKUP_SAMPLE").is_some() {
+            let (_a, source) = populated();
+            let text = serde_json::to_string_pretty(&value_of(&source)).unwrap();
+            std::fs::create_dir_all(folder).unwrap();
+            std::fs::write(format!("{folder}/{current}"), text + "\n").unwrap();
+        }
+        for file in std::fs::read_dir(folder).into_iter().flatten() {
+            let file = file.unwrap();
+            let name = file.file_name().into_string().unwrap();
+            let sample: Value =
+                serde_json::from_slice(&std::fs::read(file.path()).unwrap()).unwrap();
+            let (_b, mut target) = temp_db();
+            add_account(&target, 1, "octo");
+            let backup = validate_value(&sample).unwrap_or_else(|failure| {
+                panic!("Import has to read every format a stable release wrote, but refused {name}: {failure:?}")
+            });
+            merge_into(&mut target, &backup).unwrap();
+            if name == current {
+                assert_eq!(
+                    serde_json::to_value(&backup).unwrap(),
+                    sample,
+                    "{name} is out of date. Write it again with GITTHREADS_WRITE_BACKUP_SAMPLE=1."
+                );
+            }
         }
     }
 

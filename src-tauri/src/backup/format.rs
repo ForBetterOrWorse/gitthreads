@@ -14,6 +14,7 @@ pub const BACKUP_FORMAT: &str = "gitthreads-backup";
 pub const BACKUP_VERSION: u32 = 7;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Backup {
     /// Must equal `BACKUP_FORMAT`.
@@ -57,6 +58,7 @@ pub struct BackupPreferences {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(TS))]
 #[serde(rename_all = "camelCase")]
 pub struct BackupReadProjectChanges {
     pub enabled: bool,
@@ -64,6 +66,7 @@ pub struct BackupReadProjectChanges {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(TS))]
 #[serde(rename_all = "camelCase")]
 pub struct BackupAccount {
     pub id: i64,
@@ -81,6 +84,7 @@ pub struct BackupAccount {
 
 /// One bookmarked news post, whole, because its feed lists only recent posts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(TS))]
 #[serde(rename_all = "camelCase")]
 pub struct BackupNewsPost {
     pub guid: String,
@@ -97,6 +101,7 @@ pub struct BackupNewsPost {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(TS))]
 #[serde(rename_all = "camelCase")]
 pub struct BackupAlertRule {
     pub scope: AlertScope,
@@ -105,6 +110,7 @@ pub struct BackupAlertRule {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(TS))]
 #[serde(rename_all = "camelCase")]
 pub struct BackupAutoDoneFilter {
     pub conditions: AutoDoneFilterConditions,
@@ -114,6 +120,7 @@ pub struct BackupAutoDoneFilter {
 /// The `thread` columns a backup carries: what only the user has, and what a row needs to show before
 /// a sync sees it. The other columns are left out because the app rebuilds them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(TS))]
 #[serde(rename_all = "camelCase")]
 pub struct BackupThread {
     pub id: String,
@@ -152,6 +159,7 @@ pub struct BackupThread {
 
 /// Every `attention_event` column except `teams`, which a check derives from GitHub.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(TS))]
 #[serde(rename_all = "camelCase")]
 pub struct BackupAttentionEvent {
     pub thread_id: String,
@@ -229,7 +237,82 @@ pub struct ImportSummary {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::alert_rules;
+    use crate::dto::OwnerType;
     use std::io::ErrorKind;
+    use ts_rs::{Config, TypeVisitor};
+
+    /// The declaration of each type a backup file is made of, by name.
+    struct Declarations {
+        config: Config,
+        found: BTreeMap<String, String>,
+    }
+
+    impl TypeVisitor for Declarations {
+        fn visit<T: TS + 'static + ?Sized>(&mut self) {
+            // Only declared types have a path. The rest are numbers, strings, lists, and maps.
+            if T::output_path().is_none() || self.found.contains_key(&T::ident(&self.config)) {
+                return;
+            }
+            let declaration = without_comments(&T::decl(&self.config));
+            self.found.insert(T::ident(&self.config), declaration);
+            T::visit_dependencies(self);
+        }
+    }
+
+    fn without_comments(declaration: &str) -> String {
+        let mut text = String::new();
+        let mut rest = declaration;
+        while let Some((before, comment)) = rest.split_once("/**") {
+            text.push_str(before);
+            rest = comment.split_once("*/").expect("a comment ends").1;
+        }
+        text.push_str(rest);
+        text.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    /// Every field of a backup file and every value a field can hold, one type per line.
+    fn describe_format() -> String {
+        let mut types = Declarations {
+            config: Config::default(),
+            found: BTreeMap::new(),
+        };
+        types.visit::<Backup>();
+        // `ownerType` is text in the file, and import accepts only these values.
+        types.visit::<OwnerType>();
+        // An alert rule's key is text too, and import refuses a group or category it doesn't know.
+        let alert_keys = alert_rules::defaults()
+            .into_iter()
+            .map(|rule| format!("alert rule {}:{}", rule.scope.as_str(), rule.key));
+        let mut lines: Vec<String> = types.found.into_values().chain(alert_keys).collect();
+        lines.push(String::new());
+        lines.join("\n")
+    }
+
+    #[test]
+    fn should_match_the_listed_format() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/src/backup/format.txt");
+        let format = describe_format();
+        if std::env::var_os("GITTHREADS_UPDATE_BACKUP_FORMAT").is_some() {
+            std::fs::write(path, &format).unwrap();
+        }
+        let listed = std::fs::read_to_string(path).unwrap_or_default();
+        let changed: Vec<String> = [(&listed, &format, '-'), (&format, &listed, '+')]
+            .into_iter()
+            .flat_map(|(from, other, sign)| {
+                from.lines()
+                    .filter(|line| !other.lines().any(|known| known == *line))
+                    .map(move |line| format!("{sign} {line}"))
+            })
+            .collect();
+        assert!(
+            listed == format,
+            "The backup format changed. Update its list with `GITTHREADS_UPDATE_BACKUP_FORMAT=1 \
+             cargo test --manifest-path src-tauri/Cargo.toml should_match_the_listed_format`, then \
+             run `pnpm db:migration`, which says whether to raise BACKUP_VERSION.\n{}",
+            changed.join("\n")
+        );
+    }
 
     #[test]
     fn should_map_io_error_kinds_to_export_errors() {

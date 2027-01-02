@@ -266,7 +266,7 @@ A backup is a JSON file of the signed-in account's user-owned data. It holds no 
 - **Rust owns the file.** The native dialog runs in Rust, and the webview never sees a path or the contents, so it gets no dialog permission.
 - **Trust boundary.** An imported file is untrusted. Validation parses it into typed structs and accepts only GitHub URLs, so a hand-edited file cannot make the app open another site. Thread ids and repository names become part of request paths, so it also refuses any that could point a request at another endpoint.
 - **Merge.** One transaction, with sync stopped, and nothing local is deleted.
-- **Versions.** Import accepts only the current format (`BACKUP_VERSION`) and converts nothing (`docs/adr/2027-01-02-current-backups-only.md`). A migration that changes a user-owned column updates the backup code too (`.claude/rules/db.md`).
+- **Versions.** Until `1.0.0`, import accepts only the current format (`BACKUP_VERSION`). From `1.0.0` on, it accepts every format a stable release wrote (`docs/adr/2027-01-02-backup-support-from-1-0.md`). A migration that changes a user-owned column updates the backup code too (`.claude/rules/db.md`).
 
 ## App updates
 
