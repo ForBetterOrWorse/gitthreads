@@ -59,11 +59,19 @@
   font-size: var(--text-body-size-small);
 }
 
-/* From this width the timeline puts avatars outside the comment boxes. The box that ends a pull request starts where those boxes do. */
+/* From this width the timeline puts avatars outside the comment boxes. The box that ends a pull request starts where those boxes do, and so does the footer's text. The footer's line spans the pane, like the line under a merge or close. */
 @container (min-width: 768px) {
   .endBox,
   .footer {
-    margin-inline-start: calc(var(--base-size-40) + var(--base-size-16) - 3 * var(--borderWidth-thin));
+    --comment-box-offset: calc(var(--base-size-40) + var(--base-size-16) - 3 * var(--borderWidth-thin));
+  }
+
+  .endBox {
+    margin-inline-start: var(--comment-box-offset);
+  }
+
+  .footer {
+    padding-inline-start: var(--comment-box-offset);
   }
 
   /* The merged box's icon tile already pads its start. */

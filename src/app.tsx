@@ -5,11 +5,11 @@ import { CommandPalette } from './components/command-palette/command-palette';
 import { ReminderDialog } from './components/dialogs/reminder-dialog';
 import { ShortcutsDialog } from './components/dialogs/shortcuts-dialog';
 import { FadePanel, FadeStack } from './components/fade-panel/fade-panel';
-import { KeySequenceHint } from './components/key-sequence-hint/key-sequence-hint';
+import { KeySequenceToast } from './components/toast/key-sequence-toast';
 import { GithubStatusPage } from './components/github-status/github-status-page';
 import { LiveRegion } from './components/live-region/live-region';
 import { AccountMenu } from './components/nav-tree/account-menu';
-import { NoticePill } from './components/notice/notice-pill';
+import { MessageToast } from './components/toast/message-toast';
 import { OutOfDateScreen } from './components/out-of-date/out-of-date-screen';
 import { SettingsPage } from './components/settings/settings-page';
 import { SignInScreen } from './components/sign-in/sign-in-screen';
@@ -118,7 +118,7 @@ function SignedInApp() {
           <GithubStatusPage onBack={closeStatus} />
         </FadePanel>
       </FadeStack>
-      <KeySequenceHint />
+      <KeySequenceToast />
       <ReminderDialog />
       <CommandPalette />
       {shortcutsOpen ? (
@@ -218,7 +218,7 @@ export function App() {
         {launch === 'outOfDate' ? <OutOfDateScreen /> : null}
         {status === 'signedIn' ? <SignedInApp /> : null}
         {status === 'signedOut' || status === 'tokenInvalid' ? <SignInScreen /> : null}
-        <NoticePill />
+        <MessageToast />
       </BaseStyles>
     </ThemeProvider>
   );

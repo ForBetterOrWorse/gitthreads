@@ -118,8 +118,8 @@ const LOCK_REASONS: Record<LockReason, string> = {
   tooHeated: 'too heated',
 };
 
-/** A force push to the head or base branch. `branch` is the noun that follows the branch name. */
-function forcePush(event: { refName: string | null; beforeOid: string | null; afterOid: string | null }, branch: string) {
+/** A force push to the head or base branch. `branch` is the noun that follows the branch name. With a `count`, the commits are the last push's. */
+export function forcePush(event: { refName: string | null; beforeOid: string | null; afterOid: string | null }, branch: string, count = 1) {
   return (
     <>
       force-pushed{' '}
@@ -130,6 +130,7 @@ function forcePush(event: { refName: string | null; beforeOid: string | null; af
           the <BranchName as="span">{event.refName}</BranchName> {branch}
         </>
       )}
+      {count > 1 && ` ${count} times, most recently`}
       {event.beforeOid !== null && (
         <>
           {' '}

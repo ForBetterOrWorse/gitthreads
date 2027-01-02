@@ -15,7 +15,7 @@ import { sizedAvatarUrl } from '../sized-avatar-url';
 import { CommitsHeading, CommitRow, type HeadCommit } from './commit-rows';
 import { firstNewItemId } from './first-new-item';
 import { reviewActivity, CommentBox, ReviewActivity } from './timeline-comments';
-import { EventBadge, EventLine, LabelsLine } from './timeline-events';
+import { EventBadge, EventLine, ForcePushesLine, LabelsLine } from './timeline-events';
 import { focusProps, GHOST, HiddenRun, NewDivider, segmentKey, UNAVAILABLE_TEXT, type Expansion } from './timeline-parts';
 import styles from './conversation-timeline.module.css';
 
@@ -25,6 +25,8 @@ function firstItemId(unit: TimelineUnit): string | null {
       return unit.commits[0].item.id;
     case 'labels':
       return unit.changes[0].item.id;
+    case 'forcePushes':
+      return unit.pushes[0].item.id;
     case 'segment':
       return unit.segment.kind === 'shown' ? unit.segment.item.id : null;
   }
@@ -140,6 +142,20 @@ export const ConversationTimeline = memo(function ConversationTimeline({ itemKey
                 </Fragment>
               );
             }
+            if (unit.kind === 'forcePushes') {
+              const [{ item: first }] = unit.pushes;
+              return (
+                <Fragment key={first.id}>
+                  {index > 0 && first.id === firstNewId && <NewDivider />}
+                  <Timeline.Item {...focusProps(first.id, focusId)} className={styles.eventItem}>
+                    <EventBadge kind={conversation.kind} event={first} />
+                    <Timeline.Body>
+                      <ForcePushesLine pushes={unit.pushes} />
+                    </Timeline.Body>
+                  </Timeline.Item>
+                </Fragment>
+              );
+            }
             const { segment } = unit;
             if (segment.kind === 'hidden') {
               return <HiddenRun key={segmentKey(segment)} items={segment.items} onExpand={expansion.onExpand} />;
@@ -180,7 +196,7 @@ export const ConversationTimeline = memo(function ConversationTimeline({ itemKey
                     </Timeline.Item>
                   )
                 ) : (
-                  <Timeline.Item {...focusProps(item.id, focusId)} className={styles.eventItem}>
+                  <Timeline.Item {...focusProps(item.id, focusId)} className={item.event === 'headRefDeleted' ? `${styles.eventItem} ${styles.branchDeletion}` : styles.eventItem}>
                     <EventBadge kind={conversation.kind} event={item} />
                     <Timeline.Body>
                       <EventLine event={item} kind={conversation.kind} htmlUrl={conversation.htmlUrl} />

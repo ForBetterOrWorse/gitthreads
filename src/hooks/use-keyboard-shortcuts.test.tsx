@@ -7,7 +7,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { NewsList } from '../components/news/news-list';
 import { NewsNav } from '../components/news/news-nav';
 import { ReminderDialog } from '../components/dialogs/reminder-dialog';
-import { KeySequenceHint } from '../components/key-sequence-hint/key-sequence-hint';
+import { KeySequenceToast } from '../components/toast/key-sequence-toast';
 import { ThreadList } from '../components/thread-list/thread-list';
 import { setAnnouncer } from '../components/live-region/announce';
 import type { Thread } from '../ipc/bindings/Thread';
@@ -90,7 +90,7 @@ function Harness() {
   useKeyboardShortcuts({ onOpenSettings, onShowShortcuts });
   return (
     <>
-      <KeySequenceHint />
+      <KeySequenceToast />
       <section id="thread-list" data-pane="list">
         <ThreadList />
       </section>

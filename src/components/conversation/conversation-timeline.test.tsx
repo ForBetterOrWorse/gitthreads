@@ -639,6 +639,13 @@ describe('ConversationTimeline', () => {
     });
   });
 
+  it('should word several force pushes in a row as one line with the count and the last commits', () => {
+    const push = (id: string, beforeOid: string, afterOid: string) => event({ event: 'headRefForcePushed', refName: 'fix-it', beforeOid, afterOid }, { id });
+    render(<ConversationTimeline conversation={makeConversation({ items: [push('f1', 'aaaaaaa', 'bbbbbbb'), push('f2', 'bbbbbbb', 'ccccccc')] })} />);
+
+    expect(screen.getByText((_content, node) => node?.tagName === 'SPAN' && node.textContent?.startsWith('hubot force-pushed the fix-it branch 2 times, most recently from bbbbbbb to ccccccc') === true)).toBeInTheDocument();
+  });
+
   describe('label lines', () => {
     const labeled = (label: string, id: string, overrides: Partial<Pick<ConversationEvent, 'actor' | 'createdAt'>> = {}) => event({ event: 'labeled', label: { name: label, color: 'd73a4a' } }, { id, ...overrides });
     const unlabeled = (label: string, id: string, overrides: Partial<Pick<ConversationEvent, 'actor' | 'createdAt'>> = {}) => event({ event: 'unlabeled', label: { name: label, color: 'd73a4a' } }, { id, ...overrides });

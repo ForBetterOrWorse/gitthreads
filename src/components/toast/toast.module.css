@@ -1,0 +1,68 @@
+/* The values of Primer CSS's Toast, which Primer React doesn't have. */
+.toast {
+  position: fixed;
+  inset-block-end: var(--base-size-16);
+  inset-inline-start: var(--base-size-16);
+  z-index: 100;
+  display: flex;
+  max-inline-size: 28rem;
+  border-radius: var(--borderRadius-medium);
+  background-color: var(--bgColor-default);
+  box-shadow:
+    inset 0 0 0 var(--borderWidth-thin) var(--borderColor-default),
+    var(--shadow-floating-medium);
+  color: var(--fgColor-default);
+  transition:
+    transform 180ms cubic-bezier(0.22, 0.61, 0.36, 1),
+    opacity 180ms cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+@starting-style {
+  .toast {
+    transform: translateY(100%);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast {
+    transition-property: opacity;
+  }
+}
+
+.passThrough {
+  pointer-events: none;
+}
+
+.icon {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  inline-size: calc(var(--base-size-16) * 3);
+  border-start-start-radius: inherit;
+  border-end-start-radius: inherit;
+  color: var(--fgColor-onEmphasis);
+}
+
+.info {
+  background-color: var(--bgColor-accent-emphasis);
+}
+
+.success {
+  background-color: var(--bgColor-success-emphasis);
+}
+
+.error {
+  background-color: var(--bgColor-danger-emphasis);
+}
+
+.content {
+  padding: var(--base-size-16);
+}
+
+.action {
+  display: flex;
+  align-items: center;
+  padding-inline-end: var(--base-size-8);
+}

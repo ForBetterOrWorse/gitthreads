@@ -12,7 +12,7 @@ import { actionForKey, canFollowG, heldMod, keyForAction, shortcutKey, worksInTe
 import { loadHeldPosts } from '../news/load-held-posts';
 import { hasDetails } from '../components/conversation/details-drawer';
 import { copyItemLink, openItemsOnGithub } from '../components/conversation/open-on-github';
-import { reportLinkCopy } from '../components/notice/notice';
+import { reportLinkCopy } from '../components/toast/toast-store';
 import { FILTER_BUTTON_ID } from '../components/thread-list/filter-menu';
 import { SEARCH_FIELD_SELECTOR } from '../components/thread-list/search-box';
 import { useNewsStore } from '../store/news-store';
@@ -249,7 +249,7 @@ function runNewsAction(action: ListAction, inContent: boolean): boolean {
  */
 export function useKeyboardShortcuts({ onShowShortcuts, onOpenSettings }: UseKeyboardShortcutsOptions) {
   useEffect(() => {
-    // The wait after `g` has no time limit, which a timed reply would need a setting to lift (WCAG 2.2.1). The next key, the pill's close button, or leaving the window ends it.
+    // The wait after `g` has no time limit, which a timed reply would need a setting to lift (WCAG 2.2.1). The next key, the toast's close button, or leaving the window ends it.
     const { start: startSequence, cancel: clearSequence } = useKeySequenceStore.getState();
     // The two-key string of a press that completed one, for the listener that runs later.
     const completed = new WeakMap<KeyboardEvent, string>();

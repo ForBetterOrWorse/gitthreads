@@ -10,6 +10,11 @@ function commit(id: string, login: string | null = 'octocat', authorName: string
   return { kind: 'shown', item, children: [] };
 }
 
+function push(id: string, actor = 'hubot'): Segment {
+  const item: ConversationEvent = { type: 'event', id, actor, actorAvatarUrl: null, actorIsBot: false, createdAt: '2026-06-01T13:00:00Z', event: 'headRefForcePushed', refName: 'fix-it', beforeOid: 'aaaaaaa', afterOid: 'bbbbbbb' };
+  return { kind: 'shown', item, children: [] };
+}
+
 function label(id: string, kind: 'labeled' | 'unlabeled' = 'labeled', actor: string | null = 'hubot', createdAt = '2026-06-01T13:00:00Z'): Segment {
   const item: ConversationEvent = { type: 'event', id, actor, actorAvatarUrl: null, actorIsBot: false, createdAt, event: kind, label: { name: `label-${id}`, color: 'd73a4a' } };
   return { kind: 'shown', item, children: [] };
@@ -25,6 +30,9 @@ function shape(segments: Segment[], firstNewId: string | null = null, expanded: 
   return groupTimeline(segments, firstNewId, new Set(expanded)).map((unit) => {
     if (unit.kind === 'commits') {
       return unit.commits.map(({ item }) => item.id);
+    }
+    if (unit.kind === 'forcePushes') {
+      return unit.pushes.map(({ item }) => item.id);
     }
     return unit.kind === 'labels' ? unit.changes.map(({ item }) => item.id) : ['-'];
   });
@@ -79,6 +87,17 @@ describe('groupTimeline', () => {
     },
     { name: 'label changes next to commits', segments: [commit('k1'), label('a'), label('b'), commit('k2')], firstNewId: null, expanded: [], expected: [['k1'], ['a', 'b'], ['k2']] },
   ])('should group labels with $name', ({ segments, firstNewId, expanded, expected }) => {
+    expect(shape(segments, firstNewId, expanded)).toEqual(expected);
+  });
+
+  it.each([
+    { name: 'one actor', segments: [push('a'), push('b'), push('c')], firstNewId: null, expanded: [], expected: [['a', 'b', 'c']] },
+    { name: 'a change of actor', segments: [push('a'), push('b', 'mona'), push('c', 'mona')], firstNewId: null, expanded: [], expected: [['-'], ['b', 'c']] },
+    { name: 'a commit between pushes', segments: [push('a'), push('b'), commit('c'), push('d')], firstNewId: null, expanded: [], expected: [['a', 'b'], ['c'], ['-']] },
+    { name: 'a label change between pushes', segments: [push('a'), label('b'), push('c')], firstNewId: null, expanded: [], expected: [['-'], ['-'], ['-']] },
+    { name: 'the first new push in the middle', segments: [push('a'), push('b'), push('c')], firstNewId: 'b', expanded: [], expected: [['-'], ['b', 'c']] },
+    { name: 'the first push of an expanded run', segments: [push('a'), push('b'), push('c')], firstNewId: null, expanded: ['c'], expected: [['a', 'b'], ['-']] },
+  ])('should group force pushes with $name', ({ segments, firstNewId, expanded, expected }) => {
     expect(shape(segments, firstNewId, expanded)).toEqual(expected);
   });
 });

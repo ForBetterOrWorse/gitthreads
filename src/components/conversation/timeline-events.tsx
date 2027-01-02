@@ -39,10 +39,10 @@ import { Fragment, type ReactNode } from 'react';
 import type { ConversationEvent } from '../../ipc/bindings/ConversationEvent';
 import type { ConversationKind } from '../../ipc/bindings/ConversationKind';
 import type { EventKind } from '../../ipc/bindings/EventKind';
-import type { LabelSegment } from './group-timeline';
+import type { ForcePushSegment, LabelSegment } from './group-timeline';
 import { RepositoryLabel } from './repository-label';
 import { CommitLine } from './commit-rows';
-import { LinkedReference, eventVerb } from './event-verb';
+import { LinkedReference, eventVerb, forcePush } from './event-verb';
 import { GHOST, AccountName, EventAvatar } from './timeline-parts';
 import styles from './conversation-timeline.module.css';
 
@@ -188,6 +188,17 @@ export function LabelsLine({ changes }: { changes: LabelSegment[] }) {
       {added.length > 0 && <> added{pills(added)}</>}
       {added.length > 0 && removed.length > 0 && ' and'}
       {removed.length > 0 && <> removed{pills(removed)}</>} labels <RelativeTime date={new Date(first.createdAt)} />
+    </span>
+  );
+}
+
+/** One line for several force pushes in a row by one actor, worded as GitHub words it: how many, then the last one's commits and time. */
+export function ForcePushesLine({ pushes }: { pushes: ForcePushSegment[] }) {
+  const { item: last } = pushes[pushes.length - 1];
+  return (
+    <span className={styles.eventText}>
+      <EventAvatar url={last.actorAvatarUrl} />
+      <AccountName login={last.actor ?? GHOST.login} isBot={last.actorIsBot} /> {forcePush(last, 'branch', pushes.length)} <RelativeTime date={new Date(last.createdAt)} />
     </span>
   );
 }

@@ -1980,7 +1980,7 @@ function between(startMs: number, endMs: number, fraction: number): number {
 }
 
 /**
- * Adds commits, a force-push, draft changes, and issue links to pull requests, and a team to some approvals.
+ * Adds commits, a force-push or a run of them, draft changes, and issue links to pull requests, and a team to some approvals.
  * It draws from its own random stream and its own ids, so every other part of the inbox stays the same for a seed.
  */
 function addPullRequestActivity(r: Random, ctx: Context, threads: MockThread[]) {
@@ -2024,7 +2024,7 @@ function addPullRequestActivity(r: Random, ctx: Context, threads: MockThread[]) 
       opening.push({ type: 'ready-for-review', id: id('RFR'), actor: conversation.author.login, createdAt: toIso(between(startMs, firstMs, 0.9)) });
     }
 
-    const later = new Map<number, MockTimelineItem>();
+    const later = new Map<number, MockTimelineItem[]>();
     const approvals = timeline.flatMap((item, index) => (item.type === 'review' && item.state === 'APPROVED' ? [index] : []));
     for (const index of approvals) {
       const review = timeline[index];
@@ -2035,25 +2035,34 @@ function addPullRequestActivity(r: Random, ctx: Context, threads: MockThread[]) 
     // A merge commit after the first approval, dated before it, as when the author merges the base branch in.
     if (approvals.length > 0 && conversation.merged) {
       const approvedMs = Date.parse(timeline[approvals[0]].createdAt);
-      later.set(approvals[0] + 1, commit('Merge main and resolve conflicts', approvedMs - r.int(10, 600) * MINUTE_MS));
+      later.set(approvals[0] + 1, [commit('Merge main and resolve conflicts', approvedMs - r.int(10, 600) * MINUTE_MS)]);
     } else if (timeline.length > 1 && r.chance(0.3)) {
       const index = r.int(1, timeline.length - 1);
-      later.set(index, {
+      const previousMs = Date.parse(timeline[index - 1].createdAt);
+      const nextMs = Date.parse(timeline[index].createdAt);
+      const push: MockTimelineItem & { type: 'force-pushed' } = {
         type: 'force-pushed',
         id: id('FP'),
         actor: conversation.author.login,
         refName: conversation.headRefName,
         beforeOid: hex40(r).slice(0, 7),
         afterOid: hex40(r).slice(0, 7),
-        createdAt: toIso(between(Date.parse(timeline[index - 1].createdAt), Date.parse(timeline[index].createdAt), 0.5)),
-      });
+        createdAt: toIso(between(previousMs, nextMs, 0.5)),
+      };
+      // Even-numbered pull requests were pushed several times in a row, each push starting at the commit the one before it left.
+      // The number decides it and gives the extra hashes, so no random draw moves.
+      const pushes = [push];
+      if (conversation.number % 2 === 0) {
+        const own = createRandom(conversation.number);
+        for (let earlier = 1; earlier <= 3; earlier += 1) {
+          pushes.unshift({ ...push, id: `${push.id}_${earlier}`, beforeOid: hex40(own).slice(0, 7), afterOid: pushes[0].beforeOid, createdAt: toIso(between(previousMs, nextMs, 0.5 - earlier / 10)) });
+        }
+      }
+      later.set(index, pushes);
     }
 
-    conversation.timeline = [...opening, ...timeline.flatMap((item, index) => [...(later.has(index) ? [later.get(index) as MockTimelineItem] : []), item])];
-    const last = later.get(timeline.length);
-    if (last !== undefined) {
-      conversation.timeline.push(last);
-    }
+    conversation.timeline = [...opening, ...timeline.flatMap((item, index) => [...(later.get(index) ?? []), item])];
+    conversation.timeline.push(...(later.get(timeline.length) ?? []));
     markHeadCommit(conversation);
     markCommitChecks(conversation.number, conversation.timeline);
   }
