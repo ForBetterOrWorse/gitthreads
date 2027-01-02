@@ -105,6 +105,7 @@ function focusRow(title: string) {
 
 describe('useKeyboardShortcuts', () => {
   beforeEach(() => {
+    installTauriMocks({});
     onShowShortcuts.mockClear();
     onOpenSettings.mockClear();
     applyAction.mockClear();

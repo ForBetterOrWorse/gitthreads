@@ -2,6 +2,7 @@ import { GiftIcon } from '@primer/octicons-react';
 import { Button } from '@primer/react';
 import { Blankslate } from '@primer/react/experimental';
 import { useId, useRef, useState } from 'react';
+import { useTipsStore } from '../../store/tips-store';
 import { useWhatsNewStore } from '../../store/whats-new-store';
 import { WhatsNewDialog } from '../dialogs/whats-new-dialog';
 import { MissingContent } from '../feedback/missing-content';
@@ -23,11 +24,12 @@ type NothingOpenProps = {
   prompt: string;
 };
 
-/** The conversation pane with nothing open, with a daily tip at the bottom. After an update, it announces the new version until the user closes the release notes or opens a thread. */
+/** The conversation pane with nothing open, with the daily tip at the bottom unless the list is empty too. After an update, it announces the new version until the user closes the release notes or opens a thread. */
 export function NothingOpen({ prompt }: NothingOpenProps) {
   const announcement = useWhatsNewStore((state) => state.announcement);
   const dismiss = useWhatsNewStore((state) => state.dismiss);
   const [notesOpen, setNotesOpen] = useState(false);
+  const listEmpty = useTipsStore((state) => state.listEmpty);
   const headingId = useId();
   // Closing the notes replaces the announcement and its button with the prompt, so focus goes to whichever of the two is on screen.
   const rootRef = useRef<HTMLDivElement>(null);
@@ -41,9 +43,11 @@ export function NothingOpen({ prompt }: NothingOpenProps) {
     return (
       <div className={styles.idle}>
         <MissingContent ref={rootRef} title={prompt} />
-        <div className={styles.dailyTip}>
-          <DailyTip />
-        </div>
+        {listEmpty ? null : (
+          <div className={styles.dailyTip}>
+            <DailyTip />
+          </div>
+        )}
       </div>
     );
   }

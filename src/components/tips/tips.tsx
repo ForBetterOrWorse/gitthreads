@@ -69,7 +69,7 @@ const DAILY_TIPS: readonly Tip[] = [
     actions: ['showShortcuts'],
     content: (
       <>
-        You can press <ShortcutKeyHint action="showShortcuts" /> anytime to see all the keyboard shortcuts.
+        You can press <ShortcutKeyHint action="showShortcuts" /> to see all the keyboard shortcuts.
       </>
     ),
   },
@@ -78,6 +78,14 @@ const DAILY_TIPS: readonly Tip[] = [
     content: (
       <>
         To select several threads in a row, check the first one, then hold <KeybindingHint keys="Shift" /> and check the last one.
+      </>
+    ),
+  },
+  {
+    id: 'arrow-keys',
+    content: (
+      <>
+        You can use the <KeybindingHint keys="ArrowUp" /> and <KeybindingHint keys="ArrowDown" /> keys to move through the list.
       </>
     ),
   },
@@ -105,6 +113,22 @@ const DAILY_TIPS: readonly Tip[] = [
     content: (
       <>
         When you&apos;re finished with a thread, <KeybindingHint keys="Escape" /> closes it.
+      </>
+    ),
+  },
+  {
+    id: 'clear-selection',
+    content: (
+      <>
+        With threads selected, you can use <KeybindingHint keys="Escape" /> to clear the selection.
+      </>
+    ),
+  },
+  {
+    id: 'row-actions',
+    content: (
+      <>
+        From a thread in the list, you can use the <KeybindingHint keys="ArrowLeft" /> and <KeybindingHint keys="ArrowRight" /> keys to reach its actions.
       </>
     ),
   },

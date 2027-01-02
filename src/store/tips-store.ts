@@ -1,12 +1,12 @@
 import { create } from 'zustand';
 
 type TipsState = {
-  /** The conversation pane can't see what the thread list shows, so the failed search's tip reports itself here and the daily tip makes way for it. */
-  searchTipShown: boolean;
-  setSearchTipShown: (searchTipShown: boolean) => void;
+  /** The conversation pane can't see what the thread list shows, so an empty list reports itself here and takes the tip. */
+  listEmpty: boolean;
+  setListEmpty: (listEmpty: boolean) => void;
 };
 
 export const useTipsStore = create<TipsState>()((set) => ({
-  searchTipShown: false,
-  setSearchTipShown: (searchTipShown) => set({ searchTipShown }),
+  listEmpty: false,
+  setListEmpty: (listEmpty) => set({ listEmpty }),
 }));

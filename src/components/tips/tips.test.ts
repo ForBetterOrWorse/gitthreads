@@ -3,7 +3,7 @@ import { dailyTip, type TipConditions } from './tips';
 
 const ALL_APPLY: TipConditions = { shortcutsOn: true, shortcutKeys: {}, sidebarOpen: true, doneListOff: true, noAutoDoneRules: true };
 
-const ALL_TIPS = ['command-palette', 'reminder', 'collapse-sidebar', 'auto-done', 'all-shortcuts', 'select-range', 'pane-keys', 'done-list', 'close-thread', 'desktop-alerts'];
+const ALL_TIPS = ['command-palette', 'reminder', 'collapse-sidebar', 'auto-done', 'all-shortcuts', 'select-range', 'pane-keys', 'done-list', 'close-thread', 'desktop-alerts', 'arrow-keys', 'clear-selection', 'row-actions'];
 
 /** The tips of `count` days in a row. The span starts before a daylight saving change in both the US and Europe. */
 function tipsOf(count: number, conditions: TipConditions): string[] {
@@ -13,8 +13,8 @@ function tipsOf(count: number, conditions: TipConditions): string[] {
 describe('dailyTip', () => {
   it('should show every tip once before it starts over in the same order', () => {
     const tips = tipsOf(40, ALL_APPLY);
-    expect(new Set(tips.slice(0, 10))).toEqual(new Set(ALL_TIPS));
-    expect(tips.slice(10)).toEqual(tips.slice(0, 30));
+    expect(new Set(tips.slice(0, 13))).toEqual(new Set(ALL_TIPS));
+    expect(tips.slice(13)).toEqual(tips.slice(0, 27));
   });
 
   it('should give the same tip all day', () => {

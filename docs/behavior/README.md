@@ -212,9 +212,9 @@ When a newer GitThreads saved the local data, the app opens on an out-of-date sc
 
 ## Tips
 
-A tip teaches something the screen doesn't show, in space that is otherwise empty. A control can be in plain view and still need one: the clock icon shows that reminders exist, not when they help. There are two places:
+A tip teaches something the screen doesn't show, in space that is otherwise empty. A control can be in plain view and still need one: the clock icon shows that reminders exist, not when they help. There are two kinds:
 
-- **The empty conversation pane shows a daily tip,** from a fixed list. A tip is left out when it can't help this user, such as a shortcut while shortcuts are off, or Auto-done for a user who has a rule.
+- **A daily tip shows at the bottom of an empty pane,** from a fixed list. It goes under the thread list while the list is empty. Otherwise it goes in the conversation pane, if no thread is open. A tip is left out when it can't help this user, such as a shortcut while shortcuts are off, or Auto-done for a user who has a rule.
 - **A search of all repositories that finds nothing suggests the command palette,** because the palette finds the Done threads that list search leaves out. With shortcuts off nothing opens the palette, so there is no suggestion.
 
 Decisions:
@@ -223,8 +223,9 @@ Decisions:
 - **Only the failed search picks a tip by situation.** It shows clearly what the user wants. Any other event would need guessing.
 - **A tip offers and doesn't explain.** It names the key, the control, or the Settings page in a sentence or two. A feature that needs an explanation gets no tip, which is why bookmarks have none.
 - **No tip for a single action key,** such as `e` for Done. One alone would look arbitrary, and a tip for each would crowd out the rest. The tip for the Keyboard shortcuts dialog covers them all.
-- **About half the tips don't need shortcuts,** so a user who turns shortcuts off still gets a different tip each day.
-- **No tips in other empty lists or in GitHub news.** Several empty lists already offer a button, such as Clear filters, and a tip would compete with it.
+- **At least half the tips don't need shortcuts,** so a user who turns shortcuts off still gets a different tip each day.
+- **The list takes the tip when both panes are empty,** because that is where the user is working. Only one tip is on screen at a time.
+- **No tips in GitHub news.**
 - **No setting turns tips off.** One quiet line a day in unused space doesn't need one.
 
 ## Diagnostic log

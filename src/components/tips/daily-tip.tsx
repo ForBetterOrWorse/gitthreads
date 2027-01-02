@@ -3,12 +3,11 @@ import { useStartOfToday } from '../../hooks/use-start-of-today';
 import { getAutoDoneRules } from '../../ipc/commands';
 import { isSidebarRowOn, usePreferencesStore } from '../../store/preferences-store';
 import { useSidebarCollapseStore } from '../../store/sidebar-collapse-store';
-import { useTipsStore } from '../../store/tips-store';
 import { useViewStore } from '../../store/view-store';
 import { Tip } from './tip';
 import { dailyTip } from './tips';
 
-/** Today's tip, picked from those that apply to how the app is set up. Hidden while a failed search shows its own tip, so there is one tip on screen at most. */
+/** Today's tip, picked from those that apply to how the app is set up. The caller renders it in one empty pane at most. */
 export function DailyTip() {
   const today = useStartOfToday();
   const shortcutsOn = usePreferencesStore((state) => state.singleKeyShortcuts);
@@ -16,7 +15,6 @@ export function DailyTip() {
   const doneListOff = usePreferencesStore((state) => !isSidebarRowOn(state.sidebarRows, 'group:done'));
   const sidebarOpen = useSidebarCollapseStore((state) => !state.collapsed);
   const inSettings = useViewStore((state) => state.screen === 'settings');
-  const searchTipShown = useTipsStore((state) => state.searchTipShown);
   const [noAutoDoneRules, setNoAutoDoneRules] = useState<boolean | null>(null);
 
   // The inbox stays mounted behind Settings, where rules change, so they are read again on the way out.
@@ -35,9 +33,10 @@ export function DailyTip() {
     };
   }, [inSettings]);
 
-  if (noAutoDoneRules === null || searchTipShown) {
+  if (noAutoDoneRules === null) {
     return null;
   }
 
-  return <Tip>{dailyTip(new Date(today), { shortcutsOn, shortcutKeys, sidebarOpen, doneListOff, noAutoDoneRules }).content}</Tip>;
+  const tip = dailyTip(new Date(today), { shortcutsOn, shortcutKeys, sidebarOpen, doneListOff, noAutoDoneRules });
+  return <Tip>{tip.content}</Tip>;
 }
