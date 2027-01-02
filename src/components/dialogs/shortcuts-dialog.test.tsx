@@ -50,15 +50,15 @@ describe('ShortcutsDialog', () => {
     expect(screen.queryByText("Your search didn't match any shortcuts.") !== null).toBe(actions.length === 0);
   });
 
-  it('should show a slash but read "or" to screen readers for the selection action', async () => {
+  it('should show a slash but read "or" to screen readers for the details action', async () => {
     const user = userEvent.setup();
     render(<Harness />);
 
     await user.click(screen.getByRole('button', { name: 'Open' }));
 
-    const spoken = /^Select\s+or\s+deselect the focused thread$/;
+    const spoken = /^Show\s+or\s+hide the open thread's details$/;
     const cell = within(screen.getByRole('table', { name: 'Thread actions' })).getByRole('cell', { name: spoken });
-    expect(cell).toHaveTextContent(/^Select\s*\//);
+    expect(cell).toHaveTextContent(/^Show\s*\//);
   });
 
   it('should show the banner with a way to open Settings while keyboard shortcuts are off', async () => {

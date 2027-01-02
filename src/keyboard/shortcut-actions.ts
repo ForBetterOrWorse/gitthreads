@@ -18,7 +18,6 @@ export const SHORTCUT_ACTIONS = {
   unsubscribe: { label: 'Unsubscribe', group: 'thread', defaultKey: 'm' },
   subscribe: { label: 'Subscribe', group: 'thread', defaultKey: 'Shift+M' },
   copyLink: { label: 'Copy link', group: 'thread', defaultKey: 'Mod+Shift+C' },
-  select: { label: 'Select or deselect the focused thread', group: 'thread', defaultKey: 'x' },
   firstPane: { label: 'Go to first pane', group: 'navigation', defaultKey: 'Mod+1' },
   secondPane: { label: 'Go to second pane', group: 'navigation', defaultKey: 'Mod+2' },
   thirdPane: { label: 'Go to third pane', group: 'navigation', defaultKey: 'Mod+3' },

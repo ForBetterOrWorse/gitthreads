@@ -28,7 +28,6 @@ function either(first: string, second: string): ReactNode {
 /** The labels that show a slash on screen. */
 const SLASHED_LABELS: Partial<Record<ShortcutAction, ReactNode>> = {
   toggleDetails: either('Show', "hide the open thread's details"),
-  select: either('Select', 'deselect the focused thread'),
 };
 
 function actionShortcuts(group: (typeof SHORTCUT_ACTIONS)[ShortcutAction]['group'], saved: ShortcutKeys): Shortcut[] {
