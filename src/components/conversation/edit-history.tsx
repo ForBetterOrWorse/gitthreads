@@ -108,7 +108,15 @@ function EditHistoryDialog({ conversation, commentId, returnFocusRef, onClose }:
       <Dialog.Body ref={bodyRef} tabIndex={-1}>
         <ScrollContent contentKey={commentId}>
           <MessageBanner ref={messageRef} message={entry === null ? null : { ...entry, action: entry.action === null ? undefined : toAction(entry.action) }} />
-          {data !== null ? <Versions {...data} /> : error === null && <Spinner size="small" srText="Loading the edit history" />}
+          {data !== null ? (
+            <Versions {...data} />
+          ) : (
+            error === null && (
+              <Stack align="center" gap="none">
+                <Spinner size="small" srText="Loading the edit history" />
+              </Stack>
+            )
+          )}
         </ScrollContent>
       </Dialog.Body>
     </Dialog>
