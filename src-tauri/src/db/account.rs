@@ -67,6 +67,15 @@ pub fn reset_derived_data(conn: &Connection, check_version: u32) -> rusqlite::Re
     Ok(requeued)
 }
 
+/// Records that the user has a backup file in format `version`. The stored number never goes down.
+pub fn record_backup_version(conn: &Connection, version: u32) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE account SET last_backup_version = MAX(COALESCE(last_backup_version, 0), ?1)",
+        params![version],
+    )?;
+    Ok(())
+}
+
 pub fn set_token_expires_at(
     conn: &Connection,
     token_expires_at: Option<&str>,

@@ -25,7 +25,7 @@ CREATE TABLE account (
     poll_interval_secs INTEGER NOT NULL DEFAULT 60,
     poll_high_water_updated_at TEXT,
     poll_last_success_at TEXT
-, poll_done_etag TEXT, read_project_changes INTEGER NOT NULL DEFAULT 0, read_project_changes_turned_off INTEGER NOT NULL DEFAULT 0, read_project_scope TEXT NOT NULL DEFAULT 'unknown');
+, poll_done_etag TEXT, read_project_changes INTEGER NOT NULL DEFAULT 0, read_project_changes_turned_off INTEGER NOT NULL DEFAULT 0, read_project_scope TEXT NOT NULL DEFAULT 'unknown', last_backup_version INTEGER);
 
 CREATE TABLE action_queue (
     thread_id TEXT PRIMARY KEY,
