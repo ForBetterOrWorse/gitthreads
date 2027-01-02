@@ -12,11 +12,12 @@ use crate::alerts;
 use crate::backup::export;
 use crate::backup::format::{BackupError, BackupPreferences, ExportError, ImportSummary};
 use crate::backup::import::{self, ImportFailure, UrlRules};
+use crate::db::account;
 use crate::diagnostics::event::{BackupOp, FailureKind};
 use crate::diagnostics::{self, DiagEvent};
 use crate::dto::{InboxChanged, NewsChangeSource, NewsChanged, SessionStatus};
 use crate::news::check::NEWS_CHANGED_EVENT;
-use crate::state::{AppState, lock_db};
+use crate::state::{AppState, ClosableDb, lock_db};
 use crate::sync::poller::INBOX_CHANGED_EVENT;
 
 const FILE_FILTER_NAME: &str = "GitThreads backup";
@@ -104,12 +105,20 @@ pub async fn export_data(
     let Ok(chosen) = pick_path(&app, true).await else {
         return Err(export_failed(ExportError::Other, FailureKind::Other));
     };
+    save_backup(&app.state::<AppState>().db, chosen, preferences)
+}
+
+/// Writes the backup to the chosen file and records its format. `None` means the user cancelled.
+fn save_backup(
+    db: &ClosableDb,
+    chosen: Option<PathBuf>,
+    preferences: BackupPreferences,
+) -> Result<ExportResult, ExportError> {
     let Some(path) = chosen else {
         return Ok(ExportResult::Cancelled);
     };
-    let state = app.state::<AppState>();
     let backup = {
-        let db = lock_db(&state.db);
+        let db = lock_db(db);
         // Closed only while signed out, and Settings is reachable only while signed in, so this
         // is a bug if it happens.
         let conn = db
@@ -122,6 +131,16 @@ pub async fn export_data(
         .map_err(|_| export_failed(ExportError::Other, FailureKind::Other))?;
     write_private_file(&path, &bytes)
         .map_err(|error| export_failed(ExportError::from_io_kind(error.kind()), FailureKind::Io))?;
+    // The file is saved, so a failure to record it is logged and the export still succeeds.
+    if let Some(conn) = lock_db(db).as_ref()
+        && account::record_backup_version(conn, backup.version).is_err()
+    {
+        diagnostics::record(DiagEvent::BackupFailed {
+            op: BackupOp::Export,
+            kind: FailureKind::Database,
+            reason: None,
+        });
+    }
     Ok(ExportResult::Saved)
 }
 
@@ -266,6 +285,61 @@ mod failure_kind_tests {
             let failure = ImportFailure { error, reason };
             assert_eq!(import_failure_event(&failure).to_string(), line);
         }
+    }
+}
+
+#[cfg(test)]
+mod save_tests {
+    use std::collections::BTreeMap;
+    use std::sync::Mutex;
+
+    use super::*;
+    use crate::backup::format::{BACKUP_VERSION, ColorMode};
+    use crate::db::test_support::temp_db;
+    use crate::dto::Account;
+
+    #[test]
+    fn should_record_the_backup_format_only_when_a_file_is_saved() {
+        let (dir, conn) = temp_db();
+        account::upsert(
+            &conn,
+            &Account {
+                id: 1,
+                login: "octo".to_owned(),
+                avatar_url: "https://avatars.githubusercontent.com/u/1".to_owned(),
+            },
+        )
+        .unwrap();
+        let db: ClosableDb = Mutex::new(Some(conn));
+        let preferences = BackupPreferences {
+            color_mode: ColorMode::Auto,
+            single_key_shortcuts: true,
+            sidebar_rows: BTreeMap::new(),
+            shortcut_keys: BTreeMap::new(),
+            zoom: 100,
+        };
+        let stored = || -> Option<u32> {
+            lock_db(&db)
+                .as_ref()
+                .unwrap()
+                .query_row("SELECT last_backup_version FROM account", [], |r| r.get(0))
+                .unwrap()
+        };
+
+        let cancelled = save_backup(&db, None, preferences.clone());
+        assert_eq!(cancelled, Ok(ExportResult::Cancelled));
+        assert_eq!(stored(), None);
+
+        // A directory can't be written as a file.
+        assert!(save_backup(&db, Some(dir.path().to_owned()), preferences.clone()).is_err());
+        assert_eq!(stored(), None);
+
+        let path = dir.path().join("backup.json");
+        assert_eq!(
+            save_backup(&db, Some(path), preferences),
+            Ok(ExportResult::Saved)
+        );
+        assert_eq!(stored(), Some(BACKUP_VERSION));
     }
 }
 

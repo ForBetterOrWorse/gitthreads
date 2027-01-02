@@ -221,6 +221,7 @@ pub fn merge(
     for account in &backup.accounts {
         merge_account(tx, account, now).map_err(map_db)?;
     }
+    account::record_backup_version(tx, backup.version).map_err(map_db)?;
     Ok(ImportSummary {
         preferences: backup.preferences.clone(),
     })
@@ -588,6 +589,26 @@ mod tests {
             assert!(exported.accounts[0].attention_events[0].cleared);
             assert_eq!(exported.accounts[0].alert_rules.len(), 2);
         }
+    }
+
+    #[test]
+    fn should_keep_the_newest_backup_format_across_imports() {
+        let (_a, source) = populated();
+        let mut backup = build(&source, prefs()).unwrap();
+        let (_b, mut target) = temp_db();
+        add_account(&target, 1, "octo");
+        let stored = |conn: &Connection| -> Option<u32> {
+            conn.query_row("SELECT last_backup_version FROM account", [], |r| r.get(0))
+                .unwrap()
+        };
+        assert_eq!(stored(&target), None);
+
+        merge_into(&mut target, &backup).unwrap();
+        assert_eq!(stored(&target), Some(BACKUP_VERSION));
+
+        backup.version = BACKUP_VERSION - 1;
+        merge_into(&mut target, &backup).unwrap();
+        assert_eq!(stored(&target), Some(BACKUP_VERSION));
     }
 
     #[test]
