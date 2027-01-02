@@ -61,14 +61,13 @@ export function InfoPopupButton({ icon, label, title, paragraphs, placement = 'b
       width={width ?? 'medium'}
       anchorRef={buttonRef}
       renderAnchor={(props) => (
-        // An open popup needs no tooltip, which would cover it. Empty text hides the tooltip, and the button then names itself.
-        <Tooltip text={isOpen ? '' : label} type="label">
-          <IconButton
+        // An open popup needs no tooltip, which would cover it. A disabled tooltip still names the button.
+        <Tooltip.Root type="label" disabled={isOpen}>
+          <Tooltip.Trigger
             {...props}
             // Primer's value announces a menu.
             aria-haspopup={undefined}
-            // The type requires a name, but while the tooltip gives it, Primer warns about a second one.
-            aria-label={(isOpen ? label : undefined) as string}
+            as={IconButton}
             icon={icon}
             variant="invisible"
             size="small"
@@ -87,7 +86,8 @@ export function InfoPopupButton({ icon, label, title, paragraphs, placement = 'b
               }
             }}
           />
-        </Tooltip>
+          <Tooltip.Popup>{label}</Tooltip.Popup>
+        </Tooltip.Root>
       )}
       focusZoneSettings={{ disabled: true }}
       focusTrapSettings={{ disabled: true }}

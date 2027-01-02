@@ -16,8 +16,3 @@
 .root .heading {
   font: var(--text-title-shorthand-medium);
 }
-
-/* Matches the space Blankslate puts above its own actions. */
-.action {
-  margin-block-start: var(--base-size-16);
-}
