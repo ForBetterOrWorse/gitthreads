@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { showNotice } from '../components/notice/notice';
+import { showToast } from '../components/toast/toast-store';
 import { setZoom } from '../ipc/commands';
 import type { ShortcutAction } from '../keyboard/shortcut-actions';
 import { actionForKey, shortcutKey, worksInTextFields } from '../keyboard/shortcut-keys';
@@ -25,7 +25,7 @@ export function changeZoom(action: ZoomAction): boolean {
   const { zoom, setZoom: saveZoom } = usePreferencesStore.getState();
   const next = nextLevel(zoom, action);
   saveZoom(next);
-  showNotice(`Zoom ${next}%`);
+  showToast(`Zoom ${next}%`, 'info');
   return true;
 }
 

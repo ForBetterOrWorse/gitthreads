@@ -4,7 +4,7 @@ import type { LinkTarget } from '../../ipc/bindings/LinkTarget';
 import type { Thread } from '../../ipc/bindings/Thread';
 import { copyGithubLink, openOnGithub } from '../../ipc/commands';
 import { useInboxStore } from '../../store/inbox-store';
-import { reportLinkCopy } from '../notice/notice';
+import { reportLinkCopy } from '../toast/toast-store';
 import { useViewStore } from '../../store/view-store';
 
 /** The anchor that places the page at the first new event: the open thread's captured divider anchor, else the thread's own `newSince` time while it is unread, else `null`. */

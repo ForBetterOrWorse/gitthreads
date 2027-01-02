@@ -3,8 +3,8 @@ import { platform } from '@tauri-apps/plugin-os';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { usePreferencesStore, type ZoomLevel } from '../store/preferences-store';
 import { installTauriMocks } from '../test/tauri-mocks';
-import { useNoticeStore } from '../components/notice/notice';
-import { NoticePill } from '../components/notice/notice-pill';
+import { MessageToast } from '../components/toast/message-toast';
+import { useToastStore } from '../components/toast/toast-store';
 import { useViewStore } from '../store/view-store';
 import { useKeyboardShortcuts } from './use-keyboard-shortcuts';
 import { useZoom } from './use-zoom';
@@ -97,13 +97,13 @@ describe('useZoom', () => {
 
   it('should show the level after each zoom key, also when it cannot go further', () => {
     usePreferencesStore.setState({ zoom: 125 });
-    render(<NoticePill />);
+    render(<MessageToast />);
     renderHook(() => useZoom());
 
     fireEvent.keyDown(document.body, { key: '=', metaKey: true });
     expect(screen.getByText('Zoom 150%')).toBeInTheDocument();
 
-    act(() => useNoticeStore.setState({ notice: null }));
+    act(() => useToastStore.setState({ message: null }));
     fireEvent.keyDown(document.body, { key: '=', metaKey: true });
     expect(screen.getByText('Zoom 150%')).toBeInTheDocument();
   });
