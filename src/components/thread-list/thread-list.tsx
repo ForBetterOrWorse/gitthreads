@@ -7,6 +7,7 @@ import { useStartOfToday } from '../../hooks/use-start-of-today';
 import { ATTENTION_LABELS } from '../../inbox/build-nav-tree';
 import { HiddenHeading } from '../hidden-heading';
 import { ScrollContent } from '../scroll-content/scroll-content';
+import { DailyTip } from '../tips/daily-tip';
 import { SearchTip } from '../tips/search-tip';
 import { useGithubUnavailableReason } from '../../hooks/use-rate-limit-hold';
 import { useShortcutKey } from '../../hooks/use-shortcut-key';
@@ -214,6 +215,29 @@ export function ThreadList() {
   const count = showSkeleton ? null : items.length;
   useAnnounceResults(count, noun, { nav, query, scope, filters });
 
+  function renderEmpty() {
+    const view = useViewStore.getState();
+    // Only a group the menu shows counts, so a choice hidden in this list neither narrows it nor is offered to clear.
+    const narrowsByKind = filterGroups.some(({ id }) => id !== 'readStates' && filters[id as keyof typeof filters].length > 0);
+    if (narrowsByKind && selectItems(visible, { nav, filters: NO_FILTERS, query, scope, categories }).length > 0) {
+      // The read state stays, as when the user opens another list, so clearing a type keeps an Unread reader in Unread.
+      return <EmptyList heading={`No ${noun}s match the filters`} action={{ label: 'Clear filters', onClick: () => view.setFilters({ ...NO_FILTERS, readStates: filters.readStates, reminders: inReminders ? [] : filters.reminders }) }} />;
+    }
+    if (query.trim() !== '') {
+      return scope === 'view' ? (
+        <EmptyList heading={`No ${noun}s match "${query.trim()}" in this list`} action={{ label: 'Search all repositories', onClick: () => view.setScope('all') }} />
+      ) : (
+        <EmptyList heading={`No ${noun}s match "${query.trim()}" in all repositories`} tip={commandPaletteKey === null ? undefined : <SearchTip />} />
+      );
+    }
+    // Read and Unread together show every entry, so only one of them alone can empty the list.
+    const allReadStates = { ...filters, readStates: [] };
+    if (filters.readStates.length === 1 && selectItems(visible, { nav, filters: allReadStates, query, scope, categories }).length > 0) {
+      return <EmptyList heading={`No ${filters.readStates[0]} ${noun}s`} action={{ label: 'Show all', onClick: () => view.setFilters(allReadStates) }} />;
+    }
+    return <EmptyList heading={emptyHeading(nav, noun)} />;
+  }
+
   function renderBody() {
     if (showSkeleton) {
       return (
@@ -225,26 +249,7 @@ export function ThreadList() {
       );
     }
     if (items.length === 0) {
-      const view = useViewStore.getState();
-      // Only a group the menu shows counts, so a choice hidden in this list neither narrows it nor is offered to clear.
-      const narrowsByKind = filterGroups.some(({ id }) => id !== 'readStates' && filters[id as keyof typeof filters].length > 0);
-      if (narrowsByKind && selectItems(visible, { nav, filters: NO_FILTERS, query, scope, categories }).length > 0) {
-        // The read state stays, as when the user opens another list, so clearing a type keeps an Unread reader in Unread.
-        return <EmptyList heading={`No ${noun}s match the filters`} action={{ label: 'Clear filters', onClick: () => view.setFilters({ ...NO_FILTERS, readStates: filters.readStates, reminders: inReminders ? [] : filters.reminders }) }} />;
-      }
-      if (query.trim() !== '') {
-        return scope === 'view' ? (
-          <EmptyList heading={`No ${noun}s match "${query.trim()}" in this list`} action={{ label: 'Search all repositories', onClick: () => view.setScope('all') }} />
-        ) : (
-          <EmptyList heading={`No ${noun}s match "${query.trim()}" in all repositories`} tip={commandPaletteKey === null ? undefined : <SearchTip />} />
-        );
-      }
-      // Read and Unread together show every entry, so only one of them alone can empty the list.
-      const allReadStates = { ...filters, readStates: [] };
-      if (filters.readStates.length === 1 && selectItems(visible, { nav, filters: allReadStates, query, scope, categories }).length > 0) {
-        return <EmptyList heading={`No ${filters.readStates[0]} ${noun}s`} action={{ label: 'Show all', onClick: () => view.setFilters(allReadStates) }} />;
-      }
-      return <EmptyList heading={emptyHeading(nav, noun)} />;
+      return null;
     }
     return (
       <SectionedGrid
@@ -340,6 +345,12 @@ export function ThreadList() {
       <div ref={scrollerRef} className={styles.scroller} data-list-scroller data-testid="thread-list-scroller">
         <ScrollContent contentKey={items.length === 0 ? null : viewKey}>{renderBody()}</ScrollContent>
       </div>
+      {!showSkeleton && items.length === 0 ? renderEmpty() : null}
+      {openId === null ? (
+        <div className={styles.tip}>
+          <DailyTip pane="list" />
+        </div>
+      ) : null}
     </div>
   );
 }

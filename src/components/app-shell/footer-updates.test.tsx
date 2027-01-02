@@ -77,6 +77,7 @@ function hold(count: number) {
 
 describe('FooterUpdates', () => {
   beforeEach(() => {
+    installTauriMocks({});
     useSidebarCollapseStore.setState({ collapsed: false });
     usePreferencesStore.setState({ shortcutKeys: {} });
     useInboxStore.setState({ threads: [thread('old', 'Old')], incoming: null, pending: new Map() });

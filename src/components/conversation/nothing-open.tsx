@@ -23,7 +23,7 @@ type NothingOpenProps = {
   prompt: string;
 };
 
-/** The conversation pane with nothing open, with a daily tip at the bottom. After an update, it announces the new version until the user closes the release notes or opens a thread. */
+/** The conversation pane with nothing open, with the daily tip at the bottom unless it belongs in the list. After an update, it announces the new version until the user closes the release notes or opens a thread. */
 export function NothingOpen({ prompt }: NothingOpenProps) {
   const announcement = useWhatsNewStore((state) => state.announcement);
   const dismiss = useWhatsNewStore((state) => state.dismiss);
@@ -42,7 +42,7 @@ export function NothingOpen({ prompt }: NothingOpenProps) {
       <div className={styles.idle}>
         <MissingContent ref={rootRef} title={prompt} />
         <div className={styles.dailyTip}>
-          <DailyTip />
+          <DailyTip pane="conversation" />
         </div>
       </div>
     );

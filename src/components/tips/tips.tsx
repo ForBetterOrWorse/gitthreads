@@ -17,8 +17,12 @@ export type TipConditions = {
   noAutoDoneRules: boolean;
 };
 
+export type TipPane = 'list' | 'conversation';
+
 type Tip = {
   id: string;
+  /** Where the tip shows: beside what it is about. */
+  pane: TipPane;
   /** The actions whose keys the tip names. It applies only while shortcuts are on and each has a key. */
   actions?: readonly ShortcutAction[];
   /** Absent for a tip that always applies. */
@@ -37,6 +41,7 @@ function SettingsLink({ section, children }: { section: SettingsSection; childre
 const DAILY_TIPS: readonly Tip[] = [
   {
     id: 'command-palette',
+    pane: 'conversation',
     actions: ['commandPalette'],
     content: (
       <>
@@ -44,9 +49,10 @@ const DAILY_TIPS: readonly Tip[] = [
       </>
     ),
   },
-  { id: 'reminder', content: 'The clock icon on a thread lets you set a reminder for later.' },
+  { id: 'reminder', pane: 'list', content: 'The clock icon on a thread lets you set a reminder for later.' },
   {
     id: 'collapse-sidebar',
+    pane: 'conversation',
     actions: ['toggleSidebar'],
     appliesWhen: ({ sidebarOpen }) => sidebarOpen,
     content: (
@@ -57,6 +63,7 @@ const DAILY_TIPS: readonly Tip[] = [
   },
   {
     id: 'auto-done',
+    pane: 'conversation',
     appliesWhen: ({ noAutoDoneRules }) => noAutoDoneRules,
     content: (
       <>
@@ -66,6 +73,7 @@ const DAILY_TIPS: readonly Tip[] = [
   },
   {
     id: 'all-shortcuts',
+    pane: 'conversation',
     actions: ['showShortcuts'],
     content: (
       <>
@@ -75,6 +83,7 @@ const DAILY_TIPS: readonly Tip[] = [
   },
   {
     id: 'select-range',
+    pane: 'list',
     content: (
       <>
         To select several threads in a row, check the first one, then hold <KeybindingHint keys="Shift" /> and check the last one.
@@ -83,6 +92,7 @@ const DAILY_TIPS: readonly Tip[] = [
   },
   {
     id: 'pane-keys',
+    pane: 'conversation',
     actions: ['firstPane', 'secondPane', 'thirdPane'],
     content: (
       <>
@@ -92,6 +102,7 @@ const DAILY_TIPS: readonly Tip[] = [
   },
   {
     id: 'done-list',
+    pane: 'conversation',
     appliesWhen: ({ doneListOff }) => doneListOff,
     content: (
       <>
@@ -102,6 +113,7 @@ const DAILY_TIPS: readonly Tip[] = [
   // Escape works with the keyboard shortcuts off, so this one always applies.
   {
     id: 'close-thread',
+    pane: 'conversation',
     content: (
       <>
         When you&apos;re finished with a thread, <KeybindingHint keys="Escape" /> closes it.
@@ -110,6 +122,7 @@ const DAILY_TIPS: readonly Tip[] = [
   },
   {
     id: 'desktop-alerts',
+    pane: 'conversation',
     content: (
       <>
         You can pick which threads alert you in <SettingsLink section="alerts-priority">Desktop alerts settings</SettingsLink>.

@@ -212,9 +212,9 @@ When a newer GitThreads saved the local data, the app opens on an out-of-date sc
 
 ## Tips
 
-A tip teaches something the screen doesn't show, in space that is otherwise empty. A control can be in plain view and still need one: the clock icon shows that reminders exist, not when they help. There are two places:
+A tip teaches something the screen doesn't show, in space that is otherwise empty. A control can be in plain view and still need one: the clock icon shows that reminders exist, not when they help. There are two kinds:
 
-- **The empty conversation pane shows a daily tip,** from a fixed list. A tip is left out when it can't help this user, such as a shortcut while shortcuts are off, or Auto-done for a user who has a rule.
+- **A daily tip shows while no thread is open,** from a fixed list. A tip about the thread list sits under the list, and any other sits at the bottom of the empty conversation pane. A tip is left out when it can't help this user, such as a shortcut while shortcuts are off, or Auto-done for a user who has a rule.
 - **A search of all repositories that finds nothing suggests the command palette,** because the palette finds the Done threads that list search leaves out. With shortcuts off nothing opens the palette, so there is no suggestion.
 
 Decisions:

@@ -93,6 +93,7 @@ function focusFirstRow() {
 
 describe('ThreadList', () => {
   beforeEach(() => {
+    installTauriMocks({});
     usePreferencesStore.setState({ singleKeyShortcuts: false });
     useInboxStore.setState({ threads: [], pending: new Map() });
     useViewStore.setState({ failure: null });
@@ -491,7 +492,7 @@ describe('ThreadList', () => {
       render(
         <>
           <ThreadList />
-          <DailyTip />
+          <DailyTip pane="conversation" />
         </>
       );
       const [dailyTip] = await screen.findAllByText('Tip:');
@@ -514,7 +515,7 @@ describe('ThreadList', () => {
       render(
         <>
           <ThreadList />
-          <DailyTip />
+          <DailyTip pane="conversation" />
         </>
       );
       const [dailyTip] = await screen.findAllByText('Tip:');

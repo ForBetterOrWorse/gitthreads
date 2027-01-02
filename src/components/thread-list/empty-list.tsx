@@ -1,19 +1,15 @@
-import { Stack } from '@primer/react';
-import { Blankslate } from '@primer/react/experimental';
 import type { ReactNode } from 'react';
+import { MissingContent } from '../feedback/missing-content';
 import styles from './empty-list.module.css';
 
-type EmptyListProps = { heading: string; action?: { label: string; onClick: () => void }; tip?: ReactNode };
+type EmptyListProps = Pick<Parameters<typeof MissingContent>[0], 'description' | 'icon' | 'action'> & { heading: string; tip?: ReactNode };
 
-/** A way out of an empty list is never the action the view exists for, so it uses the default variant. */
-export function EmptyList({ heading, action, tip }: EmptyListProps) {
+/** Goes beside the list's scroll area: inside it, the scrolled content's own layer would keep this below the toolbar. A way out of an empty list is never the action the view exists for, so it uses the default variant. */
+export function EmptyList({ heading, tip, ...content }: EmptyListProps) {
   return (
-    <Stack justify="center" gap="none" className={styles.empty}>
-      <Blankslate size="small">
-        <Blankslate.Heading as="h3">{heading}</Blankslate.Heading>
-        {action ? <Blankslate.DefaultAction onClick={action.onClick}>{action.label}</Blankslate.DefaultAction> : null}
-      </Blankslate>
+    <div className={styles.empty}>
+      <MissingContent headingLevel="h3" title={heading} {...content} />
       {tip === undefined ? null : <div className={styles.tip}>{tip}</div>}
-    </Stack>
+    </div>
   );
 }

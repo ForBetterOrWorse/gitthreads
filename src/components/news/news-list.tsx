@@ -9,7 +9,6 @@ import { useNewsStore } from '../../store/news-store';
 import { useSyncStore } from '../../store/sync-store';
 import { useViewStore, type NewsScope } from '../../store/view-store';
 import { describeNewsLoadFailure } from '../feedback/github-errors';
-import { MissingContent } from '../feedback/missing-content';
 import { HiddenHeading } from '../hidden-heading';
 import { ScrollContent } from '../scroll-content/scroll-content';
 import { ShortcutIconButton } from '../shortcut-icon-button';
@@ -23,7 +22,6 @@ import { useAnnounceResults } from '../thread-list/use-announce-results';
 import { useListNavigation } from '../thread-list/use-list-navigation';
 import { useRowMotion } from '../thread-list/use-row-motion';
 import { useSectionedVirtualizer } from '../thread-list/use-sectioned-virtualizer';
-import styles from './news-list.module.css';
 import { newsScopeLabel } from './news-kind';
 import { NewsRow } from './news-row';
 import { NEWS_SOURCES } from './news-sources';
@@ -144,11 +142,7 @@ export function NewsList() {
     if (scope !== 'bookmarked' && postsInScope(posts, null).length === 0) {
       if (lastCheck?.ok === false) {
         const { title, description, icon } = describeNewsLoadFailure({ offline, nextCheckAt: lastCheck.nextAt });
-        return (
-          <div className={styles.missing}>
-            <MissingContent headingLevel="h3" title={title} description={description} icon={icon} />
-          </div>
-        );
+        return <EmptyList heading={title} description={description} icon={icon} />;
       }
       return <EmptyList heading="No news posts" />;
     }
@@ -169,7 +163,7 @@ export function NewsList() {
 
   function renderBody() {
     if (items.length === 0) {
-      return renderEmpty();
+      return null;
     }
     return (
       <SectionedGrid
@@ -234,6 +228,7 @@ export function NewsList() {
       <div ref={scrollerRef} className={listStyles.scroller} data-list-scroller data-testid="news-list-scroller">
         <ScrollContent contentKey={items.length === 0 ? null : viewKey}>{renderBody()}</ScrollContent>
       </div>
+      {items.length === 0 ? renderEmpty() : null}
     </div>
   );
 }

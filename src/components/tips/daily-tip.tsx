@@ -6,10 +6,10 @@ import { useSidebarCollapseStore } from '../../store/sidebar-collapse-store';
 import { useTipsStore } from '../../store/tips-store';
 import { useViewStore } from '../../store/view-store';
 import { Tip } from './tip';
-import { dailyTip } from './tips';
+import { dailyTip, type TipPane } from './tips';
 
-/** Today's tip, picked from those that apply to how the app is set up. Hidden while a failed search shows its own tip, so there is one tip on screen at most. */
-export function DailyTip() {
+/** Today's tip, picked from those that apply to how the app is set up, if it belongs in this pane. Hidden while a failed search shows its own tip, so there is one tip on screen at most. */
+export function DailyTip({ pane }: { pane: TipPane }) {
   const today = useStartOfToday();
   const shortcutsOn = usePreferencesStore((state) => state.singleKeyShortcuts);
   const shortcutKeys = usePreferencesStore((state) => state.shortcutKeys);
@@ -39,5 +39,6 @@ export function DailyTip() {
     return null;
   }
 
-  return <Tip>{dailyTip(new Date(today), { shortcutsOn, shortcutKeys, sidebarOpen, doneListOff, noAutoDoneRules }).content}</Tip>;
+  const tip = dailyTip(new Date(today), { shortcutsOn, shortcutKeys, sidebarOpen, doneListOff, noAutoDoneRules });
+  return tip.pane === pane ? <Tip>{tip.content}</Tip> : null;
 }
