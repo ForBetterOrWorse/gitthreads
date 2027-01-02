@@ -380,6 +380,13 @@ describe('ConversationTimeline', () => {
     expect(screen.getByText((_content, node) => node?.tagName === 'SPAN' && node.textContent?.startsWith(text) === true)).toBeInTheDocument();
   });
 
+  it('should tag the comments of whoever opened the thread as Author, but not the opening post', () => {
+    const other = { ...author, login: 'hubot' };
+    const items = [entry({ id: 'post', type: 'post', author }), entry({ id: 'theirs', author: other }), entry({ id: 'reply', author })];
+    render(<ConversationTimeline conversation={makeConversation({ items })} />);
+    expect(screen.getAllByText('Author')).toHaveLength(1);
+  });
+
   it('should render review comments and their file path under the review', () => {
     const child = entry({ id: 'rc1', bodyHtml: '<p>Rename this</p>', path: 'src/app.ts' });
     render(<ConversationTimeline conversation={makeConversation({ items: [entry({ type: 'review', id: 'r1', bodyHtml: '', reviewState: 'COMMENTED', children: [child] })] })} />);
