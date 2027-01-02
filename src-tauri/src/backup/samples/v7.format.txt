@@ -1,0 +1,42 @@
+type AlertScope = "group" | "category" | "owner" | "repo";
+type AttentionCategory = "mention" | "team-mention" | "review-requested" | "team-review-requested" | "assign" | "approval-requested" | "security-alert";
+type AutoDoneFilterActivity = "team-review-requested" | "team-mention";
+type AutoDoneFilterAnyOp = "any";
+type AutoDoneFilterAuthor = { "op": "any", values: Array<AutoDoneFilterAuthorValue>, } | { "op": "none", values: Array<AutoDoneFilterAuthorName>, };
+type AutoDoneFilterAuthorName = { "person": string } | { "bot": string };
+type AutoDoneFilterAuthorValue = { "group": AutoDoneFilterGroup } | { "person": string } | { "bot": string };
+type AutoDoneFilterCondition = { "field": "author" } & AutoDoneFilterAuthor | { "field": "label", op: AutoDoneFilterOp, values: Array<string>, } | { "field": "repository", op: AutoDoneFilterOp, values: Array<AutoDoneFilterRepository>, } | { "field": "type", op: AutoDoneFilterAnyOp, values: Array<AutoDoneFilterType>, } | { "field": "status", op: AutoDoneFilterAnyOp, values: Array<AutoDoneFilterStatus>, } | { "field": "activity", op: AutoDoneFilterOp, values: Array<AutoDoneFilterActivity>, };
+type AutoDoneFilterConditions = { match: AutoDoneFilterMatch, conditions: Array<AutoDoneFilterCondition>, };
+type AutoDoneFilterGroup = "you" | "people" | "bots";
+type AutoDoneFilterMatch = "all";
+type AutoDoneFilterOp = "any" | "none";
+type AutoDoneFilterRepository = { "repo": string } | { "owner": string };
+type AutoDoneFilterStatus = "new" | "open" | "draft" | "merged" | "closed";
+type AutoDoneFilterType = "issue" | "pull-request";
+type Backup = { format: string, version: number, exportedAt: string, preferences: BackupPreferences, accounts: Array<BackupAccount>, };
+type BackupAccount = { id: bigint, login: string, avatarUrl: string, alertRules: Array<BackupAlertRule>, autoDoneFilters: Array<BackupAutoDoneFilter>, readProjectChanges: BackupReadProjectChanges | null, threads: Array<BackupThread>, attentionEvents: Array<BackupAttentionEvent>, newsBookmarks: Array<BackupNewsPost>, };
+type BackupAlertRule = { scope: AlertScope, key: string, enabled: boolean, };
+type BackupAttentionEvent = { threadId: string, eventId: string, category: AttentionCategory, createdAt: string, read: boolean, cleared: boolean, fragment: string | null, };
+type BackupAutoDoneFilter = { conditions: AutoDoneFilterConditions, enabled: boolean, };
+type BackupNewsPost = { guid: string, source: Source, title: string, url: string, publishedAt: string, kind: string | null, labels: Array<string>, bodyHtml: string, read: boolean, done: boolean, };
+type BackupPreferences = { colorMode: ColorMode, singleKeyShortcuts: boolean, sidebarRows: { [key in string]: boolean } | null, shortcutKeys: { [key in string]: string | null } | null, zoom: number | null, };
+type BackupReadProjectChanges = { enabled: boolean, turnedOffByApp: boolean, };
+type BackupThread = { id: string, repoFullName: string, repoOwner: string, repoName: string, repoPrivate: boolean, repoHtmlUrl: string, subjectType: SubjectType, subjectTitle: string, subjectUrl: string | null, subjectNumber: bigint | null, reason: string, unreadRemote: boolean, localUnread: boolean, updatedAt: string, lastReadAt: string | null, bookmarked: boolean, bookmarkedAt: string | null, reminderAt: string | null, reminderSeenAt: string | null, isDone: boolean, subjectHtmlUrl: string | null, unreadSince: string | null, neverReadBefore: boolean, repoOwnerAvatarUrl: string, ownerType: string, isAuthor: boolean, subjectState: SubjectState | null, closeReason: CloseReason | null, isDraft: boolean, unsubscribed: boolean, };
+type CloseReason = "completed" | "not-planned" | "duplicate";
+type ColorMode = "auto" | "light" | "dark" | "dark_dimmed";
+type OwnerType = "user" | "organization";
+type Source = "changelog" | "blog";
+type SubjectState = "open" | "closed" | "merged";
+type SubjectType = "Issue" | "PullRequest" | "Discussion" | "Release" | "Commit" | "CheckSuite" | "WorkflowRun" | "RepositoryVulnerabilityAlert" | "RepositoryDependabotAlertsThread" | "RepositoryAdvisory" | "RepositoryInvitation" | "Other";
+alert rule group:need-attention
+alert rule group:your-prs
+alert rule group:your-issues
+alert rule group:bookmarked
+alert rule group:repositories
+alert rule group:reminders
+alert rule category:mention
+alert rule category:team-mention
+alert rule category:review-requested
+alert rule category:assign
+alert rule category:approval-requested
+alert rule category:security-alert

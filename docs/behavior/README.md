@@ -140,7 +140,7 @@ Import merges a backup into the local data and deletes nothing:
 - A bookmark in either place stays a bookmark, on a thread or a news post, and an event read or cleared in either place stays that way.
 - A reminder is added to a thread that has none, and the local one wins when both exist. One the user already opened doesn't alert again.
 - For a thread's read state, Mark as unread, Done, and unsubscribe, the side with newer activity wins, and the local data wins a tie.
-- The backup's alert settings, sidebar choices, theme, zoom, shortcuts setting, and keyboard shortcuts replace the local ones. A backup without keyboard shortcuts or zoom leaves the current ones alone, and a key or zoom level the app can't use is dropped. Read project changes comes back On only while the current sign-in has the scope.
+- The backup's alert settings, sidebar choices, theme, zoom, shortcuts setting, and keyboard shortcuts replace the local ones. A backup without keyboard shortcuts or zoom leaves the current ones alone, and a key or zoom level the app can't use is dropped. So is the alert setting for Requested team review that some older backups hold, because that category never alerts. Read project changes comes back On only while the current sign-in has the scope.
 - An Auto-done rule the user doesn't have is added. For a rule with equal conditions, the backup's On or Off state wins. A rule that Import adds or turns On counts activity from the import time. The On switches of an older backup become rules.
 
 ## Accounts and sign-out

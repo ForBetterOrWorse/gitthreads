@@ -11,10 +11,10 @@ use crate::db::threads::{SEEN_REMINDER_LIFETIME, is_newer};
 use crate::db::{account, alert_rules, auto_done_filters, news, permissions};
 use crate::diagnostics::event::ImportRefusal;
 use crate::dto::{
-    AlertScope, AutoDoneFilterAnyOp, AutoDoneFilterAuthor, AutoDoneFilterAuthorName,
-    AutoDoneFilterAuthorValue, AutoDoneFilterCondition, AutoDoneFilterConditions,
-    AutoDoneFilterGroup, AutoDoneFilterMatch, AutoDoneFilterStatus, AutoDoneFilterType,
-    CanonicalAutoDoneFilter, OwnerType, validate_bot_login,
+    AlertScope, AttentionCategory, AutoDoneFilterAnyOp, AutoDoneFilterAuthor,
+    AutoDoneFilterAuthorName, AutoDoneFilterAuthorValue, AutoDoneFilterCondition,
+    AutoDoneFilterConditions, AutoDoneFilterGroup, AutoDoneFilterMatch, AutoDoneFilterStatus,
+    AutoDoneFilterType, CanonicalAutoDoneFilter, OwnerType, validate_bot_login,
 };
 use crate::links::{is_github_url, is_safe_segment};
 use crate::news::FeedPost;
@@ -119,6 +119,9 @@ pub fn validate(bytes: &[u8], rules: &UrlRules) -> Result<Backup, ImportFailure>
     }
     let mut backup: Backup =
         serde_json::from_value(value).map_err(|_| ImportFailure::damaged(ImportRefusal::Shape))?;
+    if backup.version < NO_TEAM_REVIEW_ALERT_VERSION {
+        drop_team_review_alert(&mut backup);
+    }
     if backup.version < OPEN_NEEDS_REPLY_VERSION {
         widen_open_rules(&mut backup);
     }
@@ -127,6 +130,18 @@ pub fn validate(bytes: &[u8], rules: &UrlRules) -> Result<Backup, ImportFailure>
         check_account(account, rules)?;
     }
     Ok(backup)
+}
+
+/// From this version on, a team review request has no alert setting, because it never alerts.
+const NO_TEAM_REVIEW_ALERT_VERSION: u32 = 4;
+
+fn drop_team_review_alert(backup: &mut Backup) {
+    for account in &mut backup.accounts {
+        account.alert_rules.retain(|rule| {
+            rule.scope != AlertScope::Category
+                || rule.key != AttentionCategory::TeamReviewRequested.as_str()
+        });
+    }
 }
 
 /// From this version on, a rule's `open` status covers only threads a person replied to.
