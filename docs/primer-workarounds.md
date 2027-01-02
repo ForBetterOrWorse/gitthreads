@@ -63,17 +63,6 @@ Each entry has a kind:
 - **Recheck:** look for a toggletip in Primer's components.
 - **If changed:** build `InfoPopupButton` from it.
 
-### A button's tooltip stays over the popup it opened
-
-- **Primer:** `IconButton` stops its tooltip from opening while its popup is open, but only with `aria-haspopup="true"`, and it never hides a tooltip that already shows.
-- **Without the workaround:** focus an info button with Tab and press Enter. The name tooltip covers part of the popup.
-- **Workaround:** `InfoPopupButton` wraps its `IconButton` in a `Tooltip` whose text is empty while the popup is open, and gives the button an `aria-label` for that time.
-- **Kind:** missing option.
-- **Confirmed:** 38.49.0, 2026-12-29, in Chromium and Playwright's WebKit.
-- **Upstream:** not searched.
-- **Recheck:** remove the `Tooltip`, give the `IconButton` its `aria-label` at all times, then open the popup with Tab and Enter in a browser. No test covers it.
-- **If fixed:** remove the `Tooltip` and the switch of `aria-label`.
-
 ### The menu anchor overrides `tabIndex`
 
 - **Primer:** `ActionMenu.Anchor` sets `tabIndex={0}` on its button, even when the button has its own value.
@@ -231,7 +220,6 @@ Confirmed by reading the source of 38.49.0 and 38.50.0 on 2026-12-22. Upstream: 
 | `Timeline.Break` is tall and painted over the line below it.                                                                             | The line stops at the divider under a merge or close, which github.com's runs through.                             | `.timeline > .timelineBreak` in `conversation-timeline.module.css`.                                                                                                                                                                           | Intentional design |
 | `Timeline` badges have `z-index: 1`, and `Timeline` doesn't contain it.                                                                  | Badges can draw above a layer that has no higher `z-index`.                                                        | `isolation: isolate` on `.timeline`, in the same file.                                                                                                                                                                                        | Intentional design |
 | `Blankslate` headings are 1rem at `size="small"`, and at every size when the space is narrower than 34rem.                               | A small heading over missing content.                                                                              | `.root .heading` in `src/components/feedback/missing-content.module.css`. Open [#8757](https://github.com/primer/react/pull/8757) removes `size="small"`, which the app uses in three places.                                                 | Intentional design |
-| `Blankslate.PrimaryAction` is always green.                                                                                              | Try again would look like the view's main action.                                                                  | A plain `Button` in `src/components/feedback/missing-content.tsx` and `src/components/thread-list/empty-list.tsx`. 38.50.0 adds `Blankslate.DefaultAction`, which may replace it.                                                             | Missing option     |
 | `Banner` has no neutral variant.                                                                                                         | A second yellow or red box under a banner that already gives the reason.                                           | `MutedBox` in `src/components/feedback/message-banner.tsx`.                                                                                                                                                                                   | Missing option     |
 | `Banner` has no live role.                                                                                                               | Screen readers don't announce a banner that appears.                                                               | `useAnnounceOnShow` ([Screen reader announcements](architecture.md#screen-reader-announcements)). Keep it for messages that aren't banners.                                                                                                   | Intentional design |
 | `Link` underlines at rest only with `inline`, and only inside an element with `data-a11y-link-underlines="true"`.                        | Links inside a sentence have no underline until hovered.                                                           | The `variant` prop in `src/components/link.tsx`.                                                                                                                                                                                              | Intentional design |
