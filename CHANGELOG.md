@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.10.0](https://github.com/ForBetterOrWorse/gitthreads/compare/v0.9.0...v0.10.0) (2027-01-02)
+
+
+### Features
+
+* import only backups in the current format ([#200](https://github.com/ForBetterOrWorse/gitthreads/issues/200)) ([c0f5128](https://github.com/ForBetterOrWorse/gitthreads/commit/c0f5128603e704ceb03890e5e09b3f1a2675e202))
+* select threads with Space instead of x ([#205](https://github.com/ForBetterOrWorse/gitthreads/issues/205)) ([7675fb9](https://github.com/ForBetterOrWorse/gitthreads/commit/7675fb92c7b856d707abbf9660003fcf455f738b))
+* tag the thread author's comments as Author ([#207](https://github.com/ForBetterOrWorse/gitthreads/issues/207)) ([4571dbb](https://github.com/ForBetterOrWorse/gitthreads/commit/4571dbb6fa144a8fd75d17eb636da21f076ed8fc))
+
+
+### Bug Fixes
+
+* polish the conversation pane and show messages as toasts ([#206](https://github.com/ForBetterOrWorse/gitthreads/issues/206)) ([9ef2052](https://github.com/ForBetterOrWorse/gitthreads/commit/9ef2052e7fd82ce57b9a6bbdd6dfa0d36533474a))
+* remember the format of the last backup ([#202](https://github.com/ForBetterOrWorse/gitthreads/issues/202)) ([59f2938](https://github.com/ForBetterOrWorse/gitthreads/commit/59f29386e5814d7f0f380ca885201144496ca880))
+* tity empty states and tips for the thread list ([#204](https://github.com/ForBetterOrWorse/gitthreads/issues/204)) ([6808fee](https://github.com/ForBetterOrWorse/gitthreads/commit/6808feeded3d9c64f5f17d7305db3f818b0b244c))
+
 ## [0.9.0](https://github.com/ForBetterOrWorse/gitthreads/compare/v0.8.0...v0.9.0) (2027-01-01)
 
 
