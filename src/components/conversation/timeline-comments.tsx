@@ -1,7 +1,7 @@
 import { CheckCircleFillIcon, CheckIcon, CommentIcon, DiffAddedIcon, EyeIcon, FileDiffIcon, XCircleFillIcon } from '@primer/octicons-react';
 import { Avatar, Label, RelativeTime, Stack, Timeline } from '@primer/react';
 import '@primer/css/dist/markdown.css';
-import { Fragment, type ReactNode, useMemo } from 'react';
+import { createContext, Fragment, type ReactNode, use, useMemo } from 'react';
 import { useSessionStore } from '../../store/session-store';
 import type { ConversationEntry } from '../../ipc/bindings/ConversationEntry';
 import type { ConversationAuthor } from '../../ipc/bindings/ConversationAuthor';
@@ -56,12 +56,17 @@ function MoreOnGithub({ href }: { href: string }) {
   );
 }
 
-/** The author tag closes a comment's header, as on GitHub. */
-function HeaderTag({ author }: { author: ConversationAuthor }) {
+/** Who opened the thread, whose comments get the "Author" tag. `null` when that isn't known. */
+export const ThreadAuthorContext = createContext<ConversationAuthor | null>(null);
+
+/** An author's tags close a comment's header, as on GitHub. */
+function HeaderTags({ entry, author }: { entry: ConversationEntry; author: ConversationAuthor }) {
+  const opener = use(ThreadAuthorContext);
   return (
-    <span className={styles.headerTag}>
+    <Stack as="span" direction="horizontal" gap="condensed" className={styles.headerTags}>
       <AuthorTag association={author.association} />
-    </span>
+      {entry.type !== 'post' && opener !== null && opener.login === author.login && opener.isBot === author.isBot && <Label variant="secondary">Author</Label>}
+    </Stack>
   );
 }
 
@@ -98,7 +103,7 @@ export function CommentBox({ entry, childSegments, htmlUrl, firstNewId, expansio
                 </Label>
               )}
               {previousState !== undefined && <span>{previousState}</span>}
-              <HeaderTag author={author} />
+              <HeaderTags entry={entry} author={author} />
             </Stack>
           }
         >
@@ -231,7 +236,7 @@ function ThreadComment({ entry, focusId = null, isFirstNew = false }: { entry: C
             <div className={styles.threadHeader}>
               <AccountName login={author.login} isBot={author.isBot} /> <RelativeTime date={new Date(entry.createdAt)} />
               <EditedMark entry={entry} />
-              <HeaderTag author={author} />
+              <HeaderTags entry={entry} author={author} />
             </div>
           }
         >

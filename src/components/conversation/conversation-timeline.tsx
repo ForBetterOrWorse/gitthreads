@@ -14,7 +14,7 @@ import { initialExpandedRuns, rememberExpandedRuns } from './expanded-runs';
 import { sizedAvatarUrl } from '../sized-avatar-url';
 import { CommitsHeading, CommitRow, type HeadCommit } from './commit-rows';
 import { firstNewItemId } from './first-new-item';
-import { reviewActivity, CommentBox, ReviewActivity } from './timeline-comments';
+import { reviewActivity, CommentBox, ReviewActivity, ThreadAuthorContext } from './timeline-comments';
 import { EventBadge, EventLine, ForcePushesLine, LabelsLine } from './timeline-events';
 import { focusProps, GHOST, HiddenRun, NewDivider, segmentKey, UNAVAILABLE_TEXT, type Expansion } from './timeline-parts';
 import styles from './conversation-timeline.module.css';
@@ -107,109 +107,114 @@ export const ConversationTimeline = memo(function ConversationTimeline({ itemKey
 
   const editHistory = useMemo(() => ({ threadId: conversation.threadId, kind: conversation.kind, htmlUrl: conversation.htmlUrl }), [conversation.threadId, conversation.kind, conversation.htmlUrl]);
   const units = groupTimeline(segments, firstNewId, expanded);
+  // The post is the thread's opening text.
+  const post = conversation.items.filter(isEntry).find((item) => item.type === 'post');
+  const threadAuthor = post?.author ?? null;
 
   return (
     <EditHistoryContext value={editHistory}>
-      <LinkDelegation ref={rootRef}>
-        <Timeline className={styles.timeline}>
-          {(conversation.branch !== null || events !== undefined) && segments.length > 0 && <Timeline.Break className={styles.startBreak} aria-hidden="true" />}
-          {units.map((unit, index) => {
-            if (unit.kind === 'commits') {
-              const [first] = unit.commits;
-              return (
-                <Fragment key={`commits:${first.item.id}`}>
-                  {index > 0 && first.item.id === firstNewId && <NewDivider />}
-                  {unit.commits.length > 1 && <CommitsHeading author={unit.author} avatarUrl={first.item.author?.avatarUrl ?? null} count={unit.commits.length} />}
-                  {unit.commits.map(({ item }, position) => (
-                    <CommitRow key={item.id} commit={item} headCommit={headCommit} focusId={focusId} condensed={position > 0} />
-                  ))}
-                </Fragment>
-              );
-            }
-            if (unit.kind === 'labels') {
-              const [{ item: first }] = unit.changes;
-              return (
-                <Fragment key={first.id}>
-                  {index > 0 && first.id === firstNewId && <NewDivider />}
-                  <Timeline.Item {...focusProps(first.id, focusId)} className={styles.eventItem}>
-                    <Timeline.Badge>
-                      <TagIcon />
-                    </Timeline.Badge>
-                    <Timeline.Body>
-                      <LabelsLine changes={unit.changes} />
-                    </Timeline.Body>
-                  </Timeline.Item>
-                </Fragment>
-              );
-            }
-            if (unit.kind === 'forcePushes') {
-              const [{ item: first }] = unit.pushes;
-              return (
-                <Fragment key={first.id}>
-                  {index > 0 && first.id === firstNewId && <NewDivider />}
-                  <Timeline.Item {...focusProps(first.id, focusId)} className={styles.eventItem}>
-                    <EventBadge kind={conversation.kind} event={first} />
-                    <Timeline.Body>
-                      <ForcePushesLine pushes={unit.pushes} />
-                    </Timeline.Body>
-                  </Timeline.Item>
-                </Fragment>
-              );
-            }
-            const { segment } = unit;
-            if (segment.kind === 'hidden') {
-              return <HiddenRun key={segmentKey(segment)} items={segment.items} onExpand={expansion.onExpand} />;
-            }
-            if (segment.kind === 'unavailable') {
-              return (
-                <Timeline.Item key={segmentKey(segment)} className={styles.eventItem}>
-                  <Timeline.Badge>
-                    <CircleSlashIcon />
-                  </Timeline.Badge>
-                  <Timeline.Body>
-                    <span className={styles.eventText}>{UNAVAILABLE_TEXT}</span>
-                  </Timeline.Body>
-                </Timeline.Item>
-              );
-            }
-            const { item } = segment;
-            if (item.type === 'commit') {
-              throw new Error('A commit always belongs to a commit run');
-            }
-            const activity = isEntry(item) ? reviewActivity(item) : null;
-            return (
-              <Fragment key={item.id}>
-                {index > 0 && item.id === firstNewId && <NewDivider />}
-                {isEntry(item) ? (
-                  activity !== null ? (
-                    <ReviewActivity entry={item} childSegments={segment.children} htmlUrl={conversation.htmlUrl} firstNewId={firstNewId} expansion={expansion} focusId={focusId} activity={activity} />
-                  ) : (
-                    <Timeline.Item {...focusProps(item.id, focusId)} className={styles.avatarItem}>
-                      <Timeline.Badge className={styles.avatarBadge}>
-                        <Avatar loading="lazy" src={sizedAvatarUrl((item.author ?? GHOST).avatarUrl)} size={40} alt={(item.author ?? GHOST).login} />
+      <ThreadAuthorContext value={threadAuthor}>
+        <LinkDelegation ref={rootRef}>
+          <Timeline className={styles.timeline}>
+            {(conversation.branch !== null || events !== undefined) && segments.length > 0 && <Timeline.Break className={styles.startBreak} aria-hidden="true" />}
+            {units.map((unit, index) => {
+              if (unit.kind === 'commits') {
+                const [first] = unit.commits;
+                return (
+                  <Fragment key={`commits:${first.item.id}`}>
+                    {index > 0 && first.item.id === firstNewId && <NewDivider />}
+                    {unit.commits.length > 1 && <CommitsHeading author={unit.author} avatarUrl={first.item.author?.avatarUrl ?? null} count={unit.commits.length} />}
+                    {unit.commits.map(({ item }, position) => (
+                      <CommitRow key={item.id} commit={item} headCommit={headCommit} focusId={focusId} condensed={position > 0} />
+                    ))}
+                  </Fragment>
+                );
+              }
+              if (unit.kind === 'labels') {
+                const [{ item: first }] = unit.changes;
+                return (
+                  <Fragment key={first.id}>
+                    {index > 0 && first.id === firstNewId && <NewDivider />}
+                    <Timeline.Item {...focusProps(first.id, focusId)} className={styles.eventItem}>
+                      <Timeline.Badge>
+                        <TagIcon />
                       </Timeline.Badge>
-                      <Timeline.Body className={styles.avatarBody}>
-                        <div className={styles.avatarPointer}>
-                          <CommentBox entry={item} childSegments={segment.children} htmlUrl={conversation.htmlUrl} firstNewId={firstNewId} expansion={expansion} headerAvatar />
-                        </div>
+                      <Timeline.Body>
+                        <LabelsLine changes={unit.changes} />
                       </Timeline.Body>
                     </Timeline.Item>
-                  )
-                ) : (
-                  <Timeline.Item {...focusProps(item.id, focusId)} className={item.event === 'headRefDeleted' ? `${styles.eventItem} ${styles.branchDeletion}` : styles.eventItem}>
-                    <EventBadge kind={conversation.kind} event={item} />
+                  </Fragment>
+                );
+              }
+              if (unit.kind === 'forcePushes') {
+                const [{ item: first }] = unit.pushes;
+                return (
+                  <Fragment key={first.id}>
+                    {index > 0 && first.id === firstNewId && <NewDivider />}
+                    <Timeline.Item {...focusProps(first.id, focusId)} className={styles.eventItem}>
+                      <EventBadge kind={conversation.kind} event={first} />
+                      <Timeline.Body>
+                        <ForcePushesLine pushes={unit.pushes} />
+                      </Timeline.Body>
+                    </Timeline.Item>
+                  </Fragment>
+                );
+              }
+              const { segment } = unit;
+              if (segment.kind === 'hidden') {
+                return <HiddenRun key={segmentKey(segment)} items={segment.items} onExpand={expansion.onExpand} />;
+              }
+              if (segment.kind === 'unavailable') {
+                return (
+                  <Timeline.Item key={segmentKey(segment)} className={styles.eventItem}>
+                    <Timeline.Badge>
+                      <CircleSlashIcon />
+                    </Timeline.Badge>
                     <Timeline.Body>
-                      <EventLine event={item} kind={conversation.kind} htmlUrl={conversation.htmlUrl} />
+                      <span className={styles.eventText}>{UNAVAILABLE_TEXT}</span>
                     </Timeline.Body>
                   </Timeline.Item>
-                )}
-                {hasBreakAfter(conversation.kind, unit, units[index + 1] as TimelineUnit | undefined, firstNewId) && <Timeline.Break className={styles.timelineBreak} aria-hidden="true" />}
-              </Fragment>
-            );
-          })}
-          {endBreak && segments.length > 0 && <Timeline.Break className={styles.endBreak} aria-hidden="true" />}
-        </Timeline>
-      </LinkDelegation>
+                );
+              }
+              const { item } = segment;
+              if (item.type === 'commit') {
+                throw new Error('A commit always belongs to a commit run');
+              }
+              const activity = isEntry(item) ? reviewActivity(item) : null;
+              return (
+                <Fragment key={item.id}>
+                  {index > 0 && item.id === firstNewId && <NewDivider />}
+                  {isEntry(item) ? (
+                    activity !== null ? (
+                      <ReviewActivity entry={item} childSegments={segment.children} htmlUrl={conversation.htmlUrl} firstNewId={firstNewId} expansion={expansion} focusId={focusId} activity={activity} />
+                    ) : (
+                      <Timeline.Item {...focusProps(item.id, focusId)} className={styles.avatarItem}>
+                        <Timeline.Badge className={styles.avatarBadge}>
+                          <Avatar loading="lazy" src={sizedAvatarUrl((item.author ?? GHOST).avatarUrl)} size={40} alt={(item.author ?? GHOST).login} />
+                        </Timeline.Badge>
+                        <Timeline.Body className={styles.avatarBody}>
+                          <div className={styles.avatarPointer}>
+                            <CommentBox entry={item} childSegments={segment.children} htmlUrl={conversation.htmlUrl} firstNewId={firstNewId} expansion={expansion} headerAvatar />
+                          </div>
+                        </Timeline.Body>
+                      </Timeline.Item>
+                    )
+                  ) : (
+                    <Timeline.Item {...focusProps(item.id, focusId)} className={item.event === 'headRefDeleted' ? `${styles.eventItem} ${styles.branchDeletion}` : styles.eventItem}>
+                      <EventBadge kind={conversation.kind} event={item} />
+                      <Timeline.Body>
+                        <EventLine event={item} kind={conversation.kind} htmlUrl={conversation.htmlUrl} />
+                      </Timeline.Body>
+                    </Timeline.Item>
+                  )}
+                  {hasBreakAfter(conversation.kind, unit, units[index + 1] as TimelineUnit | undefined, firstNewId) && <Timeline.Break className={styles.timelineBreak} aria-hidden="true" />}
+                </Fragment>
+              );
+            })}
+            {endBreak && segments.length > 0 && <Timeline.Break className={styles.endBreak} aria-hidden="true" />}
+          </Timeline>
+        </LinkDelegation>
+      </ThreadAuthorContext>
     </EditHistoryContext>
   );
 });

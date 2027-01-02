@@ -4075,6 +4075,27 @@ function addReviews(r: Random, ctx: Context, threads: MockThread[]) {
   });
 }
 
+/**
+ * Makes whoever opened an issue, pull request, or discussion write its newest comment, so the app has many threads with a
+ * comment from the author. It skips the user's own threads, where that would change what counts as unread, and bot-opened
+ * ones. It draws nothing from the seeded streams.
+ */
+function addAuthorReplies(threads: MockThread[], login: string) {
+  for (const { conversation } of threads) {
+    if (conversation.kind !== 'issue' && conversation.kind !== 'pullRequest' && conversation.kind !== 'discussion') {
+      continue;
+    }
+    const { author } = conversation;
+    if (author.login === login || author.isBot) {
+      continue;
+    }
+    const newest = conversation.kind === 'discussion' ? conversation.comments.at(-1) : conversation.timeline.filter((item) => item.type === 'comment').at(-1);
+    if (newest !== undefined) {
+      newest.author = author;
+    }
+  }
+}
+
 export function generateInbox({ seed = 1, threadCount = 200, login, userId, teams = ['mock-org/frontend', 'mock-org/backend', 'mock-org/platform'], mockCases: withMockCases = false }: GenerateInboxOptions): MockInbox {
   const r = createRandom(seed);
   const repos = buildRepositories(r, login);
@@ -4106,6 +4127,7 @@ export function generateInbox({ seed = 1, threadCount = 200, login, userId, team
     unlistedPullRequests = addCiPullRequests(ctx, { threads, workflowRuns, workflowJobs }, failing);
     addReviews(createRandom(seed + REVIEWS_SEED_OFFSET), ctx, threads);
     addManualRun(ctx, { threads, workflowRuns, workflowJobs });
+    addAuthorReplies(threads, login);
   }
 
   // Added last: the seeded passes walk `threads` and `ctx.repos` and draw as they go, so a case placed earlier would change the
