@@ -527,6 +527,12 @@
   block-size: calc(var(--base-size-16) + var(--base-size-20));
 }
 
+/* As on github.com, no connector joins the line under a merge or close to a branch deletion below it: the connector starts at the deletion's badge center, and there is none when the deletion is last. */
+.timeline > .timelineBreak + .branchDeletion::before {
+  inset-block-start: var(--base-size-32);
+}
+
+.timeline > .timelineBreak + .branchDeletion:last-child::before,
 .timeline > :only-child::before,
 .timeline > .startBreak + :last-child::before {
   content: none;

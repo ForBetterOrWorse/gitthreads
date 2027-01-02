@@ -6,14 +6,20 @@ export type CommitSegment = { kind: 'shown'; item: ConversationCommit; children:
 
 export type LabelSegment = { kind: 'shown'; item: ConversationEvent & { event: 'labeled' | 'unlabeled' }; children: Segment[] };
 
-/** What the timeline draws next: one segment, a run of consecutive commits that share a heading, or two or more label changes that share one line. */
-export type TimelineUnit = { kind: 'segment'; segment: Segment } | { kind: 'commits'; author: string | null; commits: CommitSegment[] } | { kind: 'labels'; changes: LabelSegment[] };
+export type ForcePushSegment = { kind: 'shown'; item: ConversationEvent & { event: 'headRefForcePushed' }; children: Segment[] };
+
+/** What the timeline draws next: one segment, a run of consecutive commits that share a heading, or two or more label changes or force pushes that share one line. */
+export type TimelineUnit = { kind: 'segment'; segment: Segment } | { kind: 'commits'; author: string | null; commits: CommitSegment[] } | { kind: 'labels'; changes: LabelSegment[] } | { kind: 'forcePushes'; pushes: ForcePushSegment[] };
 
 /** A label change joins a line when it comes this soon after the line's first change. */
 const LABEL_WINDOW_MS = 60_000;
 
 function isLabelSegment(segment: Segment): segment is LabelSegment {
   return segment.kind === 'shown' && segment.item.type === 'event' && (segment.item.event === 'labeled' || segment.item.event === 'unlabeled');
+}
+
+function isForcePushSegment(segment: Segment): segment is ForcePushSegment {
+  return segment.kind === 'shown' && segment.item.type === 'event' && segment.item.event === 'headRefForcePushed';
 }
 
 function isCommitSegment(segment: Segment): segment is CommitSegment {
@@ -25,14 +31,17 @@ function authorOf(commit: ConversationCommit): string | null {
 }
 
 /**
- * Groups consecutive shown commits into runs, and consecutive label changes by one actor into one line.
- * A run ends at any other segment, at the first new item, and where the author changes.
- * A label line also ends at the first item of an expanded run (a line has one id, and focus after Load more looks it up by that id) and when a change comes over a minute after the line's first.
+ * Groups consecutive shown commits into runs, and consecutive label changes or head branch force pushes by one actor into one line.
+ * A run ends at any other segment, at the first new item, and where the author or actor changes.
+ * A line also ends at the first item of an expanded run (a line has one id, and focus after Load more looks it up by that id).
+ * A label line ends too when a change comes over a minute after its first.
  * Segments are in timeline order and `firstNewId` is the first item that is new since the user last read.
  */
 export function groupTimeline(segments: Segment[], firstNewId: string | null, expandedRunIds: Set<string> = new Set()): TimelineUnit[] {
   const units: TimelineUnit[] = [];
   let labels: LabelSegment[] = [];
+
+  let pushes: ForcePushSegment[] = [];
 
   function flushLabels() {
     if (labels.length === 1) {
@@ -43,10 +52,24 @@ export function groupTimeline(segments: Segment[], firstNewId: string | null, ex
     labels = [];
   }
 
+  function flushPushes() {
+    if (pushes.length === 1) {
+      units.push({ kind: 'segment', segment: pushes[0] });
+    } else if (pushes.length > 1) {
+      units.push({ kind: 'forcePushes', pushes });
+    }
+    pushes = [];
+  }
+
+  function continues(first: LabelSegment | ForcePushSegment, next: LabelSegment | ForcePushSegment) {
+    return first.item.actor === next.item.actor && next.item.id !== firstNewId && !expandedRunIds.has(next.item.id);
+  }
+
   for (const segment of segments) {
     if (isLabelSegment(segment)) {
+      flushPushes();
       const [first] = labels;
-      const joins = first !== undefined && first.item.actor === segment.item.actor && segment.item.id !== firstNewId && !expandedRunIds.has(segment.item.id) && Date.parse(segment.item.createdAt) - Date.parse(first.item.createdAt) <= LABEL_WINDOW_MS;
+      const joins = first !== undefined && continues(first, segment) && Date.parse(segment.item.createdAt) - Date.parse(first.item.createdAt) <= LABEL_WINDOW_MS;
       if (!joins) {
         flushLabels();
       }
@@ -54,6 +77,15 @@ export function groupTimeline(segments: Segment[], firstNewId: string | null, ex
       continue;
     }
     flushLabels();
+    if (isForcePushSegment(segment)) {
+      const [first] = pushes;
+      if (first !== undefined && !continues(first, segment)) {
+        flushPushes();
+      }
+      pushes.push(segment);
+      continue;
+    }
+    flushPushes();
     if (!isCommitSegment(segment)) {
       units.push({ kind: 'segment', segment });
       continue;
@@ -67,5 +99,6 @@ export function groupTimeline(segments: Segment[], firstNewId: string | null, ex
     }
   }
   flushLabels();
+  flushPushes();
   return units;
 }
