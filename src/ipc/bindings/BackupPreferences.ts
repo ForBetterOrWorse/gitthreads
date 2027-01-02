@@ -7,18 +7,16 @@ import type { ColorMode } from "./ColorMode";
 export type BackupPreferences = { colorMode: ColorMode, singleKeyShortcuts: boolean, 
 /**
  * Sidebar rows whose On/Off state differs from the default, keyed by rule id (`scope:key`).
- * Export always writes it. A backup without it leaves the current choices alone.
  */
-sidebarRows: { [key in string]: boolean } | null, 
+sidebarRows: { [key in string]: boolean }, 
 /**
  * Keyboard shortcuts that differ from the defaults, keyed by action, with `None` for no key.
- * Export always writes it. A backup without it leaves the current keys alone. Rust doesn't
- * check it, because only the webview knows the actions and keys, and it drops bad ones on
- * import.
+ * Rust doesn't check them, because only the webview knows the actions and keys, and it drops
+ * bad ones on import.
  */
-shortcutKeys: { [key in string]: string | null } | null, 
+shortcutKeys: { [key in string]: string | null }, 
 /**
- * The zoom level in percent. Export always writes it. A backup without it leaves the current
- * level alone. Rust doesn't check it, because the webview knows the levels it offers.
+ * The zoom level in percent. Rust doesn't check it, because the webview knows the levels it
+ * offers.
  */
-zoom: number | null, };
+zoom: number, };

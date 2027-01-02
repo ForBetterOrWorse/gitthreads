@@ -125,12 +125,6 @@ In a plain browser the UI shows no data, because its data comes from Rust. `scri
   GITTHREADS_UPDATE_SNAPSHOT=1 cargo test --manifest-path src-tauri/Cargo.toml should_match_the_schema_snapshot
   ```
 
-- **Sample backups.** `src-tauri/src/backup/samples/` holds a complete backup of each released version, as the last release that wrote it did, and the tests check that the user's choices still have the same effect after an import. The list beside the current version's sample holds every field and allowed value of its format, and a test fails when the format differs from it. After raising `BACKUP_VERSION`, add a sample with every field set to something other than its default, add its expected result to `sample_tests.rs`, and write the list. `pnpm db:migration` refuses a change to a file that has shipped:
-
-  ```bash
-  GITTHREADS_UPDATE_BACKUP_FORMAT=1 cargo test --manifest-path src-tauri/Cargo.toml should_match_the_listed_format
-  ```
-
 - **UI rules fixture.** Two rules about threads run in both languages: which list holds a thread, and the unread item count. The window applies them to the threads it shows, which can lag the database while changes are held, and Rust applies them to the database. `src/test/ui-rules-fixture.json` holds Rust's answers for a set of threads, and the UI tests check theirs against it. When the Rust test says the file is out of date, for example after a field is added to `Thread`, regenerate it, run `pnpm test`, and fix whichever side disagrees:
 
   ```bash

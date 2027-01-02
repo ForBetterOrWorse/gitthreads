@@ -38,12 +38,10 @@ fn read_account(
         avatar_url: account.avatar_url.clone(),
         alert_rules: read_alert_rules(conn)?,
         auto_done_filters: read_auto_done_filters(conn)?,
-        auto_done_rules: Vec::new(),
-        auto_done_bots: Vec::new(),
-        read_project_changes: Some(BackupReadProjectChanges {
+        read_project_changes: BackupReadProjectChanges {
             enabled: project_changes.enabled,
             turned_off_by_app: project_changes.turned_off_by_app,
-        }),
+        },
         threads: read_threads(conn)?,
         attention_events: read_attention_events(conn)?,
         news_bookmarks: read_news_bookmarks(conn)?,

@@ -133,15 +133,15 @@ The groups add up: turning a repository off never mutes a Need attention alert. 
 
 GitThreads keeps a thread for as long as GitHub lists it, Done or not. Once GitHub drops the thread, the app deletes it too, so the local data doesn't grow without end. GitHub keeps notifications for 3 months unless the user saves them there ([About notifications](https://docs.github.com/en/subscriptions-and-notifications/concepts/about-notifications), checked 2026-12-25). A bookmarked thread, or one with a reminder, is never deleted this way, because the bookmark or reminder is the user's own choice to keep it. It leaves Inbox and stays in Bookmarked or Reminders, and the app deletes it once it has neither. Done also deletes a thread's cached conversation, unless the thread is bookmarked or has a reminder.
 
-Export saves a backup of the signed-in account's user-owned data: threads, bookmarks (those on news posts too), reminders, read and cleared state, and settings. It holds no token and no cached conversations. A backup made for another account is refused.
+Export saves a backup of the signed-in account's user-owned data: threads, bookmarks (those on news posts too), reminders, read and cleared state, and settings. It holds no token and no cached conversations. A backup made for another account is refused, and so is one in an older or newer format than the app writes. For an older one, the user exports a new backup.
 
 Import merges a backup into the local data and deletes nothing:
 
 - A bookmark in either place stays a bookmark, on a thread or a news post, and an event read or cleared in either place stays that way.
 - A reminder is added to a thread that has none, and the local one wins when both exist. One the user already opened doesn't alert again.
 - For a thread's read state, Mark as unread, Done, and unsubscribe, the side with newer activity wins, and the local data wins a tie.
-- The backup's alert settings, sidebar choices, theme, zoom, shortcuts setting, and keyboard shortcuts replace the local ones. A backup without keyboard shortcuts or zoom leaves the current ones alone, and a key or zoom level the app can't use is dropped. So is the alert setting for Requested team review that some older backups hold, because that category never alerts. Read project changes comes back On only while the current sign-in has the scope.
-- An Auto-done rule the user doesn't have is added. For a rule with equal conditions, the backup's On or Off state wins. A rule that Import adds or turns On counts activity from the import time. The On switches of an older backup become rules.
+- The backup's alert settings, sidebar choices, theme, zoom, shortcuts setting, and keyboard shortcuts replace the local ones. A key or zoom level the app can't use is dropped. Read project changes comes back On only while the current sign-in has the scope.
+- An Auto-done rule the user doesn't have is added. For a rule with equal conditions, the backup's On or Off state wins. A rule that Import adds or turns On counts activity from the import time.
 
 ## Accounts and sign-out
 

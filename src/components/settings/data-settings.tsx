@@ -25,6 +25,8 @@ function importErrorText(error: unknown): string {
       return "Couldn't import because that file isn't a GitThreads backup. Pick a file you exported from GitThreads.";
     case 'tooNew':
       return "Couldn't import because a newer version of GitThreads made this backup. Update GitThreads, then import it again.";
+    case 'tooOld':
+      return "Couldn't import because an older version of GitThreads made this backup. Export a new one, then import it.";
     case 'damaged':
       return "Couldn't import because the backup file is damaged. Your current data is unchanged.";
     case 'otherAccount':
@@ -63,15 +65,9 @@ export function DataSettings() {
         const { setColorMode, setSingleKeyShortcuts, replaceSidebarRows, replaceShortcutKeys, setZoom } = usePreferencesStore.getState();
         setColorMode(summary.preferences.colorMode);
         setSingleKeyShortcuts(summary.preferences.singleKeyShortcuts);
-        if (summary.preferences.sidebarRows) {
-          replaceSidebarRows(summary.preferences.sidebarRows);
-        }
-        if (summary.preferences.shortcutKeys) {
-          replaceShortcutKeys(summary.preferences.shortcutKeys);
-        }
-        if (summary.preferences.zoom !== null) {
-          setZoom(summary.preferences.zoom);
-        }
+        replaceSidebarRows(summary.preferences.sidebarRows);
+        replaceShortcutKeys(summary.preferences.shortcutKeys);
+        setZoom(summary.preferences.zoom);
         setResult({ row: 'import', variant: 'success', text: 'Backup imported.' });
       }
     } catch (error) {

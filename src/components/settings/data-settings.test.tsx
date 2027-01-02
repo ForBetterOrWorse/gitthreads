@@ -10,7 +10,7 @@ import { setAnnouncer } from '../live-region/announce';
 import { DataSettings } from './data-settings';
 
 const SAVED: ExportResult = { kind: 'saved' };
-const preferences = { colorMode: 'dark', singleKeyShortcuts: true, sidebarRows: null, shortcutKeys: null, zoom: null } as const;
+const preferences = { colorMode: 'dark', singleKeyShortcuts: true, sidebarRows: {}, shortcutKeys: {}, zoom: 100 } as const;
 const IMPORTED: ImportOutcome = { kind: 'imported', summary: { preferences } };
 
 function fail(error: unknown): () => never {
@@ -58,6 +58,7 @@ describe('DataSettings', () => {
     ['an export that fails without a typed error', { export_data: fail('ipc failed') }, 'Export', "Couldn't save the backup because something went wrong. Try exporting again."],
     ['an import of a file that is not a backup', { import_data: fail({ kind: 'notABackup' }) }, 'Import', "Couldn't import because that file isn't a GitThreads backup. Pick a file you exported from GitThreads."],
     ['an import of a backup from a newer version', { import_data: fail({ kind: 'tooNew' }) }, 'Import', "Couldn't import because a newer version of GitThreads made this backup. Update GitThreads, then import it again."],
+    ['an import of a backup from an older version', { import_data: fail({ kind: 'tooOld' }) }, 'Import', "Couldn't import because an older version of GitThreads made this backup. Export a new one, then import it."],
     ['an import of a damaged backup', { import_data: fail({ kind: 'damaged' }) }, 'Import', "Couldn't import because the backup file is damaged. Your current data is unchanged."],
     ['an import that fails otherwise', { import_data: fail({ kind: 'other' }) }, 'Import', "Couldn't import because something went wrong. Your current data is unchanged. Try importing again."],
     ['an import that fails without a typed error', { import_data: fail('ipc failed') }, 'Import', "Couldn't import because something went wrong. Your current data is unchanged. Try importing again."],
@@ -110,23 +111,17 @@ describe('DataSettings', () => {
     expect(usePreferencesStore.getState()).toMatchObject({ colorMode: 'dark', singleKeyShortcuts: true });
   });
 
-  it('should replace the sidebar choices from a backup that has them and keep them when it has none', async () => {
+  it('should replace the sidebar choices with the ones in the backup', async () => {
     usePreferencesStore.setState({ sidebarRows: { 'owner:mock-org': false } });
     installTauriMocks({ import_data: () => ({ kind: 'imported', summary: { preferences: { ...preferences, sidebarRows: { 'repo:mock-org/frontend': false } } } }) });
     render(<DataSettings />);
     await click('Import');
     await screen.findByText('Backup imported.');
     expect(usePreferencesStore.getState().sidebarRows).toEqual({ 'repo:mock-org/frontend': false });
-
-    installTauriMocks({ import_data: () => IMPORTED });
-    await click('Import');
-    await waitFor(() => expect(usePreferencesStore.getState().colorMode).toBe('dark'));
-    expect(usePreferencesStore.getState().sidebarRows).toEqual({ 'repo:mock-org/frontend': false });
   });
 
   it.each([
     ['take the zoom level of a backup', 125, 125],
-    ['keep the current zoom level when a backup has none', null, 110],
     ['keep the current zoom level when a backup has one the app does not offer', 5000, 110],
   ])('should %s', async (_name, imported, expected) => {
     usePreferencesStore.setState({ zoom: 110 });
@@ -139,17 +134,12 @@ describe('DataSettings', () => {
     expect(usePreferencesStore.getState().zoom).toBe(expected);
   });
 
-  it('should replace the keyboard shortcuts from a backup that has them and keep them when it has none', async () => {
+  it('should replace the keyboard shortcuts with the ones in the backup', async () => {
     usePreferencesStore.setState({ shortcutKeys: { done: 'g e' } });
     installTauriMocks({ import_data: () => ({ kind: 'imported', summary: { preferences: { ...preferences, shortcutKeys: { read: 'j' } } } }) });
     render(<DataSettings />);
     await click('Import');
     await screen.findByText('Backup imported.');
-    expect(usePreferencesStore.getState().shortcutKeys).toEqual({ read: 'j' });
-
-    installTauriMocks({ import_data: () => IMPORTED });
-    await click('Import');
-    await waitFor(() => expect(usePreferencesStore.getState().colorMode).toBe('dark'));
     expect(usePreferencesStore.getState().shortcutKeys).toEqual({ read: 'j' });
   });
 

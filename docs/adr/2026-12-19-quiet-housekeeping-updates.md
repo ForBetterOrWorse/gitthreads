@@ -2,7 +2,7 @@
 date: 2026-12-19
 status: accepted
 amends: [2026-12-04-done-from-done-listing.md]
-amended-by: [2026-12-23-recheck-keeps-history.md, 2027-01-02-backup-version-support.md]
+amended-by: [2026-12-23-recheck-keeps-history.md]
 ---
 
 # ADR: Keep housekeeping updates quiet

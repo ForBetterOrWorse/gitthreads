@@ -162,10 +162,10 @@ words! {
     ImportRefusal {
         NotABackup => "not_a_backup",
         TooNew => "too_new",
+        TooOld => "too_old",
         Truncated => "truncated",
         Shape => "shape",
         SidebarRow => "sidebar_row",
-        Bot => "bot",
         AlertRule => "alert_rule",
         AutoDoneRule => "auto_done_rule",
         OwnerType => "owner_type",

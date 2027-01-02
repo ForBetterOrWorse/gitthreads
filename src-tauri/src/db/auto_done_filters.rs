@@ -137,15 +137,6 @@ pub fn upsert(
     Ok(())
 }
 
-/// Turns Off the rule with these conditions, if there is one.
-pub fn turn_off_equal(conn: &Connection, filter: &CanonicalAutoDoneFilter) -> rusqlite::Result<()> {
-    conn.execute(
-        "UPDATE auto_done_filter SET enabled = 0 WHERE conditions = ?1",
-        params![filter.to_json()],
-    )?;
-    Ok(())
-}
-
 /// Removes a rule. A rule already removed stays removed.
 pub fn remove(conn: &Connection, id: i64) -> rusqlite::Result<()> {
     conn.execute("DELETE FROM auto_done_filter WHERE id = ?1", params![id])?;
