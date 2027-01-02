@@ -30,7 +30,7 @@ export function newsCursor(): ListCursor {
   return { ids, selection, focusedId, openId, setSelection: view.setNewsSelection, setFocusedId: view.setNewsFocusedId, setOpenId: view.setNewsOpenId };
 }
 
-/** The one id `x` toggles: in the content pane the open item, else the focused row, else the open item. Null when it is not in view. */
+/** The one id a key acts on: in the content pane the open item, else the focused row, else the open item. Null when it is not in view. */
 export function targetId(cursor: ListCursor, inPane: boolean): string | null {
   const id = inPane ? cursor.openId : (cursor.focusedId ?? cursor.openId);
   return id !== null && cursor.ids.includes(id) ? id : null;
@@ -55,16 +55,6 @@ export function targetIds(cursor: ListCursor, inPane: boolean): string[] {
 export function unlistedPaneId(cursor: ListCursor, inPane: boolean): string | null {
   const opened = useInboxStore.getState().openedThread;
   return inPane && opened !== null && cursor.openId === opened.rowKey && !cursor.ids.includes(opened.rowKey) ? opened.rowKey : null;
-}
-
-/** Toggles the id, stores the set, and announces the count in view. */
-export function toggleSelected(cursor: ListCursor, id: string): void {
-  const next = new Set(cursor.selection);
-  if (!next.delete(id)) {
-    next.add(id);
-  }
-  cursor.setSelection(next);
-  announce(selectionMessage(cursor.ids.filter((entry) => next.has(entry)).length));
 }
 
 /** Clears a non-empty selection and announces it. Returns whether there was a selection to clear. */

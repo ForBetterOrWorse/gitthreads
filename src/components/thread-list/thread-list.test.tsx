@@ -596,6 +596,24 @@ describe('ThreadList', () => {
       expect(useViewStore.getState().selection.has('id-20')).toBe(true);
     });
 
+    it('should toggle the focused thread with Space, and select the range to it with Shift+Space', async () => {
+      const user = userEvent.setup();
+      useInboxStore.setState({ threads: makeThreads(10) });
+      render(<ThreadList />);
+      await user.click(checkbox('Thread 0'));
+      await user.click(checkbox('Thread 0'));
+      act(() => screen.getByRole('row', { name: /Thread 1/ }).focus());
+
+      await user.keyboard(' ');
+      expect(selected()).toEqual(['id-1']);
+      await user.keyboard(' ');
+      expect(selected()).toEqual([]);
+      await user.keyboard(' {ArrowDown}{ArrowDown}{Shift>} {/Shift}');
+
+      expect(selected()).toEqual(['id-1', 'id-2', 'id-3']);
+      expect(useViewStore.getState().openId).toBeNull();
+    });
+
     it('should extend the range upward from the anchor', async () => {
       const user = userEvent.setup();
       useInboxStore.setState({ threads: makeThreads(10) });

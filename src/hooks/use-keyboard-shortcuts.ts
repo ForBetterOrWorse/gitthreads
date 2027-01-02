@@ -24,7 +24,7 @@ import { useSyncStore } from '../store/sync-store';
 import { useViewStore } from '../store/view-store';
 import { focusPane } from './focus-pane';
 import { isEditableElement } from './is-editable-element';
-import { inboxCursor, newsCursor, stepBack, targetId, targetIds, toggleSelected, unlistedPaneId, type ListCursor } from './list-cursor';
+import { inboxCursor, newsCursor, stepBack, targetId, targetIds, unlistedPaneId, type ListCursor } from './list-cursor';
 import { navigateToListScreen } from './navigate-to-list-screen';
 import { changeZoom, isZoomAction } from './use-zoom';
 
@@ -185,14 +185,6 @@ function runInboxAction(action: ListAction, inConversation: boolean): boolean {
       }
       openItemsOnGithub(unlisted === null ? targetIds(cursor, inConversation) : [unlisted]);
       return true;
-    case 'select': {
-      const listed = targetId(cursor, inConversation);
-      if (listed === null) {
-        return false;
-      }
-      toggleSelected(cursor, listed);
-      return true;
-    }
     case 'reminder':
       if (id === null) {
         return false;
@@ -233,14 +225,6 @@ const NEWS_ACTIONS: Record<ListAction, ((ids: string[], cursor: ListCursor, inCo
     }
     return true;
   },
-  select: (_ids, cursor, inContent) => {
-    const id = targetId(cursor, inContent);
-    if (id === null) {
-      return false;
-    }
-    toggleSelected(cursor, id);
-    return true;
-  },
   toggleDetails: null,
   reminder: null,
   subscribe: null,
@@ -257,7 +241,7 @@ function runNewsAction(action: ListAction, inContent: boolean): boolean {
 }
 
 /**
- * Runs the action of each shortcut (`src/keyboard/shortcut-actions.ts`) on its default key or the one the user chose. Escape, `g` as the start of a two-key shortcut, and the clear chord are fixed keys. Everything but Escape runs only while the keyboard shortcuts preference is on. The arrow keys and `Enter` belong to the thread list.
+ * Runs the action of each shortcut (`src/keyboard/shortcut-actions.ts`) on its default key or the one the user chose. Escape, `g` as the start of a two-key shortcut, and the clear chord are fixed keys. Everything but Escape runs only while the keyboard shortcuts preference is on. The arrow keys, Space, and `Enter` belong to the thread list.
  * Settings takes only zoom and the actions that go to the inbox or the news, which leave the page.
  *
  * Navigation actions, zoom, and Copy link run in the capture phase and are stopped there, before any component sees them. Primer's `TreeView` type-ahead would otherwise take them from a focused tree item: it stops every printable key.

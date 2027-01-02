@@ -56,6 +56,7 @@ Opening a thread moves focus into its conversation, because opening is a request
 
 The user can close a thread without marking it done, which leaves the conversation pane empty. News posts close the same way.
 
+- **Space selects the focused row, and Shift+Space selects the range to it,** as a click and a Shift+click on its checkbox do. It works with keyboard shortcuts off, and no letter key does the same.
 - **Escape steps back in the pane that has focus.** In the conversation it closes the thread and returns focus to its row. In the list it clears the selection. It works from any button or link in the conversation, because after a click the user can't see which control has focus. An open menu, dialog, or tooltip takes the key first.
 - **Choosing a list in the sidebar closes the thread,** even the list already showing. This is the mouse's way to close, and the keyboard's second one, for a screen reader that keeps Escape for itself.
 - **Clicking the open row again does not close it,** because a double-click would open and close the thread.

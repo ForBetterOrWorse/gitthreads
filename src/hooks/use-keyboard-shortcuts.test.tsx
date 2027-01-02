@@ -163,7 +163,7 @@ describe('useKeyboardShortcuts', () => {
       ]);
     });
 
-    it.each(['e', 'r', '{Shift>}r{/Shift}', 'm', 'x'])('should do nothing with %s', async (key) => {
+    it.each(['e', 'r', '{Shift>}r{/Shift}', 'm'])('should do nothing with %s', async (key) => {
       const user = await openUnlisted();
 
       await user.keyboard(key);
@@ -577,7 +577,7 @@ describe('useKeyboardShortcuts', () => {
     });
   });
 
-  it.each(['e', 'r', 'b', 'm', 'x', '1', '/', '?'])('should ignore %s while Settings shows', async (key) => {
+  it.each(['e', 'r', 'b', 'm', '1', '/', '?'])('should ignore %s while Settings shows', async (key) => {
     const user = userEvent.setup();
     useViewStore.setState({ screen: 'settings' });
     render(<Harness />);
@@ -590,7 +590,7 @@ describe('useKeyboardShortcuts', () => {
     expect(useViewStore.getState().selection.size).toBe(0);
   });
 
-  it.each(['e', 'x', 'n'])('should do nothing for Shift with %s', async (key) => {
+  it.each(['e', 'n'])('should do nothing for Shift with %s', async (key) => {
     const user = userEvent.setup();
     useInboxStore.setState({ incoming: [...useInboxStore.getState().threads, thread({ id: 'c', title: 'Gamma', updatedAt: '2026-06-02T12:00:00Z' })] });
     render(<Harness />);
@@ -738,19 +738,6 @@ describe('useKeyboardShortcuts', () => {
     expect(applyAction).toHaveBeenCalledOnce();
   });
 
-  it('should still toggle the selection with x while offline', async () => {
-    const user = userEvent.setup();
-    const messages: string[] = [];
-    setAnnouncer((message) => messages.push(message));
-    useSyncStore.setState({ syncStatus: { state: 'offline', lastUpdatedAt: null, firstSyncLeft: null } });
-    render(<Harness />);
-    focusRow('Alpha');
-
-    await user.keyboard('x');
-
-    expect(messages).toEqual(['1 selected']);
-  });
-
   it('should open the focused thread on GitHub with o', async () => {
     const user = userEvent.setup();
     const openOnGithub = vi.fn();
@@ -776,21 +763,6 @@ describe('useKeyboardShortcuts', () => {
     expect(openOnGithub).toHaveBeenCalledTimes(2);
     expect(openOnGithub).toHaveBeenCalledWith({ threadId: 'a', target: { kind: 'thread', newSince: null } });
     expect(openOnGithub).toHaveBeenCalledWith({ threadId: 'b', target: { kind: 'thread', newSince: null } });
-  });
-
-  it('should toggle the focused thread in the selection and announce the count with x', async () => {
-    const user = userEvent.setup();
-    const messages: string[] = [];
-    setAnnouncer((message) => messages.push(message));
-    render(<Harness />);
-    focusRow('Alpha');
-
-    await user.keyboard('x');
-    expect([...useViewStore.getState().selection]).toEqual(['a']);
-    await user.keyboard('x');
-
-    expect(useViewStore.getState().selection.size).toBe(0);
-    expect(messages).toEqual(['1 selected', 'Selection cleared']);
   });
 
   it('should focus the search field with /', async () => {
@@ -1215,7 +1187,7 @@ describe('useKeyboardShortcuts', () => {
     expect(useViewStore.getState().query).toBe('alp');
   });
 
-  it.each(['e', 'r', 'b', 'm', 'o', 'x', '/', '?'])('should do nothing for %s when single-key shortcuts are off', async (key) => {
+  it.each(['e', 'r', 'b', 'm', 'o', '/', '?'])('should do nothing for %s when single-key shortcuts are off', async (key) => {
     const user = userEvent.setup();
     const openOnGithub = vi.fn();
     installTauriMocks({ open_on_github: openOnGithub });

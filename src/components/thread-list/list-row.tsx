@@ -41,7 +41,7 @@ type ListRowProps = {
   onToggleSelect: (id: string, range: boolean) => void;
   registerRow: (id: string, element: HTMLElement | null) => void;
   onOpen: (id: string) => void;
-  /** Row-level key handling (`j`/`k`, arrows, `Enter`) lives in the list. */
+  /** Row-level key handling (arrows, Space, `Enter`) lives in the list. */
   onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => void;
   onFocusRow: (id: string) => void;
   /** Rows slide to a new offset instead of jumping while the list changes. */

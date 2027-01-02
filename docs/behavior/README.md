@@ -176,7 +176,7 @@ The app keeps its own default keys: one key does something, and `Shift` with tha
 - **Every action can be changed on its own.** An action has one key or none, and a key belongs to one action on every screen, so taking a key from another action swaps the two.
 - **A key the user chose wins over a default,** so a new action whose default is taken starts with no key.
 - **Some keys can't be chosen.** `g` alone starts the two-key shortcuts. Some keys with `Cmd` on macOS, or `Ctrl` elsewhere, belong to the system and text editing. Space presses buttons. `Alt` (Option on macOS) takes only letters and numbers, because it turns a symbol key into another character.
-- **Some keys are fixed:** the arrows, `Enter`, `Tab`, `Esc`, and Back.
+- **Some keys are fixed:** the arrows, Space, `Enter`, `Tab`, `Esc`, and Back.
 - **Shortcuts with `Cmd` on macOS, or `Ctrl` elsewhere, also work while typing in a field.** This follows from the key, not the action. The others don't, because there they type a character or move the text cursor: Option+A types "å" and Ctrl+A goes to the start of the line on macOS, and Ctrl+Alt types characters on many Windows keyboard layouts.
 
 ## Zoom
