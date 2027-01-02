@@ -12,7 +12,7 @@ import { installTauriMocks } from '../../test/tauri-mocks';
 import { setAnnouncer } from '../live-region/announce';
 import { ThreadList } from './thread-list';
 import { ConversationPane } from '../conversation/conversation-pane';
-import { DailyTip } from '../tips/daily-tip';
+import { NothingOpen } from '../conversation/nothing-open';
 import { useKeyboardShortcuts } from '../../hooks/use-keyboard-shortcuts';
 import { setReportedOnline } from '../../test/reported-connection';
 
@@ -492,7 +492,7 @@ describe('ThreadList', () => {
       render(
         <>
           <ThreadList />
-          <DailyTip pane="conversation" />
+          <NothingOpen prompt="Select a thread" />
         </>
       );
       const [dailyTip] = await screen.findAllByText('Tip:');
@@ -507,23 +507,31 @@ describe('ThreadList', () => {
       expect(screen.getAllByText('Tip:')).toHaveLength(1);
     });
 
-    it('should keep the daily tip when a search of all repositories finds nothing and shortcuts are off', async () => {
+    it('should move the daily tip from the conversation pane to the list while the list is empty', async () => {
       const user = userEvent.setup();
       useInboxStore.setState({ threads: makeThreads(2) });
       useViewStore.setState({ scope: 'all' });
       installTauriMocks({});
       render(
         <>
-          <ThreadList />
-          <DailyTip pane="conversation" />
+          <section aria-label="Thread list">
+            <ThreadList />
+          </section>
+          <section aria-label="Conversation">
+            <NothingOpen prompt="Select a thread" />
+          </section>
         </>
       );
-      const [dailyTip] = await screen.findAllByText('Tip:');
+      const list = within(screen.getByRole('region', { name: 'Thread list' }));
+      const conversation = within(screen.getByRole('region', { name: 'Conversation' }));
+      expect(await conversation.findByText('Tip:')).toBeInTheDocument();
+      expect(list.queryByText('Tip:')).not.toBeInTheDocument();
 
+      // Shortcuts are off, so the failed search has no tip of its own.
       await user.type(search(), 'zzz');
 
-      expect(screen.queryByText(/It might be a done thread/)).not.toBeInTheDocument();
-      expect(dailyTip).toBeInTheDocument();
+      expect(await list.findByText('Tip:')).toBeInTheDocument();
+      expect(conversation.queryByText('Tip:')).not.toBeInTheDocument();
     });
 
     it('should scroll a scrolled list to the top when the search changes', () => {

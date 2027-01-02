@@ -15,13 +15,3 @@
 .skeleton {
   padding: var(--base-size-12);
 }
-
-/* Level with the daily tip in the conversation pane. */
-.tip {
-  padding: var(--base-size-12) var(--base-size-16) var(--base-size-16);
-  border-block-start: var(--borderWidth-thin) solid var(--borderColor-muted);
-}
-
-.tip:empty {
-  display: none;
-}
