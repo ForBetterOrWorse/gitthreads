@@ -77,7 +77,7 @@ const DAILY_TIPS: readonly Tip[] = [
     actions: ['showShortcuts'],
     content: (
       <>
-        You can press <ShortcutKeyHint action="showShortcuts" /> anytime to see all the keyboard shortcuts.
+        You can press <ShortcutKeyHint action="showShortcuts" /> to see all the keyboard shortcuts.
       </>
     ),
   },
